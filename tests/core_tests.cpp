@@ -1,4 +1,5 @@
 #include "spidy/game_extras.hpp"
+#include "spidy/game_menu.hpp"
 #include "spidy/lab_world.hpp"
 #include "spidy/native_view.hpp"
 #include "spidy/game_tracking.hpp"
@@ -14702,6 +14703,17 @@ int main() {
         check(tap[0]>5&&high[0]>5,"not off the ground on the first step");
         check(tap[1]>1.5f&&tap[1]<4,"a tap is no short jump");check(high[1]>9&&high[1]<15,"held is no high jump");
         check(run[2]>8,"the run was lost");
+    });
+    test("the settings menu shares its functions, numbers and tabs with another mod's", [] {
+        const unsigned char own[] = {0x80, 0xb9, 0xb0, 0, 0, 0, 0, 0x75, 0x03};
+        unsigned char there[] = {0x80, 0xb9, 0xb0, 0, 0, 0, 0, 0x75, 0x03};
+        check(game_menu::startsWith(there, own, 9), "its own bytes refused");
+        there[0] = 0xe9; there[1] = 0x12; there[2] = 0x34;
+        check(game_menu::startsWith(there, own, 9), "refused under another mod's hook");
+        there[7] = 0x74; check(!game_menu::startsWith(there, own, 9), "another function taken");
+        const unsigned char other[] = {0x48, 0xb9, 0xb0, 0, 0, 0, 0, 0x75, 0x03};
+        check(!game_menu::startsWith(other, own, 9), "another game version taken");
+        check(game_menu::firstSetting >= 0x200 + 256 && game_menu::tabId > 93, "numbers shared with EndlessArena's");
     });
     test("the penthouse: in from the city, out from it, from nowhere else; its switch is never kept", [] {
         using game_extras::Visit; using game_extras::way;

@@ -7,7 +7,7 @@
 // the pause menu builds every tab's Flash object with its own row code and
 // hands the list to Flash (OpenOptions). Spidy builds one more tab with that
 // same code, from items copied from the game's own, and adds it to the list;
-// its items name settings 0x200 and up, which only Spidy answers for.
+// its items name settings 0x400 and up, which only Spidy answers for.
 #include "spidy/game_menu.hpp"
 #include "spidy/game_prompts.hpp"
 #include <MinHook.h>
@@ -141,11 +141,9 @@ constexpr uintptr_t uiMovie = 0x1d29690;
 constexpr uintptr_t openOptionsName = 0x389f4c0, resetAllHash = 0x6d8ed88;
 // The option types of a setting item and of a section heading (vtables).
 constexpr uintptr_t settingType = 0x3a7d6e8, headingType = 0x3a7d838;
-// The tab's id: the game's run 0-10, and its RESET ALL ignores any above.
-constexpr uint32_t tabId = 93; // first VR category; one native tab per category
 constexpr size_t screenCount = vr_settings::categoryCount;
-// The rows' setting numbers: the game's run 0-122.
-constexpr int firstSetting = 0x200;
+using game_menu::firstSetting; // one native tab per category from tabId on
+using game_menu::tabId;
 constexpr size_t tabBytes = 0x40, itemBytes = 0x88, choiceBytes = 0x50;
 using vr_settings::maxChoices;
 constexpr size_t rowCount = std::tuple_size_v<std::remove_cvref_t<decltype(vr_settings::rows())>>;
@@ -1147,7 +1145,7 @@ const Hook hooks[] = {
 };
 bool matches(uintptr_t at, const unsigned char* bytes, size_t count) {
     __try {
-        return std::memcmp(reinterpret_cast<const void*>(at), bytes, count) == 0;
+        return game_menu::startsWith(reinterpret_cast<const unsigned char*>(at), bytes, count);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }

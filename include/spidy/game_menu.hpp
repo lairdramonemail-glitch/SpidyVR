@@ -1,5 +1,6 @@
 #pragma once
 #include "vr_settings.hpp"
+#include <cstddef>
 #include <cstdint>
 
 // Spidy's VR settings as seven category tabs after the game's own Settings.
@@ -14,6 +15,20 @@
 // never see them. The title screen's Settings get VR SETUP as a page of their
 // own (SPIDY VR SETUP, before GAME), built the same way.
 namespace spidy::game_menu {
+// Whether a function starts with these bytes, its own or with another mod's
+// hook over its first five (a near jump, e9; EndlessArena hooks the same
+// menu functions first): Spidy's hook goes on top and calls on through it.
+inline bool startsWith(const unsigned char* at, const unsigned char* bytes, size_t count) {
+    size_t i = count > 5 && at[0] == 0xe9 && bytes[0] != 0xe9 ? 5 : 0;
+    for (; i < count; ++i)
+        if (at[i] != bytes[i])
+            return false;
+    return true;
+}
+// The rows' setting numbers (the game's run 0-122) and the tabs' ids (the
+// game's run 0-10): clear of EndlessArena's, which are 0x200 on and 93.
+inline constexpr int firstSetting = 0x400;
+inline constexpr uint32_t tabId = 100;
 // Hooks the game's settings menu. 0 when hooked; 9301-9312 when the code at
 // a hook is not this game's, 9400-9499 when hooking failed.
 uint32_t install(uintptr_t base);
