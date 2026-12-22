@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "math.hpp"
 #include "web_landing.hpp"
 #include <algorithm>
@@ -415,6 +416,10 @@ struct Event {
     int hand;
     float strength;
 };
+namespace parkour {
+class Parkour;
+struct Look;
+}
 class Swing {
   public:
     explicit Swing(SwingConfig config = {});
@@ -711,6 +716,14 @@ class Swing {
             climbing_ = {};
     }
     bool handClimbEnabled() const { return handClimb_; }
+    // Parkour by the hands (parkour.hpp), off by default.
+    void allowParkour(bool on);
+    // This hand's grip is an edge's now: no web and no grab from it.
+    bool atEdge(int hand, const Input&, const WorldQueries&) const;
+    // A vault, a pull-up or a hold on an edge moves the body.
+    bool parkouring() const { return parkourGo_.has_value(); }
+    // Vaults, pull-ups and kicks off a wall so far.
+    std::array<std::uint32_t, 3> parkourMoves() const;
     // A near-wall squeeze that points at the wall (SwingConfig::gripAim)
     // belongs to climbing before other actions.
     bool wallHand(int hand, const Input&, const WorldQueries&) const;
@@ -1053,6 +1066,14 @@ class Swing {
     // than its travel over that step).
     float stepSeconds_{};
     // Webs shot so far (Web::strand).
+    std::shared_ptr<parkour::Parkour> parkour_;
+    std::optional<Vec3> parkourGo_;
+    float parkourLand_{}; // since a vault: its landing keeps its speed
+    bool parkourCarry_{};
+    Vec3 parkourHands_[2]{};
+    bool parkourSample_[2]{};
+    void parkourInputs(float dt, const Input&, const WorldQueries&);
+    parkour::Look parkourLook(float dt, const Input&) const;
     std::uint32_t strands_{};
 };
 } // namespace spidy

@@ -1,4 +1,5 @@
 #include "spidy/swing.hpp"
+#include "spidy/parkour.hpp"
 #include "spidy/run_update.hpp"
 #include <stdexcept>
 
@@ -784,6 +785,91 @@ bool Swing::pointsAtWall(const HandInput& hand) const {
     const float out = std::max(0.f, dot(hand.wallPosition - wall_.point, wall_.normal));
     return out <= config_.gripAim * into;
 }
+void Swing::allowParkour(bool on) {
+    if (on != static_cast<bool>(parkour_))
+        parkour_ = on ? std::make_shared<parkour::Parkour>() : nullptr;
+    if (!on) {
+        parkourGo_.reset();
+        parkourLand_ = 0;
+    }
+}
+std::array<std::uint32_t, 3> Swing::parkourMoves() const {
+    if (!parkour_)
+        return {};
+    return {parkour_->count(parkour::Move::vault), parkour_->count(parkour::Move::pullUp),
+            parkour_->count(parkour::Move::kick)};
+}
+parkour::Look Swing::parkourLook(float dt, const Input& in) const {
+    parkour::Look look;
+    look.position = body_.position;
+    look.velocity = body_.velocity;
+    look.move = in.move;
+    look.grounded = body_.grounded;
+    look.onWall = wall_.on;
+    look.webbed = webs_[0].attached || webs_[1].attached;
+    look.jump = in.jump || in.hop;
+    for (int i = 0; i < 2; ++i) {
+        const auto& h = in.hands[i];
+        auto& out = look.hands[i];
+        out.usable = in.focused && h.tracked && !webs_[i].attached && !climbing_[i].attached && finite(h.wallPosition) &&
+                     finite(h.gripRelativeToHead) && std::isfinite(h.wallGrip);
+        out.palm = h.wallPosition;
+        out.grip = h.wallGrip;
+        if (parkourSample_[i] && dt > 1e-4f)
+            out.rate = limited(trackingTurn(in).rotate(h.gripRelativeToHead - parkourHands_[i]) / dt, 8);
+    }
+    return look;
+}
+bool Swing::atEdge(int i, const Input& in, const WorldQueries& world) const {
+    return parkour_ && i >= 0 && i < 2 && !gameHolds_ && parkour_->takes(static_cast<unsigned>(i), parkourLook(0, in), world);
+}
+void Swing::parkourInputs(float dt, const Input& in, const WorldQueries& world) {
+    parkourGo_.reset();
+    if (!parkour_)
+        return;
+    if (gameHolds_ || in.hanging || !in.focused) {
+        parkour_->stop();
+        return;
+    }
+    const auto look = parkourLook(dt, in);
+    const auto r = parkour_->update(dt, look, world);
+    for (int i = 0; i < 2; ++i) {
+        parkourSample_[i] = in.hands[i].tracked && finite(in.hands[i].gripRelativeToHead);
+        if (parkourSample_[i])
+            parkourHands_[i] = in.hands[i].gripRelativeToHead;
+        if (r.owned >> i & 1)
+            hands_[i].held = true; // no web from it, nor once it lets go of the edge
+    }
+    using parkour::Move;
+    if (r.hand >= 0)
+        events_.push_back({EventKind::WallGrip, r.hand, .7f});
+    if (r.go && wall_.on) {
+        leaveWall();
+        mountLeft_ = 0;
+    }
+    if (r.go || r.began == Move::kick)
+        sinceWallJump_ = 0;
+    if (r.began == Move::kick) {
+        body_.velocity = limited(*r.go, speedLimit());
+        jumpHeld_ = true;
+        jumpQueued_ = false;
+        events_.push_back({EventKind::WallJump, -1, 1});
+        return;
+    }
+    parkourGo_ = r.go;
+    if (r.launch) {
+        endGroundRun();
+        endLandCarry();
+        runJumpVelocity_ = *r.go;
+        runJump_ = runJumpSeconds;
+        hopLeft_ = 0;
+        jumpQueued_ = false;
+        leapQueued_ = 0;
+        events_.push_back({EventKind::Leap, -1, .1f});
+    }
+    if (r.began == Move::vault || r.began == Move::pullUp)
+        parkourLand_ = 1.6f;
+}
 void Swing::climbInputs(const Input& in, const WorldQueries& world) {
     for (int i = 0; i < 2; ++i) {
         auto& c = climbing_[i];
@@ -896,6 +982,10 @@ void Swing::reset(Body b) {
     webs_ = {};
     hands_ = {};
     climbing_ = {};
+    if (parkour_)
+        parkour_->stop();
+    parkourGo_.reset();
+    parkourLand_ = 0;
     events_.clear();
     accumulator_ = 0;
     sinceZip_ = sinceLanding_ = 100;
@@ -1098,6 +1188,9 @@ void Swing::releaseAll() {
     resetGestures();
     clearSlingshot();
     climbing_ = {};
+    if (parkour_)
+        parkour_->stop();
+    parkourGo_.reset();
     for (int i = 0; i < 2; ++i) {
         release(i);
         hands_[i].sample = false;
@@ -1167,6 +1260,7 @@ void Swing::inputs(float dt, const Input& in, const WorldQueries& world) {
     hopHeld_ = in.hop;
     if (!in.hop)
         hopLeft_ = 0;
+    parkourInputs(dt, in, world);
     jumpHeld_ = in.jump;
     // BETTER CLIMBING finds the strand for both hands from this sample, before
     // either hand's grip changes anything (onStrand(int, const Input&)).
@@ -1725,7 +1819,12 @@ void Swing::step(float dt, const Input& in, const WorldQueries& world, const Wor
     }
     const float wallBefore = wall_.on ? dot(body_.position - wall_.point, wall_.normal) : 0.f;
     const Vec3 before = body_.position;
-    if (wall_.on) {
+    if (parkourGo_ && !wall_.on) {
+        // A vault, a pull-up, an edge held on to: no weight of his own meanwhile.
+        body_.velocity = limited(*parkourGo_, speedLimit());
+        body_.grounded = false;
+        hopLeft_ = crest_ = 0;
+    } else if (wall_.on) {
         // On a wall the stick walks it, and gravity does not pull along it.
         wallMotion(dt, in);
         body_.grounded = false;
@@ -2145,8 +2244,22 @@ MotionIntent Swing::predictNativeStep(float seconds, const Input& input, const W
     // speed and faster across than the carry's floor, keeps that speed
     // across the ground for a moment (the caller drives meanwhile). It ends
     // off the ground, on a wall, a mount, SPIDY RUN, or with the setting.
+    // A vault's landing keeps the speed it had while the stick goes on (parkour.hpp).
+    parkourLand_ = std::max(0.f, parkourLand_ - seconds);
+    if (landCarry_ <= 0)
+        parkourCarry_ = false;
+    if (parkourLand_ > 0 && touchdown && !groundRun_ && !wall_.on && !mounting_ && mount_ <= 0 && !fighting && !webbed &&
+        finite(input.move) && std::hypot(input.move.x, input.move.z) > .5f) {
+        const Vec3 across{flown.x, 0, flown.z};
+        parkourLand_ = 0;
+        if (length(across) > web_landing::tuning.floor + .05f) {
+            landCarry_ = web_landing::tuning.carryMax;
+            landAlong_ = across;
+            parkourCarry_ = true;
+        }
+    }
     if (landCarry_ > 0 &&
-        (!webLandSmooth_ || !actual.grounded || wall_.on || mounting_ || mount_ > 0 || groundRun_))
+        ((!webLandSmooth_ && !parkourCarry_) || !actual.grounded || wall_.on || mounting_ || mount_ > 0 || groundRun_))
         endLandCarry();
     if (webLandSmooth_ && touchdown && webHeld && !groundRun_ && !wall_.on && !mounting_ && mount_ <= 0 &&
         !fighting && web_landing::gentle(flown, webLandImpact_)) {

@@ -233,6 +233,9 @@ void WebGrab::end(int i, GrabEventKind reason, Vec3 velocity) {
     h.reeling = h.yankUsed = h.launched = false;
     h.pullDistance = h.pullTime = h.obstructed = h.flight = h.stalled = 0;
     h.closest = std::numeric_limits<float>::infinity();
+    h.sinceTap = 1e3f;
+    h.tapHeld = true;
+    h.upWay = h.upTime = 0;
 }
 void WebGrab::lock(int i, const TargetQueries& targets) {
     auto& g = grabs_[i];
@@ -484,6 +487,50 @@ Input WebGrab::claim(float seconds, const Input& in, const WorldQueries& world, 
                     if (hand.trigger < .35f)
                         h.triggerReleased = true;
                     h.reeling = g.phase == GrabPhase::Tethered && h.triggerReleased && hand.trigger > .65f;
+                    if (config_.moves) {
+                        h.reelShare = config_.slowReel +
+                                      (1 - config_.slowReel) * std::clamp((hand.trigger - .7f) / .25f, 0.f, 1.f);
+                        h.sinceTap += seconds;
+                        const bool tapped = hand.trigger > .65f && !h.tapHeld;
+                        h.tapHeld = hand.trigger > (h.tapHeld ? .35f : .65f);
+                        const bool twice = tapped && h.sinceTap < config_.tapWindow;
+                        if (tapped)
+                            h.sinceTap = twice ? 1e3f : 0.f;
+                        const auto target = g.phase == GrabPhase::Tethered && !g.heavy ? targets.find(g.target) : std::nullopt;
+                        const float strength =
+                            target ? std::clamp(config_.liftMass / std::max(target->mass, 1.f), .3f, 1.f) : 0.f;
+                        if (twice && target) {
+                            h.flight = config_.maxYankFlight * strength;
+                            h.closest = std::numeric_limits<float>::infinity();
+                            h.stalled = 0;
+                            h.launched = h.reeling = false;
+                            h.yankUsed = true;
+                            g.phase = GrabPhase::Yanked;
+                            events_.push_back({GrabEventKind::Yank, i, g.target, 1, {}});
+                        } else if (target && g.kind == TargetKind::Character && h.sample) {
+                            const Vec3 way = trackingTurn(in).rotate(hand.gripRelativeToHead - h.previous);
+                            h.upTime += seconds;
+                            if (way.y <= 0 || std::hypot(way.x, way.z) > way.y)
+                                h.upWay = h.upTime = 0;
+                            else
+                                h.upWay += way.y;
+                            if (h.upWay >= config_.upDistance && h.upWay / std::max(h.upTime, 1e-3f) >= config_.upSpeed) {
+                                // Up he goes, and a little nearer; the web lets go of him there.
+                                Vec3 near_ = h.wrist - target->position;
+                                near_.y = 0;
+                                const Vec3 up = limited(near_, 1.5f) +
+                                                Vec3{0, std::clamp(config_.upLaunch + (h.upWay / h.upTime - config_.upSpeed) * 1.5f,
+                                                                   config_.upLaunch, config_.upMost), 0};
+                                TargetCommand thrown{g.target, g.kind, TargetCommand::Mode::Launch, true};
+                                thrown.velocity = up;
+                                pending_.push_back(thrown);
+                                end(i, GrabEventKind::Throw, up);
+                                h.previous = hand.gripRelativeToHead;
+                                h.sample = true;
+                                continue;
+                            }
+                        }
+                    }
                     if (g.heavy && h.reeling) {
                         // The trigger too: the web reels the player in.
                         pullTo_ = g.target;
@@ -628,6 +675,9 @@ void WebGrab::step(float dt, const WorldQueries& world, const TargetQueries& tar
             // adds) carried by the hand.
             const float strength =
                 config_.webForce / std::max(target->mass, 1.f) * (h.locked ? 3.f : 1.f); // LOCK: with him through a swing
+            // One too heavy for one hand stays where he stands: both lift him.
+            const bool both = grabs_[1 - i].byHand && grabs_[1 - i].target == g.target;
+            const bool rooted = config_.moves && target->heavy && !both && !h.locked;
             if (g.limb) {
                 Vec3 root{};
                 float reach{};
@@ -650,6 +700,8 @@ void WebGrab::step(float dt, const WorldQueries& world, const TargetQueries& tar
                     c.slack = span < reach * .97f;
                     const float away = span > 1e-3f ? dot(h.palmVelocity, (tip - root) / span) : 0.f;
                     c.lifts = span > reach + .12f || (!c.slack && away > config_.liftSpeed);
+                    if (rooted)
+                        c.lifts = false, c.slack = true;
                     g.length = distance;
                     g.taut = !c.slack;
                     g.tension = c.slack ? 0.f
@@ -688,6 +740,8 @@ void WebGrab::step(float dt, const WorldQueries& world, const TargetQueries& tar
             c.maxAcceleration = strength + config_.gravity;
             c.byHand = true;
             c.lifts = character && (length(miss) > config_.liftMiss || length(h.palmVelocity) > config_.liftSpeed);
+            if (rooted)
+                c.lifts = false, c.slack = true;
             c.spins = !character;
             c.spin = h.turning;
             c.spinAcceleration = config_.handSpin;
@@ -702,6 +756,7 @@ void WebGrab::step(float dt, const WorldQueries& world, const TargetQueries& tar
                 existing->velocity = (existing->velocity + c.velocity) * .5f;
                 existing->spin = (existing->spin + c.spin) * .5f;
                 existing->lifts = existing->lifts || c.lifts;
+                existing->slack = existing->slack && c.slack;
             } else
                 *existing = c; // a hand on it outweighs a web
             continue;
@@ -808,7 +863,7 @@ void WebGrab::step(float dt, const WorldQueries& world, const TargetQueries& tar
                 break;
             }
             // Slack, the web does nothing.
-            acts = h.reeling ? bringIn(g.length, config_.reelSpeed, config_.reelSteer) : rope(0);
+            acts = h.reeling ? bringIn(g.length, config_.reelSpeed * (config_.moves ? h.reelShare : 1.f), config_.reelSteer) : rope(0);
             break;
         case GrabPhase::Yanked: {
             const float reach = distance - lever;

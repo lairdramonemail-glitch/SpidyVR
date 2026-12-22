@@ -148,6 +148,37 @@ inline float toSegment(Vec3 p, Vec3 a, Vec3 b, float& along) {
     along = n > 1e-8f ? std::clamp(dot(p - a, d) / n, 0.f, 1.f) : 0.f;
     return length(p - (a + d * along));
 }
+// A hand round his neck, from in front or behind.
+template <class At> bool onNeck(const Joints& joints, Vec3 hand, At at) {
+    if (joints.head < 0 || joints.chest < 0 || !finite(hand))
+        return false;
+    const Vec3 chest = at(joints.chest), head = at(joints.head);
+    float s{};
+    return toSegment(hand, chest + (head - chest) * .4f, head, s) < .17f;
+}
+// Squeezed by the trigger there, he weakens: `first` seconds in, and every
+// `every` after, a blow of `share` of all his hit points (the player asked for
+// choking, December 22). Let go of, he has his breath back.
+class Choke {
+  public:
+    static constexpr float first = .7f, every = .5f, share = .09f, least = 5;
+    // A blow is due.
+    bool update(float dt, std::uint64_t whom, bool squeezed) {
+        if (!whom || !squeezed || whom != whom_) {
+            whom_ = squeezed ? whom : 0;
+            left_ = first;
+            return false;
+        }
+        if ((left_ -= dt) > 0)
+            return false;
+        left_ += every;
+        return true;
+    }
+
+  private:
+    std::uint64_t whom_{};
+    float left_ = first;
+};
 // `at`: a joint's place in the world by its number.
 // `easy`: a limb is this much thicker to reach for than it is, so that a hand
 // near an arm has the arm and not the trunk behind it.

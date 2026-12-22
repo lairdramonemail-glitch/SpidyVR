@@ -14,6 +14,7 @@
 #include "spidy/game_punch.hpp"
 #include "spidy/game_shooter.hpp"
 #include "spidy/game_throw.hpp"
+#include "spidy/game_perch.hpp"
 #include "spidy/game_warp.hpp"
 #include "spidy/native_bodies.hpp"
 #include "spidy/native_movement.hpp"
@@ -614,6 +615,25 @@ void visit(const native_rays::QueryContext& world) {
     const unsigned webHands = (solver.webs()[0].attached ? 1u : 0u) | (solver.webs()[1].attached ? 2u : 0u);
     crawlHands.update(handCrawl, sampleSeconds, controllerAims(in), crawlNormal,
                       crawlPoint + crawlNormal * .4f, world, webHands, crawlPoint);
+    {
+        static game_perch::Leave leave;
+        const float tilt = focused && finite(in.move) ? std::hypot(in.move.x, in.move.z) : 0.f;
+        const bool perched = tilt > .2f && game_perch::perched();
+        game_perch::stick(tilt, leave.update(sampleSeconds, perched, tilt,
+                                             perched && game_perch::floorAhead(world, at, in.move)));
+        // For the session's log: what of it happened since the last sample.
+        static uint32_t seen[5]{};
+        const auto moves = solver.parkourMoves();
+        const auto off = game_perch::counts();
+        const uint32_t now_[5]{moves[0], moves[1], moves[2], off.left, off.refused};
+        const char* const said[5]{"parkour: a vault", "parkour: a pull-up", "parkour: a kick off a wall",
+                                  "perch: walked off it", "perch: the game refused the walk off it"};
+        for (int i = 0; i < 5; ++i) {
+            if (now_[i] > seen[i])
+                game_grab::note(said[i]);
+            seen[i] = now_[i];
+        }
+    }
     if (handCrawl) solver.leaveWall(); // native crawl retains collision and scripted turns
     AcquireSRWLockExclusive(&output);
     if (handCrawl) {
@@ -646,8 +666,13 @@ void visit(const native_rays::QueryContext& world) {
             if (grab.hands[i].phase)
                 in.hands[i].wallGrip = 0;
     }
+    // An edge his palm is at: its grip holds it (parkour.hpp).
+    if (focused && !handCrawl && !in.wallRotate)
+        for (unsigned i = 0; i < 2; ++i)
+            if (solver.atEdge(i, in, world))
+                in.hands[i].grip = in.hands[i].trigger = 0;
     for (unsigned i = 0; i < 2; ++i)
-        if (focused && (in.wallRotate || (handCrawl ? (crawlHands.hands() & (1u << i))
+        if (focused && !solver.atEdge(i, in, world) && (in.wallRotate || (handCrawl ? (crawlHands.hands() & (1u << i))
                                                     : solver.wallHand(i, controllerAims(in), world) ||
                                                           solver.gripWall(i, in, world).has_value()))) {
             wallHands |= 1u << i;
@@ -1399,7 +1424,7 @@ void visit(const native_rays::QueryContext& world) {
     const bool drive = !handCrawl && !grasped && !handing && !gameRun && !yielding &&
                        (striking || groundRun || (lineDriving && !lineWalking) ||
                         (collidable && !body.grounded && !transition.waiting &&
-                         (attached || owned || transition.resumed || wall.on)));
+                         (attached || owned || transition.resumed || wall.on || solver.parkouring())));
     if (solver.groundRunning() || solver.landCarrying()) {
         // Does the body go where the run sends it? Measured against the last command's speed across.
         const float asked = std::hypot(groundRunAsked.x, groundRunAsked.z);
@@ -1639,6 +1664,8 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidySwingStart(void* input) {
         // game's thread. Without them the swing keeps the wall itself.
         if (!game_warp::start(config.base))
             game_warp::target(config.record);
+        // The stick walks him off a perch (game_perch): without it only a jump does.
+        game_perch::start(config.base);
         // The game's Focus for the punches' and the web's blows (game_focus):
         // without it they earn none, as before. And the game's own impact
         // sounds for the punches' blows (game_sound): without them the
@@ -1811,6 +1838,7 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidySwingSettings(void* input) {
             solver.allowArcade(s.arcade != 0);
         if (s.version >= 8)
             solver.allowHandClimb(s.handClimb != 0);
+        solver.allowParkour(true);
         if (s.version >= 9) {
             if (solver.slingshotEnabled() != (s.webSlingshot != 0))
                 takeoffTransition.reset();
@@ -2032,6 +2060,7 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidySwingStop(void*) {
     game_sound::stop();
     native_bodies::stop();
     game_offers::stop();
+    game_perch::stop();
     game_throw::stop();
     game_dodge::stop();
     ReleaseSRWLockExclusive(&simulation);

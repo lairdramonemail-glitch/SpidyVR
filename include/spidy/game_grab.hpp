@@ -109,6 +109,8 @@ bool due(float& dt);
 void step(float dt, const WorldQueries&, uint64_t player);
 // The share of the game's own steps the player goes on foot now (SpidyAllies).
 float pace();
+// A line for the session's log.
+void note(const char* text);
 // Lets every web go; a bot on a flight the web steered is handed to the game.
 void cancel();
 // A fist landed on this bot: one the web was bringing to a player in the air

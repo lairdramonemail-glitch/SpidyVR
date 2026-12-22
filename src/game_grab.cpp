@@ -121,6 +121,8 @@ struct Tracked {
     // the game took a flight the web let go of (negative: none), since a prop
     // was let go of (negative: held, or never).
     float knocked = -1, free = -1, thrown = -1;
+    // Let go of by a web: this long yet, a wall he flies into has him (pin()).
+    float pinnable{};
     // The web tie (hold()): since he arrived at his place (-1: not yet),
     // since the tie's last webbing hit him, and how many did.
     float tieContact = -1, tieWebbed = -1;
@@ -170,6 +172,7 @@ GrabConfig easier() {
     // And to take hold of: a hand near it has it ("the grab point is pushed out
     // slightly further", December 22).
     c.handReach = .34f;
+    c.moves = true;
     return c;
 }
 WebGrab core{easier()};
@@ -324,6 +327,8 @@ limbs::Shoves shoves;
 // The player's palms at the latest sample.
 Vec3 palms[2]{};
 bool palmsKnown[2]{};
+float squeezes[2]{};
+limbs::Choke chokes[2];
 Vec3 wristBefore[2]{};
 struct Bones {
     limbs::Joints joints;
@@ -378,7 +383,7 @@ class Targets final : public TargetQueries {
         limbs::Touch part;
         for (const auto& c : candidates) {
             const auto s = shape(c);
-            if ((!takes(c) && !byHand(c)) || !movable(c))
+            if ((!takes(c, brute(c)) && !byHand(c)) || !movable(c))
                 continue;
             // One already moved is where its body is, not where its actor rests.
             const auto* t = track(c.record);
@@ -1102,7 +1107,8 @@ void grip(Tracked& t, const TargetCommand& c, float dt, const WorldQueries& worl
     // blow gives, ends what he is at, and his mover keeps him there (the
     // player, December 22: "when grabbed can the enemy stop whatever animation
     // ... and then back on when released").
-    if (!(t.who.traits & game_targets::civilian) && (t.handStill += dt) >= stillEvery) {
+    // Not a brute in one hand: he fights on.
+    if (!(t.who.traits & game_targets::civilian) && !(c.slack && brute(t.who)) && (t.handStill += dt) >= stillEvery) {
         t.handStill = 0;
         stagger(t);
     }
@@ -1325,6 +1331,46 @@ void strike(Tracked& t, float dt, bool flung, const Vec3& gravity) {
         ReleaseSRWLockExclusive(&output);
     }
 }
+// Nothing of a tie before this one.
+void fresh(Tracked& t) {
+    t.snatched = false;
+    t.tieContact = t.tieWebbed = -1;
+    t.tieWebs = 0;
+    t.tieNearest = 1e9f;
+    t.tieStill = 0;
+    t.tieMarked = false;
+    t.tieSticks = 0;
+    t.tieAsked = -1;
+    t.tiePrewebbed = false;
+    t.knocked = -1;
+    t.pinnable = 0;
+}
+// Flung off a web into a wall, he sticks to it, webbed (the player's video,
+// December 22: guys pinned to walls), by the web tie's own ways: true once he
+// is on his way onto it. Not a boss, nor a brute.
+constexpr float pinSpeed = 7;
+bool pin(Tracked& t, float dt, const WorldQueries& world) {
+    t.pinnable -= dt;
+    const Vec3 v = length(t.expected) > length(t.paced) ? t.expected : t.paced;
+    const float speed = length(v);
+    if (!finite(v) || speed < pinSpeed || t.free < 0 || (t.who.traits & game_targets::boss) || brute(t.who) ||
+        !game_targets::enemy(t.who))
+        return false;
+    const Vec3 way = v / speed;
+    const auto hit = safeRay(world, t.position, way, std::min(1.f + speed * .06f, 4.f));
+    if (!hit || !hit->fixed || !finite(hit->point) || !finite(hit->normal) || length(hit->normal) < .5f)
+        return false;
+    const Vec3 n = normalized(hit->normal);
+    if (std::abs(n.y) > .4f || dot(way, n) > -.35f ||
+        !ties.add(described(t.who, t.position, t.velocity), hit->point, n))
+        return false;
+    native_bodies::logStates();
+    lineTies.erase(t.who.record);
+    fresh(t);
+    if (limbCalls.note)
+        limbCalls.note("web: he is pinned to a wall");
+    return true;
+}
 // A thrown prop striking an enemy: kinetic, as the game's own thrown objects.
 void strikeWith(const Tracked& t) {
     const float speed = length(t.velocity);
@@ -1382,6 +1428,12 @@ void count(size_t from) {
                 game_focus::earn(hero, game_focus::Kind::yankBotIntoAirBonus);
         }
     }
+    // One a web flings: the wall he meets has him (pin()).
+    for (auto i = from; i < events.size(); ++i)
+        if (events[i].kind == GrabEventKind::Throw && !events[i].byHand)
+            for (auto& t : tracked)
+                if (t.who.record == events[i].target && t.who.kind == Kind::bot)
+                    t.pinnable = 1.6f;
     // A thug yanked by a player in the air comes to him (snatch()).
     for (auto i = from; i < events.size(); ++i)
         if (events[i].kind == GrabEventKind::Yank && !heroBody.grounded)
@@ -1610,6 +1662,7 @@ Input game_grab::claim(float inputSeconds, const Input& in, const WorldQueries& 
     for (unsigned i = 0; i < 2; ++i) {
         palms[i] = in.hands[i].palm.position;
         palmsKnown[i] = in.hands[i].palmKnown && finite(palms[i]);
+        squeezes[i] = in.hands[i].tracked && std::isfinite(in.hands[i].trigger) ? in.hands[i].trigger : 0.f;
     }
     auto out = core.claim(inputSeconds, in, world, targets, player, kept);
     count(0);
@@ -1792,6 +1845,10 @@ void stepAllies(float dt, const WorldQueries& world) {
     ReleaseSRWLockExclusive(&allyLock);
 }
 } // namespace
+void game_grab::note(const char* text) {
+    if (limbCalls.note)
+        limbCalls.note(text);
+}
 float game_grab::pace() {
     if (GetTickCount64() - paceAt.load() > 200)
         return 1;
@@ -2027,6 +2084,8 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
         // (a tied enemy is brought onto his surface, not struck against it).
         if (!tiedNow)
             strike(t, dt, flung, gravity);
+        if (!tiedNow && t.pinnable > 0 && pin(t, dt, world))
+            continue;
         t.speeds[2] = t.speeds[1];
         t.speeds[1] = t.speeds[0];
         t.speeds[0] = length(t.paced);
@@ -2196,6 +2255,35 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
         limbCalls.skin(push);
         if (limbCalls.nearby)
             limbCalls.nearby(gaps);
+    }
+    // His neck squeezed.
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto& g = core.grabs()[i];
+        const auto* t = g.phase != GrabPhase::None && g.byHand ? track(g.target) : nullptr;
+        bool squeezed = t && t->who.kind == Kind::bot && squeezes[i] > .6f && palmsKnown[i] &&
+                        game_targets::enemy(t->who) && !(t->who.traits & game_targets::boss) &&
+                        game_targets::up(base, t->who);
+        if (squeezed) {
+            Bones b;
+            squeezed = bones(t->who, b) && limbs::onNeck(b.joints, palms[i], [&](int joint) { return b.at(joint); });
+        }
+        float most{};
+        if (chokes[i].update(dt, squeezed ? g.target : 0, squeezed) && hero) {
+            game_targets::maxHealth(t->who, most);
+            native_bodies::Damage d;
+            d.victim = g.target;
+            d.damager = hero;
+            d.point = palms[i];
+            d.direction = Vec3{0, 0, 1};
+            d.normal = d.direction * -1.f;
+            d.amount = std::max(limbs::Choke::least, most * limbs::Choke::share);
+            d.type = 1;
+            d.knockback = 0;
+            d.knockbackAmount = 0;
+            native_bodies::damage(d);
+            if (limbCalls.note)
+                limbCalls.note("hands: he is choked");
+        }
     }
     // An arm wrenched: what its hand holds comes out, the way it was pulled.
     for (unsigned i = 0; i < 2; ++i) {
@@ -2475,16 +2563,7 @@ bool game_grab::tie(unsigned hand, Vec3 anchor, Vec3 normal, uint32_t lineSurfac
         lineTies[t->who.record] = {lineSurface, line, lineAlong, linePoint, linePoint - Vec3{0, lineHang, 0}};
     else
         lineTies.erase(t->who.record);
-    t->snatched = false;
-    t->tieContact = t->tieWebbed = -1;
-    t->tieWebs = 0;
-    t->tieNearest = 1e9f;
-    t->tieStill = 0;
-    t->tieMarked = false;
-    t->tieSticks = 0;
-    t->tieAsked = -1;
-    t->tiePrewebbed = false;
-    t->knocked = -1;
+    fresh(*t);
     return true;
 }
 void game_grab::tieArmed(bool on) {

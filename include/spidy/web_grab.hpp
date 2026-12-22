@@ -147,6 +147,13 @@ struct GrabConfig {
     float seatDig = .015f, seatSeconds = .8f, seatFirst = .12f, seatBlind = .2f;
     float lockReach = 2.4f; // LOCK: how near one on a web is to come into the hand
     float handReach = .22f, handResponse = 30, handSlip = 1.2f, handSpin = 250;
+    // Web moves (the player, December 22), off unless `moves`: the trigger's
+    // second pull within tapWindow yanks at the fastest, a half pull winds in
+    // at slowReel of the reel's speed; and a hand flicked up launches the
+    // character on its web into the air (upLaunch to upMost, m/s).
+    bool moves = false;
+    float tapWindow = .35f, slowReel = .4f;
+    float upSpeed = 2, upDistance = .24f, upLaunch = 8, upMost = 12.5f;
     float gravity = 9.81f, fixedStep = 1.0f / 120.0f;
 };
 enum class GrabPhase : std::uint8_t { None, Tethered, Yanked, Held };
@@ -288,6 +295,10 @@ class WebGrab {
         Vec3 previous{}; // grip relative to head, tracking metres
         Vec3 wrist{}, wristVelocity{}, forward{};
         float pullDistance{}, pullTime{}, obstructed{}, flight{};
+        // GrabConfig::moves: since the trigger's last pull began, whether it is
+        // pulled, how far; and the hand's way up.
+        float sinceTap = 1e3f, reelShare = 1, upWay{}, upTime{};
+        bool tapHeld = true;
         // A yanked target's nearest approach to its hold length, and time since.
         float closest{}, stalled{};
         bool launched{}; // the yank's jerk is sent

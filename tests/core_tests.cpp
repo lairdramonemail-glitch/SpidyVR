@@ -58,6 +58,8 @@
 #include "spidy/spectator_smoothing.hpp"
 #include "spidy/hand_feel.hpp"
 #include "spidy/ledge_care.hpp"
+#include "spidy/parkour.hpp"
+#include "spidy/game_perch.hpp"
 #include "spidy/hand_pose.hpp"
 #include "spidy/hud_capture.hpp"
 #include "spidy/steady_hud.hpp"
@@ -26715,6 +26717,82 @@ int main() {
         check(x>3.4f&&x<5,"over the edge, or nowhere near it");
         float right=1,forward=0;check(!slows(1,3,right,forward)&&right==1,"held back from a leap he means");
         right=.5f;check(!slows(none,9,right,forward)&&right==.5f,"slowed on a street");
+    });
+    test("parkour: a palm pushed down on a rail takes him over it at his speed, an edge overhead pulls him up, a wall kicks him off", [] {
+        // A street, a thing on it, and a body that cannot go through either.
+        struct Course:Building{
+            std::optional<RayHit> raycast(Vec3 o,Vec3 d,float far)const override{auto a=Building::raycast(o,d,far);if(d.y<-1e-4f&&o.y>0&&-o.y/d.y<=far&&(!a||length(a->point-o)>-o.y/d.y))return RayHit{o+d*(-o.y/d.y),{0,1,0},7,true};return a;}
+            MoveResult sweep(Vec3 from,Vec3 to,float)const override{MoveResult r{to,{},false};
+                if(r.position.y<1){r.position.y=1;r.normal={0,1,0};r.hit=true;}
+                const bool in=to.x>low.x-.35f&&to.x<high.x+.35f&&to.z>low.z&&to.z<high.z&&to.y-1<high.y&&to.y>low.y;
+                if(in){if(from.y-1>=high.y-.01f){r.position.y=high.y+1;r.normal={0,1,0};}else{r.position.x=from.x;r.normal={from.x<low.x?-1.f:1.f,0,0};}r.hit=true;}
+                return r;}};
+        Course rail;rail.low={4,0,-20};rail.high={4.3f,1,20};
+        const auto input=[](const Body& b,Vec3 palm,float grip){Input in;in.focused=true;in.hands[1].tracked=true;in.hands[1].wallPosition=palm;in.hands[1].gripRelativeToHead=palm-b.position;in.hands[1].wallGrip=grip;return in;};
+        for(const float dt:{1.f/45,1.f/90,1.f/120}){
+            SwingConfig c;spidy::Swing s(c);s.allowParkour(true);Body b;b.position={1,1,0};b.velocity={7,0,0};b.grounded=true;s.reset(b);
+            float highest=0,over=0;bool crossed=false;
+            for(float t=0;t<1.5f;t+=dt){const Body now=s.body();Input in=input(now,now.position+Vec3{.6f,now.position.x>3.35f?0.f:.45f,0},0);in.move={1,0,0};if(now.grounded)b=now,b.velocity.x=7;
+                if(s.body().grounded){Body run=s.body();run.velocity.x=7;/* the game's own run */const auto before=s.parkourMoves()[0];if(!before){spidy::Swing fresh=s;}}
+                s.update(dt,in,rail);highest=std::max(highest,s.body().position.y);if(s.body().position.x>4.7f&&!crossed){crossed=true;over=s.body().velocity.x;}}
+            check(s.parkourMoves()[0]==1&&crossed&&highest>2&&highest<2.6f&&over>4.5f,"not over the rail, or far too high, or slowed");
+            // No push of the palm: no vault.
+            spidy::Swing still(c);still.allowParkour(true);b=Body{};b.position={3.3f,1,0};b.grounded=true;still.reset(b);
+            for(int i=0;i<90;++i){Input in=input(still.body(),{4.15f,1.05f,0},0);in.move={1,0,0};still.update(dt,in,rail);}
+            check(still.parkourMoves()[0]==0,"over it by only standing there");
+            // Standing at it, a grip is for what lies on it.
+            b.position={3.6f,1,0};still.reset(b);Input at=input(still.body(),{4.15f,1.05f,0},1);check(!still.atEdge(1,at,rail),"a table's edge took the hand from what is on it");
+            at.move={1,0,0};check(still.atEdge(1,at,rail),"no hold on the rail he runs at");
+        }
+        // A roof's edge over his head: held, he hangs; pulled down, he comes up on it.
+        Course roof;roof.low={4,0,-20};roof.high={30,3.1f,20};
+        for(const float dt:{1.f/45,1.f/90}){
+            SwingConfig c;spidy::Swing s(c);s.allowParkour(true);Body b;b.position={3.5f,2,0};b.velocity={0,-1,0};s.reset(b);
+            Vec3 arm{.6f,1.12f,0};const Vec3 palm=b.position+arm;(void)palm;float hung=0;
+            for(float t=0;t<.6f;t+=dt){Input in=input(s.body(),s.body().position+arm,1);s.update(dt,in,roof);hung=s.body().position.y;}
+            near(hung,2,.12f);check(s.parkouring(),"the edge does not hold him");
+            for(float t=0;t<2.2f;t+=dt){if(arm.y>-.1f)arm.y-=1.2f*dt;Input in=input(s.body(),s.body().position+arm,s.parkourMoves()[1]?0.f:1.f);s.update(dt,in,roof);}
+            check(s.parkourMoves()[1]==1&&s.body().position.x>4.2f&&s.body().position.y>4&&s.body().position.y<4.4f&&s.body().grounded,"not up on the roof");
+            // Let go of: he falls.
+            s.reset(b);arm={.6f,1.12f,0};for(int i=0;i<20;++i)s.update(dt,input(s.body(),s.body().position+arm,1),roof);
+            for(int i=0;i<20;++i)s.update(dt,input(s.body(),s.body().position+arm,0),roof);check(!s.parkouring()&&s.body().velocity.y<-1,"held up by nothing");
+        }
+        // Beside a wall in the air: A kicks off it, keeping what he had along it; out of reach, nothing.
+        Course wall;wall.low={4,0,-900};wall.high={30,300,900};
+        for(const float x:{3.2f,1.f}){SwingConfig c;c.gravity=9.81f;spidy::Swing s(c);s.allowParkour(true);Body b;b.position={x,100,0};b.velocity={1,-3,9};s.reset(b);
+            Input in;in.focused=true;s.update(1.f/90,in,wall);in.jump=true;s.update(1.f/90,in,wall);const auto v=s.body().velocity;
+            if(x>2)check(v.x<-4&&v.y>5&&v.z>8&&s.parkourMoves()[2]==1,"no kick off the wall");else check(v.x>.5f&&v.y<-2&&s.parkourMoves()[2]==0,"kicked off nothing");
+            for(int i=0;i<30;++i)s.update(1.f/90,in,wall);check(s.parkourMoves()[2]==(x>2?1u:0u),"A held kicks again and again");}
+        // Off, none of it.
+        {SwingConfig c;spidy::Swing s(c);Body b;b.position={3.2f,100,0};s.reset(b);Input in;in.focused=true;s.update(1.f/90,in,wall);in.jump=true;s.update(1.f/90,in,wall);check(s.body().velocity.x==0,"parkour with it off");}
+    });
+    test("web moves: a light pull winds in slowly, two quick ones yank, a flick up launches him; a brute takes both hands", [] {
+        TestWorld world;world.anchor={0,20,-30};Body player{{0,1,0},{},true};GrabConfig on;on.handGrab=on.handGrabCharacters=true;on.moves=true;const float dt=1.f/90;
+        std::vector<TargetCommand> out;
+        const auto run=[&](WebGrab& g,GrabTargets& t,const Input& in,int n){unsigned yanks=0,throws=0;for(int i=0;i<n;++i){g.claim(dt,in,world,t,player);for(const auto& e:g.events())yanks+=e.kind==GrabEventKind::Yank,throws+=e.kind==GrabEventKind::Throw;g.step(dt,world,t,out);}return yanks+100*throws;};
+        const auto webbed=[&](WebGrab& g,GrabTargets& t,Input& in){t.add(7,{0,1.5f,-12},80,.45f,TargetKind::Character);in=forward();in.hands[0].aim.position={0,1.5f,0};run(g,t,in,20);check(g.grabs()[0].phase==GrabPhase::Tethered,"no web on him");};
+        // How much web half a second takes in, by how far the trigger is pulled.
+        float taken[2]{};
+        for(int full=0;full<2;++full){GrabTargets t;WebGrab g(on);Input in;webbed(g,t,in);const float before=g.grabs()[0].length;in.hands[0].trigger=full?1.f:.68f;
+            for(int i=0;i<3;++i){run(g,t,in,1);}taken[full]=before-g.grabs()[0].length;check(g.grabs()[0].phase==GrabPhase::Tethered,"one pull yanked him");}
+        check(taken[0]>0&&taken[0]<taken[1]*.6f,"a light pull is no slower");
+        {GrabTargets t;WebGrab g(on);Input in;webbed(g,t,in);in.hands[0].trigger=1;unsigned n=run(g,t,in,6);in.hands[0].trigger=0;n+=run(g,t,in,6);check(n==0,"yanked by the first");in.hands[0].trigger=1;n=run(g,t,in,2);check(n==1&&g.grabs()[0].phase==GrabPhase::Yanked,"two quick pulls yank nobody");}
+        {GrabTargets t;WebGrab g(on);Input in;webbed(g,t,in);in.hands[0].trigger=1;run(g,t,in,6);in.hands[0].trigger=0;run(g,t,in,60);in.hands[0].trigger=1;check(run(g,t,in,2)==0,"two slow pulls yanked him");}
+        for(const bool quick:{true,false}){GrabTargets t;WebGrab g(on);Input in;webbed(g,t,in);out.clear();unsigned n=0;for(int i=0;i<18;++i){in.hands[0].gripRelativeToHead+=Vec3{0,(quick?2.8f:.9f)*dt,0};n+=run(g,t,in,1);}
+            if(quick){check(n==100&&g.grabs()[0].phase==GrabPhase::None,"no launch");bool up=false;for(const auto& c:out)up|=c.thrown&&c.id==7&&c.velocity.y>=8&&c.velocity.y<=12.5f&&std::hypot(c.velocity.x,c.velocity.z)<2;check(up,"launched another way");}
+            else check(n==0,"a hand raised slowly launched him");}
+        // By hand: one hand only holds a brute; both lift him. Anyone else, one hand lifts.
+        for(const int hands:{1,2})for(const bool heavy:{true,false}){GrabTargets t;t.add(7,{0,1,-.4f},80,.45f,TargetKind::Character);t.items[0].heavy=heavy;WebGrab g(on);Input in=forward();in.hands[0].aim.position={0,1,-.1f};in.hands[1]=in.hands[0];in.hands[1].grip=hands==2?1.f:0.f;run(g,t,in,4);out.clear();
+            for(int i=0;i<12;++i){for(int h=0;h<2;++h)in.hands[h].aim.position.y+=3*dt;run(g,t,in,1);}
+            bool lifts=false;for(const auto& c:out)lifts|=c.lifts;check(g.grabs()[0].byHand&&lifts==(hands==2||!heavy),"lifted by one hand, or by neither");}
+        limbs::Choke choke;int blows=0;for(int i=0;i<300;++i)blows+=choke.update(.01f,7,true);check(blows>=4&&blows<=6,"choked at another pace");check(!choke.update(.01f,7,false)&&!choke.update(.01f,7,true)&&!choke.update(.5f,7,true),"no breath between");
+    });
+    test("a perch: the stick walks him off it onto the roof, only pushed all the way out over the street", [] {
+        using namespace game_perch;
+        Building roof;roof.low={-20,0,-20};roof.high={0,30,20};
+        check(floorAhead(roof,{-.1f,30,0},{-1,0,0})&&!floorAhead(roof,{-.1f,30,0},{1,0,0})&&!floorAhead(roof,{-.1f,30,0},{}),"floor where there is none, or none on the roof");
+        const auto time=[](float stick,bool perched,bool floor){Leave l;for(int i=1;i<200;++i)if(l.update(.01f,perched,stick,floor))return i*.01f;return -1.f;};
+        near(time(.5f,true,true),.12f,.02f);near(time(1,true,false),.3f,.02f);check(time(.7f,true,false)<0&&time(.2f,true,true)<0&&time(1,false,true)<0,"off it when he should not");
     });
     test("sticks: a flip turns as fast as the right one is pushed, every way; the left one moves him through the air so, every way", [] {
         // The turn of a second's hundredth at half and at full, round the clock.
