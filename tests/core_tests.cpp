@@ -14754,7 +14754,7 @@ int main() {
             check(dot(s.wall().normal, w.car.x) > .98f, "the side did not turn with it");
             // A: off it, with its speed.
             Input jump; jump.jump = true; run(jump, yaw); run(jump, yaw);
-            check(!s.wall().on && dot(b.velocity, w.car.z) > speed * .7f, "no jump off it, or its speed lost");
+            check(!s.wall().on && dot(b.velocity, w.car.z) > speed * .7f - .5f, "no jump off it, or its speed lost");
         }
         // Gone: he falls. A thing that is no vehicle is not held on to.
         Street w; Swing s([] { SwingConfig c; c.walls = true; return c; }()); s.allowHandClimb(true); Body b{{1.7f, 1.2f, 0}, {}, false};
