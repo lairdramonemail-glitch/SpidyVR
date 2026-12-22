@@ -36,7 +36,10 @@ void* writerHook{};
 bool hooked{};
 std::atomic<bool> enabled{};
 SRWLOCK lifecycle = SRWLOCK_INIT, commandLock = SRWLOCK_INIT, solveLock = SRWLOCK_INIT,
-        statusLock = SRWLOCK_INIT, forearmLock = SRWLOCK_INIT;
+        statusLock = SRWLOCK_INIT, forearmLock = SRWLOCK_INIT, fingerLock = SRWLOCK_INIT;
+// The player's live fingers (native_body::fingers), and when they were given.
+Fingers liveFingers[2]{};
+uint64_t fingersAt{};
 Command command{};
 uint64_t commandDeadline{};
 // The probe's joint roles for a rig of `overrideJoints` joints (0: none).
@@ -469,6 +472,17 @@ void solveHero(float* out, uintptr_t job, uintptr_t instance) {
                 const auto& h = wanted.hands[i];
                 t.hands[i] = {h.tracked != 0, toModel.rotate(h.grip), toModel * h.orientation, h.fist,
                               wanted.shoot[i]};
+                AcquireSRWLockShared(&fingerLock);
+                if (GetTickCount64() - fingersAt < 250) {
+                    const auto& f = liveFingers[i];
+                    t.hands[i].live = true;
+                    std::copy(std::begin(f.curl), std::end(f.curl), std::begin(t.hands[i].curl));
+                    t.hands[i].thumb = f.thumb;
+                    t.hands[i].aside = f.aside;
+                    t.hands[i].along = f.along;
+                    t.hands[i].round = f.round;
+                }
+                ReleaseSRWLockShared(&fingerLock);
             }
             lastTargets = t;
         }
@@ -874,6 +888,12 @@ void native_body::guardPose(uint64_t enemyRecord, uint32_t move, float strength)
     if (posts >= 4 && !guardMatched.load(std::memory_order_relaxed) && !guardWarned.exchange(1))
         game_fp::note("guard pose: four cues and no pose job has had an enemy's joints (the body hook may be "
                       "off, or an enemy's joints are not where a pose job has them)");
+}
+void native_body::fingers(const Fingers (&hands)[2]) {
+    AcquireSRWLockExclusive(&fingerLock);
+    std::copy(std::begin(hands), std::end(hands), std::begin(liveFingers));
+    fingersAt = GetTickCount64();
+    ReleaseSRWLockExclusive(&fingerLock);
 }
 bool native_body::limbJoints(uint64_t address, limbs::Joints* out) {
     if (!enabled.load(std::memory_order_relaxed) || !address || !out)

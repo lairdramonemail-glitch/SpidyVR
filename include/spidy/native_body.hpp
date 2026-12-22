@@ -1,5 +1,6 @@
 #pragma once
 #include "body_calibration.hpp"
+#include "hand_pose.hpp"
 #include "limbs.hpp"
 #include "math.hpp"
 #include <cstddef>
@@ -270,6 +271,9 @@ void guardPose(uint64_t enemyRecord, uint32_t move, float strength = 1.f);
 // character whose model-space joints are at `address`, once a pose job wrote
 // them; and who is held or thrown now. Any thread.
 bool limbJoints(uint64_t address, limbs::Joints* out);
+// The player's fingers, live, by hand; again each frame, or the command's fists
+// are the hands' again. Any thread.
+void fingers(const Fingers (&hands)[2]);
 void limbHolds(const limbs::Hold* holds, uint32_t count);
 
 // MODEL FOREARM web aim (vr_settings::Values::webAimSource; web_aim::

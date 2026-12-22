@@ -8,6 +8,9 @@ struct TrackedHand {
     bool valid{};
     float trigger{}, squeeze{}, stickX{}, stickY{};
     bool stickClick{};
+    // Whether this controller says where the fingers rest; the first on the
+    // trigger, the thumb down on the stick, a button or its rest.
+    bool feels{}, triggerTouch{}, thumbTouch{};
 };
 struct EyeFov {
     float left{}, right{}, down{}, up{};

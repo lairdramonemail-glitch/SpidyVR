@@ -137,6 +137,7 @@ class XrRuntime {
     XrAction aim_{}, grip_{}, trigger_{}, squeeze_{}, stick_{}, stickClick_{}, jump_{}, reset_{}, haptic_{};
     // The other face buttons and the menu button, for the game's menus.
     XrAction buttonB_{}, buttonX_{}, menu_{};
+    XrAction triggerTouch_{}, thumbTouch_{};
     // The Steam Frame's own: its View button and its D-pad (up, down, left,
     // right). None where the runtime does not know that controller.
     XrAction view_{};

@@ -189,6 +189,9 @@ struct Targets {
         // two middle fingers pressed into the palm, the first and the little
         // one out, the thumb out to its side.
         float shoot{};
+        // The fingers live, in the fist's place (hand_pose.hpp's Fingers).
+        bool live{};
+        float curl[4]{}, thumb{}, aside{}, along{}, round{};
     };
     std::array<Hand, 2> hands{}; // 0 the left controller, 1 the right
     // A flip's tilt of the player, model space (the identity while level):

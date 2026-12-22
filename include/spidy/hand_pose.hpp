@@ -100,4 +100,79 @@ class HandPoser {
     float fist_{}, shoot_{}, ball_{}, held_{};
     bool pressed_{};
 };
+
+// The fingers themselves, live (the player, December 22: "the immersion of a
+// real hand and fingers like Bonelab and Blade and Sorcery"): the trigger is
+// the first finger, the grip the other three, and the thumb is where the
+// controller feels it, on the stick going with the stick. What the hand has
+// hold of stops them: they close round it, no further.
+struct Fingers {
+    float curl[4]{}; // 0 open to 1 closed, from the first finger to the little one
+    float thumb{};   // 0 up to 1 down
+    float aside{}, along{}; // the stick under it, -1..1
+    float round{};   // the thickness (radius, metres) of what they close round; 0 nothing
+};
+struct FingerInput {
+    bool tracked{}, flat{}; // flat: the palm on a wall
+    float trigger{}, squeeze{};
+    bool feels{}, onTrigger{}, thumbDown{}; // feels: this controller tells touches
+    float stickX{}, stickY{};
+    float held{};   // the radius of what the hand has hold of; 0 nothing
+    bool reaching{}; // something to take hold of is in reach: the hand opens for it
+    float punch{};  // 0..1: a fast hand, with AIR FISTS on: a fist begun is finished
+};
+class FingerPoser {
+  public:
+    Fingers update(float seconds, const FingerInput& in) {
+        if (!in.tracked)
+            return now_ = {};
+        const float dt = std::isfinite(seconds) ? std::clamp(seconds, 0.f, .1f) : 0.f;
+        const auto share = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.f, 1.f) : 0.f; };
+        const float trigger = share(in.trigger), squeeze = share(in.squeeze);
+        Fingers to;
+        // A finger that rests on its button is a little bent; off it, straight.
+        to.curl[0] = in.feels && !in.onTrigger && trigger < .02f ? 0.f : .22f + .78f * trigger;
+        for (int f = 1; f < 4; ++f) {
+            const float rest = .1f + .05f * static_cast<float>(f);
+            to.curl[f] = rest + (1 - rest) * squeeze;
+        }
+        to.thumb = in.feels ? (in.thumbDown ? 1.f : 0.f) : std::max(.35f, squeeze);
+        if (in.thumbDown && !in.held) {
+            to.aside = std::isfinite(in.stickX) ? std::clamp(in.stickX, -1.f, 1.f) : 0.f;
+            to.along = std::isfinite(in.stickY) ? std::clamp(in.stickY, -1.f, 1.f) : 0.f;
+        }
+        if (in.held > 0) {
+            for (auto& c : to.curl)
+                c = 1;
+            to.thumb = 1;
+            to.round = in.held;
+        } else if (in.flat) {
+            to = {};
+        } else {
+            if (in.reaching)
+                for (auto& c : to.curl)
+                    c *= std::max(squeeze, .3f);
+            if (const float begun = std::max(squeeze, trigger); begun > .12f && in.punch > 0) {
+                for (auto& c : to.curl)
+                    c = std::max(c, share(in.punch));
+                to.thumb = std::max(to.thumb, share(in.punch));
+            }
+        }
+        const float go = 1 - std::exp(-24 * dt);
+        for (int f = 0; f < 4; ++f)
+            now_.curl[f] += (to.curl[f] - now_.curl[f]) * go;
+        now_.thumb += (to.thumb - now_.thumb) * go;
+        now_.aside += (to.aside - now_.aside) * go;
+        now_.along += (to.along - now_.along) * go;
+        // Round it at once; opened again before it is forgotten.
+        if (to.round > 0)
+            now_.round = to.round;
+        else if (now_.curl[1] < .5f || squeeze > .6f)
+            now_.round = 0;
+        return now_;
+    }
+
+  private:
+    Fingers now_{};
+};
 } // namespace spidy

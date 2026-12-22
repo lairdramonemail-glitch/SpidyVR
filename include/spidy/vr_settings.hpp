@@ -62,6 +62,9 @@ struct Values {
     bool calibrate = false;
     // PETER'S PENTHOUSE: into it or back out, once, on resume (game_extras::visit). Never kept.
     bool penthouse = false;
+    // AIM HELP (hand_feel.hpp): how much of a still hand's shake is taken out of
+    // where it points, 0 (none) to 3.
+    int aimHelp = 2;
     // Experimental, off unless chosen: airborne basic flips use the right
     // stick, release holds the angle, and A returns upright (FlipMotion).
     // REALISTIC FLIPS retains its own controls and optional left-stick steering.
@@ -485,8 +488,9 @@ enum class Item : uint8_t {
     comfortVignette,
     // PETER'S PENTHOUSE (game_extras::visit).
     penthouse,
+    aimHelp,
 };
-inline constexpr Item lastItem = Item::penthouse;
+inline constexpr Item lastItem = Item::aimHelp;
 // Where a row shows: in the tab; on the pause menu's first page instead,
 // under RESUME: VR VIEW (the user, October 15: "move the VIEW: GAME SCREEN to
 // the first menu (the one with resume)"); or only in the launcher's options:
@@ -510,7 +514,7 @@ struct Row {
     Place place{};
 };
 // Stable row/setting numbers; categories below determine presentation order.
-const std::array<Row, 100>& rows();
+const std::array<Row, 101>& rows();
 const Row* rowFor(Item);
 enum class Category : uint8_t { setup, webs, swinging, movement, flips, feedback, display, count };
 inline constexpr size_t categoryCount = static_cast<size_t>(Category::count);

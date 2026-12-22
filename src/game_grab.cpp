@@ -161,7 +161,14 @@ std::vector<Candidate> candidates;
 std::vector<Tracked> tracked;
 std::vector<TargetCommand> commands;
 std::vector<Shield> shields;
-WebGrab core{GrabConfig{}};
+// An enemy is easier to point a web at than the web grab's own 4 degrees (the
+// player, December 22: "make even aiming a little easier").
+GrabConfig easier() {
+    GrabConfig c;
+    c.aimCone = .1f;
+    return c;
+}
+WebGrab core{easier()};
 WebTies ties{TieConfig{}};
 bool tieReady{};
 // WEB TIE (allowTies); and whether the state log watches tied bots (step).
@@ -309,6 +316,7 @@ const Candidate* nearest(Vec3 origin, Vec3 direction, float distance, float cone
 // before it says: enemies are held whole then.
 limbs::Calls limbCalls{};
 limbs::Wrench wrenches[2];
+limbs::Shoves shoves;
 // The player's palms at the latest sample.
 Vec3 palms[2]{};
 bool palmsKnown[2]{};
@@ -2101,16 +2109,38 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
     // His skin stops a hand that is not holding him.
     if (limbCalls.skin) {
         Vec3 push[2]{};
+        // How fast each palm goes, against the player's own way.
+        static Vec3 palmBefore[2]{};
+        Vec3 palmSpeed[2]{};
+        for (unsigned i = 0; i < 2; ++i) {
+            const Vec3 from = palms[i] - heroBody.position;
+            if (dt > 0 && palmsKnown[i] && length(from - palmBefore[i]) < .5f)
+                palmSpeed[i] = (from - palmBefore[i]) * (1 / dt);
+            palmBefore[i] = from;
+        }
         const Vec3 eyes = heroBody.position + Vec3{0, .6f, 0};
         for (const auto& c : candidates) {
             Vec3 at{};
-            if ((c.kind != Kind::bot && c.kind != Kind::pedestrian) || !game_targets::position(c, at) ||
+            if ((c.kind != Kind::bot && c.kind != Kind::pedestrian && c.kind != Kind::throwable) ||
+                !game_targets::position(c, at) ||
                 (c.kind == Kind::pedestrian && (length(at - eyes) > 3.5f || !shown(c))))
                 continue;
             const auto close = [&](unsigned i) {
                 return palmsKnown[i] && core.grabs()[i].phase == GrabPhase::None && length(palms[i] - at) < 2.6f;
             };
             const bool hands[2]{close(0), close(1)};
+            // A crate, a bin, a barrel: a hand that has nothing stops at it too.
+            if (c.kind == Kind::throwable) {
+                for (unsigned i = 0; i < 2; ++i)
+                    if (hands[i] && !std::any_of(core.grabs().begin(), core.grabs().end(), [&](const Grab& g) {
+                            return g.phase != GrabPhase::None && g.target == c.record;
+                        })) {
+                        const Vec3 out = limbs::outOfBall(palms[i], at + Vec3{0, shape(c).lift, 0}, .26f, eyes);
+                        if (length(out) > length(push[i]))
+                            push[i] = out;
+                    }
+                continue;
+            }
             Bones b;
             if ((!hands[0] && !hands[1]) || !game_targets::live(base, c) || !bones(c, b))
                 continue;
@@ -2119,7 +2149,25 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
                     const Vec3 out = limbs::outOf(b.joints, palms[i], eyes, [&](int joint) { return b.at(joint); });
                     if (length(out) > length(push[i]))
                         push[i] = out;
+                    // Pushed, slower than a blow: he goes back, further from both hands.
+                    if (c.kind == Kind::bot && game_targets::enemy(c) && game_targets::up(base, c))
+                        shoves.press(i, c.record, -out, palmSpeed[i]);
                 }
+        }
+        if (const auto shove = shoves.update(dt); shove.who && hero) {
+            native_bodies::Damage d;
+            d.victim = shove.who;
+            d.damager = hero;
+            d.point = palms[shove.hand];
+            d.direction = shove.way;
+            d.normal = shove.way * -1.f;
+            d.amount = .1f;
+            d.type = 1;
+            d.knockback = shove.both ? 4 : 2;
+            d.knockbackAmount = shove.both ? 4.f : 2.f;
+            native_bodies::damage(d);
+            if (limbCalls.note)
+                limbCalls.note(shove.both ? "hands: he is shoved with both" : "hands: he is shoved");
         }
         limbCalls.skin(push);
     }

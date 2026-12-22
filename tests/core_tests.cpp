@@ -56,6 +56,7 @@
 #include "spidy/shooter.hpp"
 #include "spidy/slow_motion.hpp"
 #include "spidy/spectator_smoothing.hpp"
+#include "spidy/hand_feel.hpp"
 #include "spidy/hand_pose.hpp"
 #include "spidy/hud_capture.hpp"
 #include "spidy/steady_hud.hpp"
@@ -9215,6 +9216,48 @@ int main() {
         for(int i=0;i<45;++i)pose=p.update(dt,in);
         near(pose.shoot,0,.001f);near(pose.fist,0,.001f);
     });
+    test("hands: live fingers go with the trigger, the grip and where the thumb is, and close round what the hand has", [] {
+        const float dt=1.f/90;FingerPoser p;FingerInput in;in.tracked=in.feels=true;Fingers f;
+        const auto run=[&](int n=60){for(int i=0;i<n;++i)f=p.update(dt,in);};
+        // Nothing touched: the first finger points and the thumb is up, the others at rest.
+        run();check(f.curl[0]<.01f&&f.thumb<.01f&&f.curl[2]>.1f&&f.curl[2]<.4f,"not an open hand");
+        // Resting on the trigger and the stick; the stick takes the thumb along.
+        in.onTrigger=in.thumbDown=true;in.stickX=-1;run();check(f.curl[0]>.15f&&f.curl[0]<.35f&&f.thumb>.98f&&f.aside<-.95f,"a finger not where it rests");
+        in.stickX=0;in.trigger=1;run();check(f.curl[0]>.98f&&f.curl[1]<.4f,"the trigger moved another finger");
+        in.trigger=0;in.squeeze=1;run();check(f.curl[0]<.35f&&f.curl[1]>.98f&&f.curl[3]>.98f,"the grip is not the other three");
+        // A gun in it: all round that; let go, open again.
+        in.squeeze=.2f;in.held=.045f;run();check(f.curl[0]>.98f&&f.curl[3]>.98f&&f.round==.045f,"not closed round it");
+        in.held=0;in.squeeze=0;run();check(f.round==0&&f.curl[2]<.4f,"still round it");
+        // A fast open hand stays open; a fist begun is finished.
+        in.punch=1;run();check(f.curl[2]<.4f,"a fist nobody made");in.squeeze=.3f;run();check(f.curl[0]>.98f&&f.curl[3]>.98f,"half a fist");
+        in.flat=true;run();check(f.curl[0]<.01f&&f.curl[3]<.01f,"not flat on the wall");in.tracked=false;f=p.update(dt,in);check(f.thumb==0,"an untracked hand");
+        // A runtime that tells no touches: no pointing finger all the time.
+        FingerPoser old;FingerInput none;none.tracked=true;for(int i=0;i<60;++i)f=old.update(dt,none);check(f.curl[0]>.15f&&f.thumb>.3f,"a touch nobody told of");
+    });
+    test("hands: a still hand points still, a fast one is not held up, and one that has somebody hangs back", [] {
+        const float dt=1.f/90;const auto turned=[](float a){return Quat{0,std::sin(a/2),0,std::cos(a/2)};};
+        const auto yaw=[](Quat q){return 2*std::atan2(q.y,q.w);};
+        float shake[4]{};
+        for(int help=0;help<4;++help){HandFeel h;for(int i=0;i<400;++i){const float a=.006f*std::sin(i*2.1f)+.004f*std::sin(i*1.3f);
+                const auto out=h.update(dt,{{.3f,1.2f,-.4f},turned(a)},{0,1.7f,0},help,0);check(length(out.position-Vec3{.3f,1.2f,-.4f})<1e-5f,"an empty hand moved");if(i>50)shake[help]=std::max(shake[help],std::abs(yaw(out.orientation)));}}
+        check(shake[1]<shake[0]&&shake[2]<shake[1]&&shake[3]<shake[2]&&shake[2]<shake[0]*.6f,"no steadier");
+        // Turned a quarter in a fifth of a second: never more than 4 degrees behind.
+        {HandFeel h;for(int i=0;i<60;++i){const float a=1.57f*std::min(1.f,i*dt/.2f);const auto out=h.update(dt,{{},turned(a)},{},2,0);check(std::abs(yaw(out.orientation)-a)<.07f,"a flick held up");}}
+        // Walking and turning on the spot lag nothing; the hand with him does, and is there in the end.
+        {HandFeel h;float behind=0;for(int i=0;i<300;++i){const Vec3 head{i*dt*3,1.7f,0},at=head+Vec3{0,-.4f,-.4f};behind=std::max(behind,length(h.update(dt,{at,{}},head,2,1).position-at));}check(behind<.001f,"he lags the player's own walk");}
+        {HandFeel one,two;float a=0,b=0;Vec3 end;for(int i=0;i<260;++i){const Vec3 at{std::min(1.f,std::max(0,i-90)*dt*1.5f),1.3f,-.4f};a=std::max(a,length(one.update(dt,{at,{}},{0,1.7f,0},2,.8f).position-at));end=two.update(dt,{at,{}},{0,1.7f,0},2,.4f).position;b=std::max(b,length(end-at));}
+         check(a>.08f&&a<=.151f&&b>.03f&&b<a*.7f&&length(end-Vec3{1,1.3f,-.4f})<.01f,"no weight in him, or he never comes");}
+    });
+    test("hands: a palm pushed into somebody shoves him back, both together further; a blow or a touch does not", [] {
+        using namespace limbs;const float dt=1.f/60;
+        const auto count=[&](Vec3 into,Vec3 v,bool two,int frames){Shoves s;int n=0,both=0;for(int i=0;i<frames;++i){s.press(0,5,into,v);if(two)s.press(1,5,into,v);if(const auto o=s.update(dt);o.who){++n;both+=o.both;check(o.who==5&&dot(o.way,Vec3{0,0,-1})>.95f,"the wrong way");}}return std::pair{n,both};};
+        // Held in one push, `press` renews: it is one shove when the palm stops.
+        {Shoves s;int n=0;for(int i=0;i<60;++i){if(i<6)s.press(0,5,{0,0,-.05f},{0,0,-1});n+=s.update(dt).who!=0;}check(n==1,"not one shove for one push");}
+        {const auto [n,both]=count({0,0,-.05f},{0,0,-1.2f},true,60);check(n>=1&&n<=2&&n==both,"not one with both");}
+        check(count({0,0,-.05f},{0,0,-4},false,60).first==0&&count({0,0,-.05f},{0,0,-.2f},false,60).first==0&&count({0,0,-.005f},{0,0,-1},false,60).first==0&&count({0,0,-.05f},{0,0,1},false,60).first==0,"a shove from a blow, a touch or a hand drawn back");
+        // Out of a crate, on the player's side of it.
+        const Vec3 out=outOfBall({0,1,-.05f},{0,1,0},.26f,{0,1.7f,2});check(length(Vec3{0,1,-.05f}+out)>1&&std::abs(length(Vec3{0,1,-.05f}+out-Vec3{0,1,0})-.26f)<.01f&&out.z>0&&length(outOfBall({0,1,1},{0,1,0},.26f,{0,1.7f,2}))==0,"a hand in a crate");
+    });
     test("hands: a hand that takes the other hand's web grips it; a web ball shoots; a punch is a fist", [] {
         const float dt=1.f/90;
         HandPose pose;
@@ -13907,14 +13950,18 @@ int main() {
                                         {b,"/user/hand/right/input/b/click"},{x,"/user/hand/left/input/x/click"},
                                         {menu,"/user/hand/left/input/menu/click"}})
             touch.push_back(button);
-        check(paths(of(ControllerKind::touch))==touch,"the Touch layout changed");
+        // And, since December 22, where the fingers rest; the rest as it was, before them.
+        const auto resting=[](Paths& all){size_t n=0;while(!all.empty()&&(all.back().first==triggerTouch||all.back().first==thumbTouch)){check(all.back().second.ends_with("/touch"),"a touch that is a press");all.pop_back();++n;}return n;};
+        auto touchNow=paths(of(ControllerKind::touch));
+        check(resting(touchNow)==10&&touchNow==touch,"the Touch layout changed");
         check(std::string(of(ControllerKind::touch).profile)=="/interaction_profiles/oculus/touch_controller" &&
               !of(ControllerKind::touch).extension,"the Touch profile changed");
         auto index=hands("/input/squeeze/force");
         for (const auto& button : Paths{{a,"/user/hand/right/input/a/click"},{y,"/user/hand/left/input/b/click"},
                                         {b,"/user/hand/right/input/b/click"},{x,"/user/hand/left/input/a/click"}})
             index.push_back(button);
-        check(paths(of(ControllerKind::index))==index,"the Index layout changed");
+        auto indexNow=paths(of(ControllerKind::index));
+        check(resting(indexNow)==8&&indexNow==index,"the Index layout changed");
         check(std::string(of(ControllerKind::index).profile)=="/interaction_profiles/valve/index_controller" &&
               !of(ControllerKind::index).extension,"the Index profile changed");
         // The Steam Frame: Valve's profile and extension, and only paths Valve's "Steam Frame Input" page lists.
@@ -23116,6 +23163,24 @@ int main() {
             }
         }
     });
+    test("body: live fingers: each on its own, round what the hand has and no further, the thumb with the stick", [&] {
+        for(const bool odd:{false,true}){
+            auto b=testBody(odd,true);body::Config c;c.hideHead=false;
+            const auto with=[&](auto set){auto t=heroHandsOut(0);for(auto& h:t.hands){h.live=true;set(h);}body::State s;return solved(b,t,s,c);};
+            const auto open=with([](auto&){}),points=with([](auto& h){h.curl[1]=h.curl[2]=h.curl[3]=1;}),shut=with([](auto& h){for(auto& x:h.curl)x=1;h.thumb=1;}),
+                       round=with([](auto& h){for(auto& x:h.curl)x=1;h.thumb=1;h.round=.045f;});
+            for(int side=0;side<2;++side){const auto& arm=b.rig.arms[side];const auto& f=arm.fingers;
+                const auto moved=[&](const std::vector<float>& a,const std::vector<float>& to,int joint){return length(b.at(a,joint)-b.at(to,joint));};
+                check(moved(open,points,f[0][4])<.002f&&moved(open,points,f[1][4])>.03f,"the first finger went with the others");
+                check(moved(open,shut,f[0][4])>.03f,"no fist");
+                // Round an arm the tips stand off the palm where a fist's are in it.
+                const Vec3 palm=heroPalm(b,round,side);const auto deep=[&](const std::vector<float>& p){return dot(b.at(p,f[1][4])-b.at(p,f[1][1]),palm);};
+                check(deep(round)>deep(shut)+.01f,"the fingers went through what they hold");
+                const auto left=with([](auto& h){h.thumb=1;h.aside=-1;}),right=with([](auto& h){h.thumb=1;h.aside=1;});
+                check(moved(left,right,arm.thumbChain.back())>.008f&&moved(left,right,f[1][4])<.002f,"the thumb is not on the stick");
+                for(const auto* p:{&open,&points,&shut,&round,&left,&right})for(const float v:*p)check(std::isfinite(v),"a joint of nothing");}
+        }
+    });
     test("body: nothing the game's animation does to a hand shows: palm, spread, twist, thumb and wrist alike", [&] {
         for(const bool odd:{false,true}){
             auto b=testBody(odd,true);
@@ -25107,7 +25172,7 @@ int main() {
                   all[87].choices.size() == 4 && all[87].place == Place::tab,
               "COMFORT VIGNETTE: OFF to HIGH, after CUTSCENES");
         constexpr size_t firstRealistic = 88;
-        check(all.size() == firstRealistic + std::size(realistic) + 1 && all.back().item == Item::penthouse, "the realistic flips' rows are not the last");
+        check(all.size() == firstRealistic + std::size(realistic) + 2 && all.back().item == Item::aimHelp && Values{}.aimHelp == 2 && withTabOnly({}, "aim_help=0\n").aimHelp == 0, "the realistic flips' rows are not the last");
         for (size_t i = 0; i < std::size(realistic); ++i)
             check(all[firstRealistic + i].item == realistic[i], "the realistic flips' rows out of order");
         check(std::strcmp(all[firstRealistic].title, "REALISTIC FLIPS") == 0 && all[firstRealistic].choices.empty(),
@@ -25325,7 +25390,7 @@ int main() {
                                                          : Place::tab),
                   "a row in the wrong place");
         }
-        check(std::count_if(all.begin(), all.end(), [](const Row& r) { return r.place == Place::tab; }) == 94,
+        check(std::count_if(all.begin(), all.end(), [](const Row& r) { return r.place == Place::tab; }) == 95,
               "the tab's own rows");
         check(all[1].item == Item::webStyle && std::strcmp(all[1].title, "WEB STYLE") == 0 &&
                   all[1].choices.size() == 2 && std::strcmp(all[1].choices[0], "REALISTIC") == 0 &&
@@ -25762,7 +25827,7 @@ int main() {
                   "jump=0\nsoft_landing=0\nspidy_run=0\nspidy_run_from_standing=0\nweb_aim_source=0\nforearm_"
                   "blend=100\nweb_landing_smooth=0\nweb_landing_impact_speed=24\nsteady_states=0\ncombat_"
                   "responsive=0\nspidy_run_jump=1\nforearm_aim_limit=180\npalm_shooters=0\nweb_lines=0\nair_"
-                  "fists=1\ncomfort_vignette=0\n",
+                  "fists=1\ncomfort_vignette=0\naim_help=2\n",
               "the defaults' text");
         Values changed = defaults;
         changed.recordingFov = 140;

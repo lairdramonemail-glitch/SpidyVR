@@ -229,6 +229,72 @@ template <class At> Vec3 outOf(const Joints& joints, Vec3 hand, Vec3 eyes, At at
     return limited(best, .4f);
 }
 
+// The same out of a thing about as wide as it is high.
+inline Vec3 outOfBall(Vec3 hand, Vec3 centre, float round, Vec3 eyes) {
+    Vec3 d = hand - centre;
+    if (!finite(d) || !(length(d) < round))
+        return {};
+    const Vec3 way = normalized(eyes - centre);
+    d -= way * dot(d, way);
+    return limited(centre + d + way * std::sqrt(std::max(round * round - dot(d, d), 0.f)) - hand, .4f);
+}
+// A palm pushed into somebody, slower than a blow: a shove, which sends him
+// back; with both palms at once, further. One at a time, with a pause.
+struct Shove {
+    std::uint64_t who{};
+    unsigned hand{};
+    bool both{};
+    Vec3 way{};
+};
+class Shoves {
+  public:
+    static constexpr float slowest = .55f, fastest = 2.1f, deep = .015f, together = .12f, pause = .7f;
+    // `into`: how far, and which way, the palm is in him.
+    void press(unsigned hand, std::uint64_t who, Vec3 into, Vec3 velocity) {
+        const float in = length(into);
+        if (hand > 1 || !(in > deep) || !finite(velocity))
+            return;
+        // By the way it goes: his skin is found on the side of the eyes.
+        const Vec3 flat{velocity.x, 0, velocity.z};
+        const float speed = length(flat);
+        if (speed < slowest || speed > fastest || dot(flat, into) <= 0)
+            return;
+        pressed_[hand] = {who, normalized(flat), together};
+    }
+    Shove update(float dt) {
+        wait_ = std::max(0.f, wait_ - dt);
+        Shove out;
+        for (unsigned i = 0; i < 2; ++i) {
+            auto& p = pressed_[i];
+            if (!p.who)
+                continue;
+            const auto& o = pressed_[1 - i];
+            const bool both = o.who == p.who;
+            p.left -= dt;
+            // A moment for the other palm.
+            if (!both && p.left > 0)
+                continue;
+            if (!wait_ && !out.who) {
+                out = {p.who, i, both, both ? normalized(p.way + o.way) : p.way};
+                wait_ = pause;
+            }
+            if (both)
+                pressed_[1 - i] = {};
+            p = {};
+        }
+        return out;
+    }
+
+  private:
+    struct Press {
+        std::uint64_t who{};
+        Vec3 way{};
+        float left{};
+    };
+    Press pressed_[2]{};
+    float wait_{};
+};
+
 // What the hands do to him now.
 struct Hold {
     std::uint64_t record{};

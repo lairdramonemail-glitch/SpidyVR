@@ -329,6 +329,10 @@ XrAction XrRuntime::actionFor(ControllerInput input) const {
         return stickClick_;
     case ControllerInput::haptic:
         return haptic_;
+    case ControllerInput::triggerTouch:
+        return triggerTouch_;
+    case ControllerInput::thumbTouch:
+        return thumbTouch_;
     case ControllerInput::a:
         return jump_;
     case ControllerInput::b:
@@ -373,6 +377,15 @@ void XrRuntime::suggest(const ControllerLayout& layout) {
         suggested.countSuggestedBindings = static_cast<uint32_t>(bindings.size());
         suggested.suggestedBindings = bindings.data();
         result = xrSuggestInteractionProfileBindings(instance_, &suggested);
+        // A runtime that knows no touches is asked again without them.
+        if (XR_FAILED(result)) {
+            std::erase_if(bindings, [&](const XrActionSuggestedBinding& b) {
+                return b.action == triggerTouch_ || b.action == thumbTouch_;
+            });
+            suggested.countSuggestedBindings = static_cast<uint32_t>(bindings.size());
+            suggested.suggestedBindings = bindings.data();
+            result = xrSuggestInteractionProfileBindings(instance_, &suggested);
+        }
     } catch (const std::runtime_error&) {
         if (!layout.extension)
             throw;
@@ -471,6 +484,8 @@ void XrRuntime::createActions() {
     buttonB_ = action("button_b", "Back (menus)", XR_ACTION_TYPE_BOOLEAN_INPUT, false);
     buttonX_ = action("button_x", "X (menus)", XR_ACTION_TYPE_BOOLEAN_INPUT, false);
     menu_ = action("menu", "Pause menu", XR_ACTION_TYPE_BOOLEAN_INPUT, false);
+    triggerTouch_ = action("trigger_touch", "Finger on the trigger", XR_ACTION_TYPE_BOOLEAN_INPUT);
+    thumbTouch_ = action("thumb_touch", "Thumb down", XR_ACTION_TYPE_BOOLEAN_INPUT);
     haptic_ = action("haptic", "Web feedback", XR_ACTION_TYPE_VIBRATION_OUTPUT);
     // The Steam Frame's own buttons only where its layout is offered: every
     // other runtime gets the actions it got before.
@@ -636,6 +651,17 @@ XrFrame XrRuntime::input(XrTime time) {
         get.action = stickClick_;
         xr(xrGetActionStateBoolean(session_, &get, &click), "Thumbstick click");
         hand.stickClick = click.isActive && click.currentState;
+        // An extra: a runtime that will not say leaves the hand as it was.
+        const auto touched = [&](XrAction action, bool& known) {
+            XrActionStateBoolean t{XR_TYPE_ACTION_STATE_BOOLEAN};
+            get.action = action;
+            const bool said = XR_SUCCEEDED(xrGetActionStateBoolean(session_, &get, &t)) && t.isActive;
+            known = known && said;
+            return said && t.currentState;
+        };
+        hand.feels = true;
+        hand.triggerTouch = touched(triggerTouch_, hand.feels);
+        hand.thumbTouch = touched(thumbTouch_, hand.feels);
     }
     auto boolean = [&](XrAction action) {
         XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};

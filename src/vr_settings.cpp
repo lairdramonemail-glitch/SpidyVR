@@ -169,6 +169,7 @@ std::span<const int> steps(Item item) {
     case Item::elasticWeb:
     case Item::softRelease:
     case Item::comfortVignette:
+    case Item::aimHelp:
         return levelSteps;
     case Item::slingshotSpeed:
         return slingshotSpeeds;
@@ -255,6 +256,8 @@ float numberOf(Item item, const Values& v) {
         return static_cast<float>(v.softRelease);
     case Item::comfortVignette:
         return static_cast<float>(v.comfortVignette);
+    case Item::aimHelp:
+        return static_cast<float>(v.aimHelp);
     case Item::slingshotSpeed:
         return static_cast<float>(v.slingshotSpeed);
     case Item::recordingSmoothing:
@@ -440,6 +443,7 @@ Values sanitized(Values v) {
     v.elasticWeb = std::clamp(v.elasticWeb, 0, 3);
     v.softRelease = std::clamp(v.softRelease, 0, 3);
     v.comfortVignette = std::clamp(v.comfortVignette, 0, 3);
+    v.aimHelp = std::clamp(v.aimHelp, 0, 3);
     v.slingshotSpeed = v.slingshotSpeed <= 0 ? 0 : std::clamp(v.slingshotSpeed, 20, 300);
     v.recordingSmoothing = std::clamp(v.recordingSmoothing, 0, 100);
     v.webRange = std::clamp(v.webRange, 10, 1000);
@@ -469,9 +473,9 @@ Values sanitized(Values v) {
     v.automaticHandThreshold = std::clamp(v.automaticHandThreshold, 50, 300);
     return v;
 }
-const std::array<Row, 100>& rows() {
+const std::array<Row, 101>& rows() {
     // The help fits the game's description column beside the rows.
-    static const std::array<Row, 100> all{{
+    static const std::array<Row, 101> all{{
         {Item::none, "WEBS", nullptr, {}},
         {Item::webStyle, "WEB STYLE",
          "Arcade: webs pass lamp posts, signs and cars, and swings stay above the street.", webStyleChoices},
@@ -711,7 +715,7 @@ const std::array<Row, 100>& rows() {
          {}},
         {Item::airFists,
          "AIR FISTS",
-         "A fast hand closes into a fist with nobody to punch. Off: only near enemies.",
+         "Swinging fast finishes a fist you have begun. Off: your fingers alone.",
          {}},
         // The launcher's Enemy types, not in the game's tab (its screen is Movement, next to the other combat
         // rows). Before the realistic flips' rows, which come last, so that the numbers of the rows before it
@@ -763,6 +767,7 @@ const std::array<Row, 100>& rows() {
          {}},
         {Item::penthouse, "PETER'S PENTHOUSE",
          "Fast travel to Norman's old place. Inside it, takes you back to the city.", penthouseChoices},
+        {Item::aimHelp, "AIM HELP", "Steadies where a still hand points. A fast hand is as quick as ever.", levelChoices},
     }};
     return all;
 }
@@ -782,7 +787,7 @@ const std::array<Screen, categoryCount>& screens() {
         Item::seated,    Item::height,    Item::cutscenes,       Item::calibrate,
     };
     static constexpr Item webs[] = {
-        Item::webStyle, Item::aimMarkers, Item::airWebs,
+        Item::webStyle, Item::aimMarkers, Item::aimHelp, Item::airWebs,
         Item::smartAnchor, Item::webRange, Item::webSpeed, Item::eyeAim,
         Item::webAimSource, Item::forearmBlend, Item::forearmAimLimit, Item::wristShooters,
         Item::palmShooters, Item::webAngle, Item::webTie, Item::webLines,
@@ -969,6 +974,9 @@ bool choose(Item item, int index, Values& v) {
     case Item::comfortVignette:
         v.comfortVignette = s[index];
         break;
+    case Item::aimHelp:
+        v.aimHelp = s[index];
+        break;
     case Item::slingshotSpeed:
         v.slingshotSpeed = s[index];
         break;
@@ -1136,6 +1144,7 @@ constexpr TabOnly tabOnly[] = {
     {"web_lines", &Values::webLines, nullptr},
     {"air_fists", &Values::airFists, nullptr},
     {"comfort_vignette", nullptr, &Values::comfortVignette},
+    {"aim_help", nullptr, &Values::aimHelp},
 };
 } // namespace
 std::string tabOnlyText(const Values& v) {

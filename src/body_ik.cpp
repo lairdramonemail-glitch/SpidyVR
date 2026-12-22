@@ -1694,7 +1694,10 @@ Result solve(Pose& pose, const Rig& rig, const Targets& targets, const Config& c
         // bend from the bone before it. (Bending each bone toward the palm's
         // normal instead turned the last ones backward once a finger curled
         // past it: a claw.)
-        const float fist = std::clamp(std::isfinite(hand.fist) ? hand.fist : 0.f, 0.f, 1.f) * own;
+        const auto part = [](float v, float low = 0) { return std::isfinite(v) ? std::clamp(v, low, 1.f) : 0.f; };
+        const float fist = part(hand.fist) * own;
+        const auto closes = [&](size_t f) { return hand.live ? part(hand.curl[std::min<size_t>(f, 3)]) * own : fist; };
+        const float round = hand.live && std::isfinite(hand.round) && hand.round > 0 ? hand.round * s * arms : 0.f;
         const float shoot = std::clamp(std::isfinite(hand.shoot) ? hand.shoot : 0.f, 0.f, 1.f) * own;
         // Where the joint before `chain[k]` sends `local`: its hinge, and the
         // joint's bend about it now (NaN when there is none).
@@ -1769,12 +1772,20 @@ Result solve(Pose& pose, const Rig& rig, const Targets& targets, const Config& c
         if (arm.thumbChain.size() >= 4)
             for (size_t k = 1; k <= 2; ++k)
                 bendTo(arm.thumbChain, k, rig.thumbHinges[i][k - 1], c.openThumb, own);
-        if (fist > 0)
-            for (size_t f = 0; f < fingers; ++f) {
-                gather(arm.fingers[f], hinges[f][0], fist);
-                for (size_t k = 1; k <= 3 && k + 1 < arm.fingers[f].size(); ++k)
-                    bendFinger(f, k, c.fistBend[k - 1], fist);
+        for (size_t f = 0; f < fingers; ++f) {
+            const float close = closes(f);
+            if (close <= 0)
+                continue;
+            const auto& chain = arm.fingers[f];
+            gather(chain, hinges[f][0], close);
+            for (size_t k = 1; k <= 3 && k + 1 < chain.size(); ++k) {
+                // Round something: each bone lies along it, and goes no further.
+                const float bone = length(pose.position(chain[k + 1]) - pose.position(chain[k]));
+                const float most = round > 0 ? std::min(c.fistBend[k - 1], bone / (round + .009f * s * arms))
+                                             : c.fistBend[k - 1];
+                bendFinger(f, k, most, close);
             }
+        }
         // The thumb lies across the curled fingers, its tip on the middle
         // bones of the first two, out of the fist: its last joint bends to a
         // set bend, the one before it as far as puts the tip as far from the
@@ -1787,10 +1798,25 @@ Result solve(Pose& pose, const Rig& rig, const Targets& targets, const Config& c
                 onto += (pose.position(finger[2]) + pose.position(finger[3])) / 2;
                 ++middles;
             }
-        if (fist > 0 && thumb.size() >= 4 && middles) {
+        // Live, it lies there only over fingers that are closed; else it is on the
+        // stick, going with it, or round what the hand has.
+        const float over =
+            !hand.live ? fist
+                       : round > .02f * s * arms ? 0.f
+                                                 : part(hand.thumb) * own * part((std::min(closes(0), closes(1)) - .5f) / .35f);
+        if (hand.live && thumb.size() >= 4 && over < 1) {
+            const float down = part(hand.thumb) * own * (1 - over);
+            const float ahead = part(hand.along, -1) * .16f, held = round > 0 ? .3f : 0.f;
+            bendTo(thumb, 1, rig.thumbHinges[i][0], c.openThumb + .32f + held - ahead, down);
+            bendTo(thumb, 2, rig.thumbHinges[i][1], c.openThumb + .42f + held - ahead, down);
+            pose.turn(rig.below[static_cast<size_t>(thumb[0])],
+                      axisAngle(normalized(pose.direction(arm.hand, rig.handPalm[i])), part(hand.aside, -1) * .22f * down),
+                      pose.position(thumb[0]));
+        }
+        if (over > 0 && thumb.size() >= 4 && middles) {
             const Vec3 palm = normalized(pose.direction(arm.hand, rig.handPalm[i]));
             onto = onto / static_cast<float>(middles) + palm * (c.thumbRest * s * arms);
-            bendTo(thumb, 2, rig.thumbHinges[i][1], c.thumbBend, fist);
+            bendTo(thumb, 2, rig.thumbHinges[i][1], c.thumbBend, over);
             const Vec3 base = pose.position(thumb[0]), knuckle = pose.position(thumb[1]);
             Vec3 hinge;
             if (const float now = hingeAt(thumb, 1, rig.thumbHinges[i][0], hinge); std::isfinite(now)) {
@@ -1806,10 +1832,10 @@ Result solve(Pose& pose, const Rig& rig, const Targets& targets, const Config& c
                         best = b;
                     }
                 }
-                pose.turn(rig.below[static_cast<size_t>(thumb[1])], axisAngle(hinge, (best - now) * fist), knuckle);
+                pose.turn(rig.below[static_cast<size_t>(thumb[1])], axisAngle(hinge, (best - now) * over), knuckle);
             }
             pose.turn(rig.below[static_cast<size_t>(thumb[0])],
-                      partial(between(pose.position(thumb.back()) - base, onto - base), fist), base);
+                      partial(between(pose.position(thumb.back()) - base, onto - base), over), base);
         }
         if (shoot <= 0)
             continue;

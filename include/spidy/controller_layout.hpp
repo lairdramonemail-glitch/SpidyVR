@@ -27,6 +27,9 @@ enum class ControllerInput : uint8_t {
     stick,
     stickClick,
     haptic,
+    // Where a finger rests: on the trigger; the thumb, on anything of its own.
+    triggerTouch,
+    thumbTouch,
     // XrFrame::buttons.
     a,
     b,
@@ -98,6 +101,16 @@ inline constexpr ControllerBinding touch[] = {
     {b, "/user/hand/right/input/b/click"},
     {x, "/user/hand/left/input/x/click"},
     {menu, "/user/hand/left/input/menu/click"},
+    {triggerTouch, "/user/hand/left/input/trigger/touch"},
+    {triggerTouch, "/user/hand/right/input/trigger/touch"},
+    {thumbTouch, "/user/hand/left/input/thumbstick/touch"},
+    {thumbTouch, "/user/hand/right/input/thumbstick/touch"},
+    {thumbTouch, "/user/hand/left/input/x/touch"},
+    {thumbTouch, "/user/hand/left/input/y/touch"},
+    {thumbTouch, "/user/hand/right/input/a/touch"},
+    {thumbTouch, "/user/hand/right/input/b/touch"},
+    {thumbTouch, "/user/hand/left/input/thumbrest/touch"},
+    {thumbTouch, "/user/hand/right/input/thumbrest/touch"},
 };
 // Index: A and B on each hand, the left ones Spidy's X and Y. No menu
 // button: their system button is the runtime's.
@@ -120,6 +133,14 @@ inline constexpr ControllerBinding index[] = {
     {y, "/user/hand/left/input/b/click"},
     {b, "/user/hand/right/input/b/click"},
     {x, "/user/hand/left/input/a/click"},
+    {triggerTouch, "/user/hand/left/input/trigger/touch"},
+    {triggerTouch, "/user/hand/right/input/trigger/touch"},
+    {thumbTouch, "/user/hand/left/input/thumbstick/touch"},
+    {thumbTouch, "/user/hand/right/input/thumbstick/touch"},
+    {thumbTouch, "/user/hand/left/input/a/touch"},
+    {thumbTouch, "/user/hand/left/input/b/touch"},
+    {thumbTouch, "/user/hand/right/input/a/touch"},
+    {thumbTouch, "/user/hand/right/input/b/touch"},
 };
 // Steam Frame: A, B, X, Y and Menu on the right, the D-pad and View on the
 // left. Its bumpers have no name the sources agree on (Valve's page says

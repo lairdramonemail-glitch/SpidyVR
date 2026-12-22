@@ -43,6 +43,7 @@
 #include "spidy/game_tracking.hpp"
 #include "spidy/game_warp.hpp"
 #include "spidy/guard_pose.hpp"
+#include "spidy/hand_feel.hpp"
 #include "spidy/hand_pose.hpp"
 #include "spidy/impact_sound.hpp"
 #include "spidy/voice_pool.hpp"
@@ -1415,6 +1416,9 @@ DWORD WINAPI run(void*) {
         // its own web holds (attachedBefore); and an enemy is marked or
         // within a fist's reach.
         HandPoser fingers[2];
+        FingerPoser fingersLive[2];
+        Fingers liveHands[2];
+        HandFeel handFeel[2];
         Vec3 gripsBefore[2]{};
         bool gripsSeen[2]{};
         bool ballShot[2]{}, webTaken[2]{}, fightNear{};
@@ -2533,6 +2537,24 @@ DWORD WINAPI run(void*) {
                         }
                         wallStandKey = b;
                         rig.wallStand(wallStand);
+                    }
+                    // How the hands feel (hand_feel.hpp): held still, they point still; with
+                    // somebody in them, they hang back.
+                    for (unsigned i = 0; i < 2; ++i) {
+                        auto& hand = controller.hands[i];
+                        if (!hand.valid || !validTrackedPose(hand.grip)) {
+                            handFeel[i].reset();
+                            continue;
+                        }
+                        const auto& his = grabState.hands[i];
+                        const auto& others = grabState.hands[1 - i];
+                        const bool has = his.phase && his.byHand;
+                        const bool both = has && others.phase && others.byHand && others.target == his.target;
+                        const bool person = his.kind == static_cast<uint32_t>(game_targets::Kind::bot) ||
+                                            his.kind == static_cast<uint32_t>(game_targets::Kind::pedestrian);
+                        hand.grip = handFeel[i].update(frame.seconds, hand.grip, controller.head.position,
+                                                       flatScreen ? 0 : values.aimHelp,
+                                                       !has || flatScreen ? 0.f : (person ? .8f : .35f) * (both ? .5f : 1.f));
                     }
                     motion = rig.update(seated::raised(controller, seatRaise), feet, {camera[8], camera[9], camera[10]}, gameplay,
                                         swingState.owned ? Vec3{0, 1, 0} : heroUp, flipAir, hold,
@@ -5902,6 +5924,27 @@ DWORD WINAPI run(void*) {
                             doing.airFists = values.airFists;
                             ballShot[i] = false;
                             const auto fingered = fingers[i].update(seconds, doing);
+                            {
+                                const auto& his = grabState.hands[i];
+                                FingerInput f;
+                                f.tracked = tracked;
+                                f.flat = doing.wallContact;
+                                f.trigger = hand.trigger;
+                                f.squeeze = hand.squeeze;
+                                f.feels = hand.feels;
+                                f.onTrigger = hand.triggerTouch;
+                                f.thumbDown = hand.thumbTouch;
+                                f.stickX = hand.stickX;
+                                f.stickY = hand.stickY;
+                                // An arm, a gun or a web: as thick as it is.
+                                f.held = his.phase && his.byHand
+                                             ? (his.kind == static_cast<uint32_t>(game_targets::Kind::throwable) ? .06f : .045f)
+                                         : (doing.gripping || doing.holding) && std::max(hand.squeeze, doing.web) > .3f ? .012f
+                                                                                                                       : 0.f;
+                                f.reaching = !his.phase && fightNear && length(skinNow[i]) < .001f && speed < 1.2f;
+                                f.punch = values.airFists ? std::clamp((speed - 1.2f) / 1.3f, 0.f, 1.f) : 0.f;
+                                liveHands[i] = fingersLive[i].update(seconds, f);
+                            }
                             // Quickly out to an enemy's skin, softly back from it.
                             const Vec3 skin = skinOf(i);
                             skinNow[i] += (skin - skinNow[i]) *
@@ -5932,6 +5975,7 @@ DWORD WINAPI run(void*) {
                             const Quat yaw = Quat::yaw(motion.swing.trackingYaw);
                             pose.tilt = yaw * tilt * yaw.conjugate();
                         }
+                        native_body::fingers(liveHands);
                         native_body::submit(pose);
                     }
                     // Keep publishing tracking while the engine renders earlier
