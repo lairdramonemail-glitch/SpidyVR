@@ -14713,12 +14713,6 @@ int main() {
         }
         game_pad::WalkStick w;float r=.3f,f=.4f;w.update(.01f,false,r,f,0);check(r==.3f&&f==.4f,"changed where not allowed");
     });
-    test("limbs: a hand inside him is drawn at his skin, on the player's side", [] {
-        const Man man;const auto at=[&](int j){return guard_pose::at(man.rest.data(),j);};
-        const Vec3 eyes{0,1.6f,1};const auto out=[&](Vec3 h){return h+limbs::outOf(man.rig.joints,h,eyes,at);};
-        for(const Vec3 h:{Vec3{0,1.2f,.05f},Vec3{.03f,1.2f,-.1f},Vec3{0,1.62f,0}})check(out(h).z>.08f,"left inside him or out of his back");
-        check(length(limbs::outOf(man.rig.joints,{0,1.2f,.3f},eyes,at))<1e-6f,"a hand outside was moved");
-    });
     test("the palm is where the web shooter's place says", [] {
         for(unsigned i=0;i<2;++i){const Pose grip{{1,2,3},Quat::around(normalized(Vec3{2,3,-1}),.9f)};
             check(length(palmOfShooter(webShooter(grip,i),i).position-grip.position)<1e-5f,"not the grip");}
@@ -14815,6 +14809,12 @@ int main() {
             most=std::max(most,moved.toWorld(guard_pose::at(p.data(),6)).z-moved.toWorld(guard_pose::at(p.data(),8)).z);}
         check(most>.1f,"his arms do not trail");
         for(float v:p)check(std::isfinite(v),"a joint is no number");
+    });
+    test("limbs: a hand inside him is drawn at his skin, on the player's side", [] {
+        const Man man;const auto at=[&](int j){return guard_pose::at(man.rest.data(),j);};
+        const Vec3 eyes{0,1.6f,1};const auto out=[&](Vec3 h){return h+limbs::outOf(man.rig.joints,h,eyes,at);};
+        for(const Vec3 h:{Vec3{0,1.2f,.05f},Vec3{.03f,1.2f,-.1f},Vec3{0,1.62f,0}})check(out(h).z>.08f,"left inside him or out of his back");
+        check(length(limbs::outOf(man.rig.joints,{0,1.2f,.3f},eyes,at))<1e-6f,"a hand outside was moved");
     });
     test("an enemy held by the wrist is pulled only once his arm is out straight, then hangs from it", [] {
         struct Armed : GrabTargets {
