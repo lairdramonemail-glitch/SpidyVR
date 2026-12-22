@@ -15117,8 +15117,15 @@ int main() {
         for(int i=0;i<600;++i){a.hero=Vec3{0,12,i*dt*20};both();webs+=one.pose().webbed;if(i>200)worst=std::max(worst,length(one.pose().position-a.hero));}
         check(webs>60&&worst<30,"he did not keep up on webs");
         // As on a string: by either hand in turn, let go of between; faster below than above; and no jerk from one to the next.
-        {int by[3]{};float low=1e9f,high=0,jerk=0;Vec3 was=one.pose().velocity;for(int i=600;i<1500;++i){a.hero=Vec3{0,24,i*dt*20};both();const Vec3 v=one.pose().velocity;if(i>900){++by[one.pose().webbed];low=std::min(low,length(v));high=std::max(high,length(v));jerk=std::max(jerk,length(v-was));}was=v;}
-         check(by[0]>40&&by[1]>60&&by[2]>60,"not hand over hand");check(high>low*1.5f,"at one speed all the way");check(jerk<6,"a jerk between two swings");}
+        {for(auto* m:{&one,&two}){int by[4]{},kick=0,trick=0;float low=1e9f,high=0,jerk=0,turn=0,least=1,most=0;Vec3 was{};float phase=-1;
+            for(int i=600;i<2400;++i){a.hero=Vec3{0,26,i*dt*20};both();const auto& p=m->pose();if(i>1000){++by[p.webbed];kick+=kicks(p.clip);trick+=!p.webbed;low=std::min(low,length(p.velocity));high=std::max(high,length(p.velocity));jerk=std::max(jerk,length(p.velocity-was));
+                    if(p.webbed&&phase>=0){turn=std::max(turn,std::abs(p.phase-phase));least=std::min(least,p.phase);most=std::max(most,p.phase);}}
+                phase=p.webbed?p.phase:-1;was=p.velocity;}
+            check(by[0]>200&&by[3]>60&&(m==&one?by[3]>by[1]+by[2]:by[1]>80&&by[2]>80&&by[3]<by[1]+by[2]),"not each in his own way");check(kick>30,"never his legs out ahead");
+            check(high>low*1.5f,"at one speed all the way");check(jerk<6,"a jerk between two swings");check(turn<.05f&&least<.3f&&most>.7f,"his body does not go with the swing, or jumps");}
+         // Low down a street, no room for an arc: zips, each begun once.
+         {int zips=0;const auto plays=one.pose().play;for(int i=0;i<900;++i){a.hero=Vec3{0,4,3000+i*dt*20};both();if(i>200)zips+=one.pose().clip==Clip::zip;}check(zips>60&&one.pose().play-plays<40,"no zips, or begun again each frame");}
+         a.hero={0,12,200};for(int i=0;i<600;++i){a.hero=Vec3{0,12,200+i*dt*20};both();}}
         a.hero.y=1;a.heroVelocity={};a.heroGrounded=true;for(int i=0;i<500;++i)both();
         check(length(one.pose().position-a.hero)<4&&stood(one)&&one.pose().position.y<.01f,"did not come down beside him");
         // Beyond a building 20 m high.

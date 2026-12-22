@@ -3,6 +3,8 @@
 #include "spidy/allies.hpp"
 #include "spidy/game_fp.hpp"
 #include "spidy/home_decor.hpp"
+#include "spidy/limbs.hpp"
+#include "spidy/native_body.hpp"
 #include "spidy/voice_pool.hpp"
 #include <algorithm>
 #include <atomic>
@@ -27,7 +29,7 @@ constexpr uintptr_t gadgetRva = 0xd2dff0, // the drone gadget's own spawn: (para
     paramsRva = 0x159ec90, placeRva = 0x15a07e0, createRva = 0x190cfa0, actorSystem = 0x7a42f80,
     setUpRva = 0x159db20, activateRva = 0x159c9c0, resolveRva = 0x15a0560, removeRva = 0x1f65270,
     swapModelRva = 0x2135290, setMatrixRva = 0x191c0e0, playRva = 0x15bae90, addSetRva = 0x15e8d40,
-    setChoiceRva = 0x15c2a30, setRateRva = 0x15c2670, // (component, key, value); (component, rate, 0)
+    setChoiceRva = 0x15c2a30, setRateRva = 0x15c2670, setInputRva = 0x15c2c00, // (component, key, value); (component, rate, 0)
     findInTableRva = 0x16799a0, findInListRva = 0x167ab40, animType = 0x73d09e0;
 constexpr Check checks[] = {
     {gadgetRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x20, 0x4c, 0x8d, 0x05, 0x9f, 0x1b, 0x38}},
@@ -47,6 +49,7 @@ constexpr Check checks[] = {
     {playRva, {0x48, 0x89, 0x5c, 0x24, 0x20, 0x56, 0x57, 0x41, 0x56, 0x48, 0x83, 0xec, 0x30, 0xf3, 0x0f, 0x10}},
     {setChoiceRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x6c, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x48}},
     {setRateRva, {0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x6c, 0x24, 0x18, 0x56, 0x57, 0x41, 0x56, 0x48, 0x83}},
+    {setInputRva, {0x40, 0x55, 0x41, 0x56, 0x48, 0x83, 0xec, 0x38, 0x48, 0x8b, 0x41, 0x08, 0x44, 0x8b, 0xf2, 0x0f}},
     {addSetRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x6c, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57}},
 };
 constexpr Check movieCheck{movieRva,
@@ -70,7 +73,7 @@ constexpr const char* moves[static_cast<size_t>(Clip::count)][3] = {
     {"Air_ToTrick_Flip_Fwd", "Trick_Flip_Fwd", "Sprint_Jump"},
     {"Air_ToTrick_Spin_L", "Trick_Spin_L", "Sprint_High_Jump"},
     {"Fall_Cycle", "Spawn_Fall", "Stand_Jump"},
-    {"Web_Swing", "Web_Swing_2RH_A", "Fall_Cycle"},
+    {"Web_Swing_RH_A", "Web_Swing_RH", "Web_Swing"},
     {"Land", "Fall_Land", "Idle"},
     {"Melee_AirAttack_1", "Webstrike_CloseRange", "Melee_AirAttack_2"},
     {"Webstrike_CloseRange", "Melee_AirAttack_2", "Melee_AirAttack_1"},
@@ -84,6 +87,16 @@ constexpr const char* moves[static_cast<size_t>(Clip::count)][3] = {
     {"WAM_Kill_2", "Webstrike_CloseRange", "Melee_AirAttack_1"},
     {"WAM_Kill_17", "Melee_AirAttack_3", "Melee_AirAttack_1"},
     {"WAM_Kill_12", "Webstrike_Attack_Ground", "Melee_AirAttack_1"},
+    {"Web_Swing_LH_A", "Web_Swing_LH", "Web_Swing"},
+    {"Web_Swing_2RH_A", "Web_Swing", "Fall_Cycle"},
+    {"Web_Swing_Kick_RH_A", "Web_Swing_RH_A", "Web_Swing"},
+    {"Web_Swing_Kick_LH_A", "Web_Swing_LH_A", "Web_Swing"},
+    {"Web_Swing_Kick_2RH_A", "Web_Swing_2RH_A", "Web_Swing"},
+    {"WebZip_Jump_AirPose_2H", "WebZip_Jump_AirPose", "Air_Jump"},
+    {"Web_Swing_Spin_Jump_Mid_RH", "Trick_Spin_R", "Air_Jump"},
+    {"Web_Swing_Spin_Jump_Mid_LH", "Trick_Spin_L", "Air_Jump"},
+    {"Web_Swing_Jump_Mid_Long", "Web_Swing_Jump", "Air_Jump"},
+    {"Air_ToTrick_Flip_Bck", "Trick_Flip_Bck", "Sprint_Jump"},
 };
 constexpr uint64_t assetId(const char* path) {
     constexpr uint64_t poly = 0xC96C5795D7870F42ull;
@@ -177,11 +190,15 @@ bool leaving{}, tried[static_cast<size_t>(Clip::count)]{};
 int chosen[static_cast<size_t>(Clip::count)]{};
 uint64_t askedMs{}, talkMs{};
 uint32_t callsTold{};
+uint64_t backMs{};
+bool awayTold{}, fightersNear{};
+std::atomic<bool> sceneOn{};
+std::atomic<uint64_t> sceneMs{};
 uint32_t blowsHeard{}, fightsHeard{}, finishersHeard{}, stepSeen{};
 uint64_t stepMs{};
 unsigned faults{}, told{}, blowNotes{};
 SRWLOCK webLock = SRWLOCK_INIT;
-game_allies::Web webLines[2];
+game_allies::Web webLines[game_allies::mostWebs];
 unsigned webCount{};
 
 bool same(const Check& c) {
@@ -358,7 +375,9 @@ void play(uintptr_t anim, Clip clip) {
     for (; chosen[c] < 3; ++chosen[c]) {
         uint32_t made{};
         at<void*(__fastcall*)(uintptr_t, uint32_t*, uint32_t, uint32_t, float, void*)>(playRva)(
-            anim, &made, nameHash(moves[c][chosen[c]]), 0, clip >= Clip::hit1 ? .08f : .16f, nullptr);
+            anim, &made, nameHash(moves[c][chosen[c]]), 0,
+            clip >= Clip::hit1 && clip <= Clip::finish6 ? .08f : clip >= Clip::swingL || allies::swings(clip) ? .28f : .16f,
+            nullptr);
         const bool played = made && !(made & 0x80000000u);
         if (!tried[c] || !played) {
             tried[c] = true;
@@ -551,6 +570,7 @@ bool step(bool inGame, bool street) {
             // A loading screen: what was there goes with its level.
             comers.clear();
             fightOn = {};
+            backMs = now + 900;
             std::fill(std::begin(thingHandles), std::end(thingHandles), 0u);
             return true;
         }
@@ -558,7 +578,17 @@ bool step(bool inGame, bool street) {
         for (auto n = presses.exchange(0); n; --n)
             press();
         allies::Exchange e;
-        e.wanted = wanted;
+        // A scene, a load, a journey across town: gone, and beside him again.
+        const bool scene = sceneOn.load() && (!fightersNear || now - sceneMs.load() > 4500);
+        if (scene)
+            backMs = now + 500;
+        const bool away = now < backMs;
+        if (away != awayTold) {
+            awayTold = away;
+            if (wanted)
+                game_fp::note(away ? "allies: gone for the scene" : "allies: back after the scene");
+        }
+        e.wanted = away ? 0 : wanted;
         e.calls = calls.load();
         e.callAt = callAt.load();
         if (e.calls != callsTold) {
@@ -573,6 +603,7 @@ bool step(bool inGame, bool street) {
         if (!minds || minds(&e) != 0)
             return true;
         hereNow = e.here;
+        fightersNear = e.fighters != 0;
         talk(e, now);
         stepFoes(e, street, now);
         if (e.step != stepSeen) {
@@ -587,11 +618,11 @@ bool step(bool inGame, bool street) {
             for (unsigned i = 0; i < allies::count; ++i)
                 ask(modelPaths[i]); // both at once: the second is there when he is called
         }
-        game_allies::Web lines[2];
+        game_allies::Web lines[game_allies::mostWebs];
         unsigned count{};
         for (unsigned i = 0; i < allies::count; ++i) {
             auto& d = doubles[i];
-            if (!((wanted >> i) & 1u)) {
+            if (!((e.wanted >> i) & 1u)) {
                 remove(d);
                 continue;
             }
@@ -641,6 +672,20 @@ bool step(bool inGame, bool street) {
             if (anim && d.played != pose.play) {
                 d.played = pose.play;
                 play(anim, pose.clip);
+                // Tricks at the pace of what time there is between two webs.
+                if (!allies::strides(pose.clip))
+                    at<void(__fastcall*)(uintptr_t, float, uint32_t)>(setRateRva)(
+                        anim, allies::tricks(pose.clip) ? 1.35f : 1.f, 0);
+            }
+            // The game's own swing: one value says where on its arc he is, and
+            // his whole body goes with it, each frame.
+            if (anim && (allies::swings(pose.clip) || allies::kicks(pose.clip))) {
+                const auto input = at<bool(__fastcall*)(uintptr_t, uint32_t, float)>(setInputRva);
+                input(anim, nameHash("Swing_Angle2"), pose.phase);
+                input(anim, nameHash("Swing_Time"), pose.phase);
+                input(anim, nameHash("Swing_Angle"), pose.phase);
+                for (const char* middle : {"Twist", "Bend", "Lean"})
+                    input(anim, nameHash(middle), .5f);
             }
             // His feet at the pace he goes.
             if (anim && allies::strides(pose.clip)) {
@@ -662,8 +707,25 @@ bool step(bool inGame, bool street) {
             if (const auto instance = value<uintptr_t>(actor))
                 at<void(__fastcall*)(uintptr_t, const float*, uintptr_t)>(setMatrixRva)(instance, m, instance + 0x70);
             if (pose.webbed && d.dressed && finite(pose.anchor)) {
-                const Vec3 at{m[12], m[13], m[14]}, up{m[4], m[5], m[6]}, side{m[0], m[1], m[2]};
-                lines[count++] = {at + up * 2.05f + side * (pose.webbed == 1 ? .16f : -.16f), pose.anchor};
+                // From the hand it is in, where his pose has that now.
+                const auto place = limbs::Place::of(m);
+                const auto instance = value<uintptr_t>(actor);
+                const auto data = instance ? value<uintptr_t>(instance + 0xd8) : 0;
+                limbs::Joints joints;
+                const bool known = data && native_body::limbJoints(data, &joints);
+                for (const unsigned hand : {0u, 1u}) { // the right, the left
+                    if (!((pose.webbed >> hand) & 1u) || count >= game_allies::mostWebs)
+                        continue;
+                    const float across = hand ? -1.f : 1.f;
+                    Vec3 from = place.toWorld({across * .16f, 2.05f, 0});
+                    const auto wrist = joints.limb[(hand ? limbs::leftArm : limbs::rightArm) - 1].end;
+                    if (known && wrist >= 0) {
+                        const Vec3 there = place.toWorld(value<Vec3>(data + static_cast<uintptr_t>(wrist) * 64 + 48));
+                        if (finite(there) && length(there - place.at) < 3.5f)
+                            from = there;
+                    }
+                    lines[count++] = {from, pose.anchor + place.x * (pose.webbed == 3 ? across * .8f : 0.f)};
+                }
             }
         }
         AcquireSRWLockExclusive(&webLock);
@@ -717,6 +779,12 @@ void game_allies::uninstall() {
 void game_allies::minds(unsigned long(__stdcall* call)(void*)) {
     exchange = call;
 }
+void game_allies::scene(bool on) {
+    if (on != sceneOn.load()) {
+        sceneMs = GetTickCount64();
+        sceneOn = on;
+    }
+}
 bool game_allies::here() {
     return ready && hereNow.load() != 0;
 }
@@ -764,7 +832,7 @@ void game_allies::update(bool inGame, bool street) {
         game_fp::note("allies: the game refused them three times; off for this session");
     }
 }
-unsigned game_allies::webs(Web (&out)[2]) {
+unsigned game_allies::webs(Web (&out)[mostWebs]) {
     AcquireSRWLockShared(&webLock);
     std::copy(std::begin(webLines), std::end(webLines), std::begin(out));
     const auto n = webCount;

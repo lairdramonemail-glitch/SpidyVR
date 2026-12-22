@@ -2587,6 +2587,7 @@ DWORD WINAPI run(void*) {
                     // A cut from one scene to the next, a loading frame, a moment with no hero: the
                     // first-person view is held up to 1.5 s (never into play, which is `vrPlay`), so the next
                     // scene replaces it in place.
+                    game_allies::scene(sceneBase);
                     const uint64_t fpNow = GetTickCount64();
                     const bool fpBase = values.firstPersonCutscenes && !flatScreen;
                     // DISABLE THEATER SCREEN ENTIRELY (options bit 24): every scene the game plays is
@@ -6382,7 +6383,7 @@ DWORD WINAPI run(void*) {
                         }
                         // The webs the other two Spider-Men swing on.
                         if (!bare) {
-                            game_allies::Web theirs[2];
+                            game_allies::Web theirs[game_allies::mostWebs];
                             const unsigned n = game_allies::webs(theirs);
                             for (unsigned i = 0; i < n; ++i) {
                                 WebLine line;

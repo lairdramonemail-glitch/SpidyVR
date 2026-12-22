@@ -57,10 +57,31 @@ enum class Clip : std::uint32_t {
     finish4,
     finish5,
     finish6,
+    // On a web by the left hand (`swing`: the right), by both; the legs
+    // kicked out ahead of him; a zip; and what he does between two webs.
+    swingL,
+    swingBoth,
+    kickR,
+    kickL,
+    kickBoth,
+    zip,
+    twirlR,
+    twirlL,
+    leapOut,
+    back,
     count
 };
 constexpr bool strides(Clip c) {
     return c == Clip::walk || c == Clip::jog || c == Clip::sprint;
+}
+constexpr bool swings(Clip c) {
+    return c == Clip::swing || c == Clip::swingL || c == Clip::swingBoth;
+}
+constexpr bool kicks(Clip c) {
+    return c >= Clip::kickR && c <= Clip::kickBoth;
+}
+constexpr bool tricks(Clip c) {
+    return c == Clip::flip || c == Clip::spin || c == Clip::back;
 }
 constexpr bool finishes(Clip c) {
     return c >= Clip::finish1 && c <= Clip::finish6;
@@ -78,7 +99,10 @@ struct Pose {
     Vec3 forward{0, 0, 1}, up{0, 1, 0};
     Clip clip{};
     std::uint32_t play{}; // changes with each clip begun
-    std::uint32_t webbed{}; // 1: on a web by the right hand, 2: by the left
+    std::uint32_t webbed{}; // 1: a web in the right hand, 2: in the left, 3: in both
+    // Where on his arc he is, as the game's own swing has it: 0 the web ahead
+    // of him and his legs behind, .5 straight below it, 1 his legs out ahead.
+    float phase = .5f;
     Vec3 anchor{};
 };
 // Between the two modules: in, who is wanted; out, where they are, and how
@@ -205,14 +229,21 @@ class Ally {
         hop_ = std::max(0.f, hop_ - dt);
         watch(dt, a, world);
         rest_ = std::max(0.f, rest_ - dt);
-        if (flying_)
+        const bool flew = flying_;
+        if (flying_) {
             fly(dt, a, world, enemy);
-        else if (enemy)
+            // What is left of this step is the next swing's already.
+            if (!flying_ && released_ && !enemy && heroUp()) {
+                follow(dt, a, world);
+                if (flying_ && spare_ > 0)
+                    fly(spare_, a, world, enemy);
+            }
+        } else if (enemy)
             out = fight(dt, *enemy, a, world);
         else
             follow(dt, a, world);
         // On from one swing into the next without a frame's stop.
-        if (flying_ && released_ && !(t_ > 0))
+        if (!flew && flying_ && released_)
             fly(dt, a, world, enemy);
         if (flying_)
             speed_ = 0;
@@ -228,7 +259,7 @@ class Ally {
         return {v.x, 0, v.z};
     }
     void clip(Clip c) {
-        if (pose_.clip == c && (c == Clip::idle || c == Clip::fidget || c == Clip::swing || c == Clip::fall || strides(c)))
+        if (pose_.clip == c && (c == Clip::idle || c == Clip::fidget || swings(c) || kicks(c) || c == Clip::zip || c == Clip::fall || strides(c)))
             return;
         pose_.clip = c;
         ++pose_.play;
@@ -334,7 +365,7 @@ class Ally {
     }
     // Beside the hero, on what is under it; where he hangs or swings, in the air.
     // `ahead`: where that will be in so many seconds.
-    static constexpr float swingSeconds = 1.7f;
+    static constexpr float swingSeconds = 2.3f;
     static bool cruising(const Around& a) {
         return !a.heroGrounded && length(a.heroVelocity) > 8;
     }
@@ -389,7 +420,7 @@ class Ally {
             if (dip > 1) {
                 swings_ = true;
                 height_ = -dip;
-                pose_.anchor = half + Vec3{0, far * .55f + 9, 0} + Vec3{pose_.forward.z, 0, -pose_.forward.x} * (arcs_ % 2 ? 5.f : -5.f);
+                pose_.anchor = half + Vec3{0, far * .32f + 6, 0} + Vec3{pose_.forward.z, 0, -pose_.forward.x} * (arcs_ % 2 ? 4.f : -4.f);
             }
         }
         // Off his feet: up first, whichever way he goes. A web's dip, or a
@@ -402,13 +433,21 @@ class Ally {
         }
         flying_ = true;
         pose_.webbed = 0;
+        // Far, with no room for a swing: a web to where he goes, and along it.
+        zips_ = !swings_ && !leap && far > 11;
+        if (zips_) {
+            height_ = std::min(height_, std::max(1.2f, height_ * .5f + std::max(0.f, from_.y - to_.y) * .25f));
+            seconds_ = along ? seconds_ : std::clamp(far / std::max(pace * 1.25f, 24.f), .45f, 2.f);
+            pose_.anchor = to_ + Vec3{0, 1.6f, 0};
+        }
+        kicked_ = false;
         hand_ = arcs_ % 2 ? 1 : 2;
         ++arcs_;
         // From one web to the next he is in the air already, and stays in that move.
         if (swings_ && released_)
             return;
         released_ = false;
-        clip(swings_ ? Clip::jump : leap ? Clip::jump : arcs_ % 3 == 0 ? Clip::flip : arcs_ % 3 == 1 ? Clip::jump : Clip::spin);
+        clip(swings_ || zips_ ? Clip::jump : leap ? Clip::jump : arcs_ % 3 == 0 ? Clip::flip : arcs_ % 3 == 1 ? Clip::jump : Clip::spin);
     }
     void settle(Vec3 at) {
         pose_.position = at;
@@ -424,28 +463,48 @@ class Ally {
                   : heroUp() ? place(a, world, cruising(a) ? seconds_ * (1 - t_) : .55f) : slot(a, world);
         if (bumps_ == 0 && length(goal - to_) < 60)
             to_ += (goal - to_) * std::min(1.f, dt * 3);
+        spare_ = std::max(0.f, dt - (1 - t_) * seconds_);
         t_ = std::min(1.f, t_ + dt / seconds_);
         // On a web he is a weight on a string (the player, December 22: "look
         // more natural"): slow at the top, fast through the bottom, level where
         // one swing goes over into the next, and out to the side his web is on.
         constexpr float pi = 3.14159265f;
-        const float f = swings_ ? t_ - .42f * std::sin(2 * pi * t_) / (2 * pi) : t_;
+        const float f = swings_ ? t_ - .42f * std::sin(2 * pi * t_) / (2 * pi) : zips_ ? t_ * (1.5f - .5f * t_)
+                                  : t_;
         const float sag = std::sin(pi * f) * std::sin(pi * f);
-        Vec3 next = from_ + (to_ - from_) * f + Vec3{0, swings_ ? height_ * sag : height_ * 4 * t_ * (1 - t_), 0};
+        Vec3 next = from_ + (to_ - from_) * f + Vec3{0, swings_ ? height_ * sag : height_ * 4 * f * (1 - f), 0};
         if (swings_) {
             const Vec3 on = flat(to_ - from_);
             if (length(on) > 1)
                 next += normalized(Vec3{on.z, 0, -on.x}) * (hand_ == 1 ? 1.4f : -1.4f) * sag;
             // The web takes him a moment in, and he lets go on the way up.
-            if (t_ > .1f && t_ < .8f) {
-                pose_.webbed = hand_;
+            if (t_ > .14f && t_ < .76f) {
+                // The one in the Raimi suit has both hands on it as a rule, the
+                // other one hand, turn about: as each has it in his films.
+                const bool two = which_ ? arcs_ % 5 == 4 : arcs_ % 3 != 0;
+                pose_.webbed = two ? 3 : hand_;
                 released_ = false;
-                clip(Clip::swing);
-            } else if (t_ >= .8f && !released_) {
+                // As he comes up, now and then, the legs kicked out ahead.
+                if (arcs_ % 3 == 1 && t_ > .5f) {
+                    if (!kicked_)
+                        clip(two ? Clip::kickBoth : hand_ == 1 ? Clip::kickR : Clip::kickL);
+                    kicked_ = true;
+                } else
+                    clip(two ? Clip::swingBoth : hand_ == 1 ? Clip::swing : Clip::swingL);
+                // The web's way as he has it: ahead of him first, behind him last.
+                const Vec3 web = pose_.anchor - next - Vec3{0, middle, 0};
+                const float ahead = length(on) > .1f ? dot(web, normalized(on)) : 0;
+                pose_.phase = std::clamp(.5f + (std::atan2(web.y, ahead) / pi - .5f) * 1.25f, .04f, .96f);
+            } else if (t_ >= .76f && !released_) {
                 pose_.webbed = 0;
                 released_ = true;
-                clip(arcs_ % 4 == 1 ? Clip::flip : arcs_ % 4 == 3 ? Clip::spin : Clip::jump);
+                constexpr Clip done[]{Clip::flip, Clip::twirlR, Clip::leapOut, Clip::spin, Clip::back, Clip::leapOut, Clip::twirlL};
+                clip(done[(arcs_ + which_ * 3) % std::size(done)]);
             }
+        } else if (zips_) {
+            pose_.webbed = t_ > .06f && t_ < .6f ? 3 : 0;
+            if (pose_.webbed)
+                clip(Clip::zip);
         }
         const Vec3 way = next - pose_.position;
         const float step = length(way);
@@ -480,7 +539,8 @@ class Ally {
                 next.y = std::max(next.y, g->y);
         pose_.position = next;
         face(way, std::min(1.f, dt * 10));
-        const Vec3 lean = pose_.webbed ? normalized(pose_.anchor - next) : Vec3{0, 1, 0};
+        // The game's own poses have the lean of a swing in them.
+        const Vec3 lean{0, 1, 0};
         pose_.up = normalized(pose_.up + (lean - pose_.up) * std::min(1.f, dt * 8));
         if (t_ < 1)
             return;
@@ -719,9 +779,10 @@ class Ally {
                 return;
             }
             pose_.up = {0, 1, 0};
-            pose_.webbed = 1;
+            pose_.webbed = which_ ? 1 : 3;
+            pose_.phase = .5f;
             pose_.anchor = pose_.position + Vec3{0, 16, 0};
-            clip(Clip::swing);
+            clip(which_ ? Clip::swing : Clip::swingBoth);
             return;
         }
         const float along = length(flat(to)), heroSpeed = length(flat(a.heroVelocity));
@@ -755,7 +816,8 @@ class Ally {
     Clip stride_ = Clip::walk;
     std::uint64_t last_{}, called_{};
     unsigned hand_ = 1;
-    bool released_{};
+    bool released_{}, zips_{}, kicked_{};
+    float spare_{};
     float callLeft_{}, chase_{}, away_{}, shunLeft_{};
     std::uint64_t chased_{}, shunned_{};
     std::uint64_t target_{};

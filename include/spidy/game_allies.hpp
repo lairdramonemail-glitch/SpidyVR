@@ -31,5 +31,9 @@ void atHome(bool now);
 struct Web {
     Vec3 hand{}, anchor{};
 };
-unsigned webs(Web (&out)[2]);
+constexpr unsigned mostWebs = 4;
+unsigned webs(Web (&out)[mostWebs]);
+// The game plays a scene of its own now (a cutscene, a load): they are gone for
+// as long, and beside him again after. Each frame; any thread.
+void scene(bool on);
 } // namespace spidy::game_allies
