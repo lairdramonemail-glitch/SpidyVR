@@ -3015,6 +3015,8 @@ DWORD WINAPI run(void*) {
                             input.asks |= 16u;
                         if (input.focused && hopping)
                             input.asks |= 512u;
+                        if (input.focused && wallStand)
+                            input.asks |= 1024u;
                         // HANG: up and down the web (bits 6 to 8); the stick steers no swing.
                         if (input.focused && hang.on()) {
                             input.asks |= 64u | (hang.climb() > 0 ? 128u : hang.climb() < 0 ? 256u : 0u);
@@ -6722,6 +6724,7 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyXrStart(void* input) {
         calls.hold = &native_body::limbHolds;
         calls.disarm = &game_extras::disarm;
         calls.skin = &handSkin;
+        calls.note = &game_fp::note;
         grabLimbs(&calls);
     }
     sampleTie = reinterpret_cast<BridgeCall>(GetProcAddress(rays, "SpidyTieSample"));

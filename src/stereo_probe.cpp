@@ -2430,6 +2430,14 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyStart(void* value) {
         const unsigned char hudPlaceBytes[] = {0x40, 0x55, 0x53, 0x48, 0x8d, 0xac, 0x24, 0xc8, 0xfe,
                                                0xff, 0xff, 0x48, 0x81, 0xec, 0x38, 0x02, 0x00, 0x00};
         const unsigned char setTransformBytes[] = {0x40, 0x53, 0x48, 0x83, 0xec, 0x40, 0x0f, 0x10, 0x02, 0x33, 0xc0};
+        // Its own, or with the ray module's hook in its first five bytes
+        // (native_bodies: people held in a hand).
+        const auto setTransformEntry = [&] {
+            unsigned char first{};
+            return entry(0x191c0e0, setTransformBytes, sizeof(setTransformBytes)) ||
+                   (read(base + 0x191c0e0, &first, 1) && first == 0xe9 &&
+                    entry(0x191c0e0 + 5, setTransformBytes + 5, sizeof(setTransformBytes) - 5));
+        };
         // A view's adapted luminance for shaders: its own buffer at +16f0.
         const unsigned char adaptedLumBytes[] = {0x48, 0x8d, 0x81, 0xf0, 0x16, 0x00, 0x00, 0x48, 0x8b, 0x10};
         if (!entry(0x18a0bb0, maintainBytes, sizeof(maintainBytes)) ||
@@ -2466,7 +2474,7 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyStart(void* value) {
             !entry(0x191afb0, drawOffBytes, sizeof(drawOffBytes)) ||
             !entry(0x191b880, drawOnBytes, sizeof(drawOnBytes)) ||
             !entry(0x73ab80, hudPlaceBytes, sizeof(hudPlaceBytes)) ||
-            !entry(0x191c0e0, setTransformBytes, sizeof(setTransformBytes))) {
+            !setTransformEntry()) {
             result = 1002;
             break;
         }

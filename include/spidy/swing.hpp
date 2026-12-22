@@ -20,6 +20,19 @@ struct MoveResult {
 // The longest ray the game's world takes (native_rays::maxDistance): as far as
 // WEB RANGE reaches. A query past it is cut to it.
 constexpr float maxRayDistance = 1000;
+// Where a vehicle is and how it goes: its axes, unit, in the world.
+struct Carrier {
+    Vec3 x{1, 0, 0}, y{0, 1, 0}, z{0, 0, 1}, at{}, velocity{};
+    Vec3 out(Vec3 p) const {
+        return x * p.x + y * p.y + z * p.z;
+    }
+    Vec3 in(Vec3 p) const {
+        return {dot(p, x), dot(p, y), dot(p, z)};
+    }
+    bool valid() const {
+        return finite(x) && finite(y) && finite(z) && finite(at) && finite(velocity);
+    }
+};
 class WorldQueries {
   public:
     virtual ~WorldQueries() = default;
@@ -31,6 +44,11 @@ class WorldQueries {
         return raycast(origin, direction, distance);
     }
     virtual bool exists(std::uint64_t surface) const = 0;
+    // The vehicle a surface belongs to, standing or on its way; none for
+    // buildings, people and loose things.
+    virtual std::optional<Carrier> carrier(std::uint64_t) const {
+        return {};
+    }
 };
 class World : public WorldQueries {
   public:
@@ -262,6 +280,8 @@ struct Input {
     bool hanging{};
     // A held since the ground: the swing's own jump, at once; held on, it goes higher.
     bool hop{};
+    // He stands on the wall by choice: a web shot off it leaves him there.
+    bool wallStand{};
     int climb{};
 };
 // The tracking space's orientation in the world (Rig::orientation): hand
@@ -344,6 +364,9 @@ struct WallHold {
     Vec3 point{};     // on the wall beside the body
     float distance{}; // the body's centre from the wall
     float seconds{};  // on walls since it came onto one
+    // On a vehicle's side: carried along with it.
+    bool ride{};
+    std::uint64_t surface{};
 };
 enum class EventKind {
     Attach,
@@ -942,6 +965,15 @@ class Swing {
     bool tookWall_[2]{};
     bool leapHeld_{};
     WallHold wall_{};
+    // The ride (WallHold::ride): the vehicle as the step before had it, where
+    // the body was on it, and the speed it carries him at, taken off his own
+    // while the wall's rules move him and given back at the step's end.
+    void rideFrame(float dt, const WorldQueries& world);
+    void rideEnd(float dt);
+    std::optional<Carrier> vehicle_;
+    Vec3 rideAt_{}, carry_{}, carried_{};
+    float rideSeconds_{}, rideLift_{};
+    bool rideKnown_{};
     struct ClimbingHand {
         bool attached{}, held = true;
         Vec3 previous{}, rate{};

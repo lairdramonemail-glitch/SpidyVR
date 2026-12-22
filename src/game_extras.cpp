@@ -2,10 +2,12 @@
 #include "spidy/game_extras.hpp"
 #include "spidy/game_fp.hpp"
 #include "spidy/game_time.hpp"
+#include <MinHook.h>
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <intrin.h>
 #include <iterator>
 #include <optional>
 #include <windows.h>
@@ -409,6 +411,49 @@ void stepWeapons() {
                                 : "weapon: that enemy held none the game drops");
     }
 }
+// The crowd takes people away, or changes one for another, once the game says
+// no view draws them (18a1890). In VR that is told a frame late or not at all
+// for somebody at arm's length whom the eyes do see. Whoever is this near him
+// is seen, as far as the crowd's own code asks.
+constexpr uintptr_t drawnRva = 0x18a1890, crowdFrom = 0xd90000, crowdTo = 0xde0000, instances = 0x7a436e8,
+                    instanceCount = 0x7a43704;
+constexpr float seenWithin = 15;
+template <class T> T value(uintptr_t at) {
+    T out{};
+    __try {
+        if (at > 0x10000)
+            std::memcpy(&out, reinterpret_cast<const void*>(at), sizeof(T));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        std::memset(&out, 0, sizeof(T));
+    }
+    return out;
+}
+using DrawnInAnyView = bool(__fastcall*)(void*, uint32_t);
+DrawnInAnyView originalDrawn{};
+bool drawnHooked{};
+std::atomic<uint64_t> keptNear{};
+bool __fastcall drawnInAnyView(void* views, uint32_t instance) {
+    const auto caller = reinterpret_cast<uintptr_t>(_ReturnAddress()) - base;
+    if (originalDrawn(views, instance))
+        return true;
+    if (caller < crowdFrom || caller >= crowdTo || !(instance >> 24))
+        return false;
+    const auto count = value<int32_t>(base + instanceCount);
+    const uint32_t index = instance & 0xffffff;
+    const auto table = value<uintptr_t>(base + instances);
+    const auto who = value<uintptr_t>(hero.load(std::memory_order_relaxed));
+    if (!table || !who || count <= 0 || index >= static_cast<uint32_t>(count))
+        return false;
+    const auto one = value<uintptr_t>(table + index * 16ull);
+    // Not one the game has hidden (+5c bit 5) or done away with (+5f).
+    if (!one || (value<uint32_t>(one + 0x5c) & 0xff000020))
+        return false;
+    const auto at = value<Vec3>(one + 0x30), his = value<Vec3>(who + 0x30);
+    if (!finite(at) || !finite(his) || length(at - his) > seenWithin)
+        return false;
+    ++keptNear;
+    return true;
+}
 void onUpdate() {
     if (outfits.load(std::memory_order_relaxed))
         stepOutfit();
@@ -426,6 +471,16 @@ void game_extras::install(uintptr_t gameBase) {
     wornKnown = std::all_of(std::begin(wornChecks), std::end(wornChecks), same);
     people = std::all_of(std::begin(peopleChecks), std::end(peopleChecks), same);
     game_time::onUpdate(&onUpdate);
+    if (!drawnHooked && same({drawnRva, {0x44, 0x8b, 0x51, 0x10, 0x33, 0xc0, 0x44, 0x8b, 0xca, 0x4c, 0x8b, 0xc1, 0x45, 0x85, 0xd2, 0x7e}})) {
+        const auto s = MH_Initialize();
+        const auto at = reinterpret_cast<void*>(base + drawnRva);
+        const auto made = s != MH_OK && s != MH_ERROR_ALREADY_INITIALIZED ? s
+                          : originalDrawn ? MH_OK
+                                          : MH_CreateHook(at, reinterpret_cast<void*>(drawnInAnyView),
+                                                          reinterpret_cast<void**>(&originalDrawn));
+        drawnHooked = made == MH_OK && MH_EnableHook(at) == MH_OK;
+    }
+    game_fp::note(drawnHooked ? "crowd: people near him stay" : "crowd: not this game version");
     char line[160];
     std::snprintf(line, sizeof(line), "extras: people %s, outfits %s, weapons %s",
                   people ? "ready" : "not this game version", outfits ? "ready" : "not this game version",
@@ -434,6 +489,14 @@ void game_extras::install(uintptr_t gameBase) {
 }
 void game_extras::uninstall() {
     game_time::onUpdate(nullptr);
+    if (drawnHooked) {
+        MH_DisableHook(reinterpret_cast<void*>(base + drawnRva));
+        drawnHooked = false;
+        char line[96];
+        std::snprintf(line, sizeof(line), "crowd: %llu times somebody near was kept",
+                      static_cast<unsigned long long>(keptNear.load()));
+        game_fp::note(line);
+    }
     outfits = weapons = people = false;
 }
 void game_extras::player(uint64_t record) {

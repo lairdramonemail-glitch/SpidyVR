@@ -11,5 +11,9 @@ class QueryContext : public WorldQueries {
     virtual uint32_t error() const = 0;
 };
 using Visitor = void (*)(const QueryContext&);
+// Which actors (by their handle) a body that moves may belong to and be a
+// vehicle: held on to and stopped at like a wall. None before it is set.
+using VehicleTest = bool (*)(uint32_t handle);
+void setVehicles(VehicleTest);
 void setVisitor(Visitor);
 } // namespace spidy::native_rays

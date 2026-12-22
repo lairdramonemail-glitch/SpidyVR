@@ -72,7 +72,12 @@ enum Trait : uint32_t {
     guardWebbed = 32768,
     // A component class on the actor that is a behavior of a fight (guards::fightBehavior: BehaviorMeleeGame,
     // BehaviorRangedCombat ...): a sign that he has detected the hero (game_guard::watch).
-    guardEngaged = 65536
+    guardEngaged = 65536,
+    // Something driven (a Vehicle, a parked car): held on to, never picked up.
+    vehicle = 131072,
+    // No class says it can be thrown, but physics moves it: what somebody
+    // dropped, say. The hand alone takes it.
+    loose = 262144
 };
 // A bot's size: the capsule his mover collides with, above his actor's
 // transform, as the game builds it (1fbba90) from his mover manager's body

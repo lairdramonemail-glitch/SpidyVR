@@ -49,6 +49,10 @@ struct Data {
 };
 static_assert(sizeof(Config) == 32 && sizeof(Ray) == 32 && sizeof(Command) == 288);
 static_assert(sizeof(Hit) == 88 && sizeof(Data) == 784);
+// A vehicle's side (setVehicles): Hit::bodyMatches bit 1.
+inline bool vehicleSurface(const Hit& hit) {
+    return hit.count && (hit.bodyMatches & 2);
+}
 inline bool fixedSurface(const Hit& hit) {
     // Reflected hknpBody layout: motionId +0x40, flags +0x44, ID +0x70.
     // Native motion-property updates skip flags bit 1; the captured static

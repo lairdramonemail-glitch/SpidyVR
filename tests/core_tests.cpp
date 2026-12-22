@@ -10062,7 +10062,7 @@ int main() {
         check(game_swing::valid(c) && !game_swing::input(c).fighting, "the web tie's click (bit 1) taken for a fight");
         c.asks = 7;
         check(game_swing::valid(c), "asks 7 refused");
-        c.asks = 1024;
+        c.asks = 2048;
         check(!game_swing::valid(c), "an unknown asks bit accepted");
         c.asks = 1;
         check(!game_swing::input(c).fighting, "bit 0 read as a fight");
@@ -10146,7 +10146,7 @@ int main() {
         c.asks = 8;
         check(game_swing::valid(c) && game_swing::input(c).runJump && !game_swing::input(c).fighting,
               "asks bit 3 refused or lost");
-        c.asks = 1024;
+        c.asks = 2048;
         check(!game_swing::valid(c), "an unknown asks bit accepted");
         vr_settings::Values values;
         check(values.spidyRunJump && vr_settings::defaultChoice(vr_settings::Item::spidyRunJump) == 1 &&
@@ -14701,6 +14701,89 @@ int main() {
         check(tap[0]>5&&high[0]>5,"not off the ground on the first step");
         check(tap[1]>1.5f&&tap[1]<4,"a tap is no short jump");check(high[1]>9&&high[1]<15,"held is no high jump");
         check(run[2]>8,"the run was lost");
+    });
+    test("a car: a squeeze at its side holds on, he rides along, turns with it, climbs onto it", [] {
+        // A box 4.4 m long, 1.5 m high, 1.8 m wide, going along its own z.
+        struct Street : World {
+            Carrier car;
+            bool there = true, vehicle = true;
+            float half = 2.2f, top = 1.5f;
+            std::optional<RayHit> raycast(Vec3 o, Vec3 d, float reach) const override {
+                std::optional<RayHit> best;
+                if (d.y < -1e-4f && o.y > 0 && -o.y / d.y <= reach) best = RayHit{o + d * (-o.y / d.y), {0, 1, 0}, 1, true};
+                if (!there) return best;
+                const Vec3 p = car.in(o - car.at), v = car.in(d), low{-.9f, 0, -half}, high{.9f, top, half};
+                float in = 0, out = best ? length(best->point - o) : reach; Vec3 n{};
+                const float ps[]{p.x, p.y, p.z}, vs[]{v.x, v.y, v.z}, ls[]{low.x, low.y, low.z}, hs[]{high.x, high.y, high.z};
+                for (int k = 0; k < 3; ++k) {
+                    if (std::abs(vs[k]) < 1e-6f) { if (ps[k] < ls[k] || ps[k] > hs[k]) return best; continue; }
+                    float a = (ls[k] - ps[k]) / vs[k], b = (hs[k] - ps[k]) / vs[k]; if (a > b) std::swap(a, b);
+                    if (a > in) { in = a; n = Vec3{k == 0 ? 1.f : 0.f, k == 1 ? 1.f : 0.f, k == 2 ? 1.f : 0.f} * (vs[k] > 0 ? -1.f : 1.f); }
+                    out = std::min(out, b);
+                }
+                if (in > out || length(n) < .5f) return best;
+                return RayHit{o + d * in, car.out(n), 9, false};
+            }
+            bool exists(std::uint64_t id) const override { return id == 1; }
+            std::optional<Carrier> carrier(std::uint64_t id) const override { return id == 9 && there && vehicle ? std::optional{car} : std::nullopt; }
+            MoveResult sweep(Vec3, Vec3 to, float) const override { return {to, {}, false}; }
+            void turn(float yaw) { const auto q = Quat::around({0, 1, 0}, yaw); car.x = q.rotate({1, 0, 0}); car.z = q.rotate({0, 0, 1}); }
+        };
+        const auto hand = [](Vec3 body, Vec3 toward, float grip) {
+            Input in; auto& h = in.hands[0]; h.tracked = true; h.wallGrip = grip;
+            h.wallPosition = body + toward * .75f + Vec3{0, .2f, 0}; h.gripRelativeToHead = {0, -.3f, -.6f};
+            h.aim.position = h.wallPosition; h.aim.orientation = Quat::around({0, 1, 0}, toward.x < 0 ? 1.5708f : -1.5708f);
+            return in; };
+        const float dt = 1.f / 60;
+        for (const float speed : {0.f, 14.f}) {
+            Street w; w.car.velocity = {0, 0, speed}; Swing s([] { SwingConfig c; c.walls = true; return c; }()); s.allowHandClimb(true);
+            Body b{{1.7f, 1.2f, 0}, {}, false};
+            const auto run = [&](Input in, float yaw) {
+                const auto m = s.predictNativeStep(dt, in, w, b); check(m.valid, "no step");
+                b = {m.target, m.velocity, false}; w.turn(yaw); w.car.velocity = w.car.z * speed; w.car.at += w.car.velocity * dt; };
+            for (int i = 0; i < 6; ++i) run(hand(b.position, {-1, 0, 0}, 1), 0);
+            check(s.wall().on && s.wall().ride, "a squeeze at a car's side did not hold on");
+            for (int i = 0; i < 240; ++i) run(hand(b.position, {-1, 0, 0}, 1), 0);
+            auto on = [&] { return w.car.in(b.position - w.car.at); };
+            check(s.wall().ride && std::abs(on().z) < .6f && on().x > 1 && on().x < 2.1f, "the car left without him");
+            check(on().y > 1.2f, "his feet drag on the road");
+            // It turns a corner, his hands open: he stays on, facing its side.
+            float yaw = 0; for (int i = 0; i < 90; ++i) run(Input{}, yaw += .0174f);
+            for (int i = 0; i < 60; ++i) run(Input{}, yaw);
+            check(s.wall().ride && std::abs(on().z) < 1 && on().x > .9f && on().x < 2.2f, "lost in a turn");
+            check(dot(s.wall().normal, w.car.x) > .98f, "the side did not turn with it");
+            // A: off it, with its speed.
+            Input jump; jump.jump = true; run(jump, yaw); run(jump, yaw);
+            check(!s.wall().on && dot(b.velocity, w.car.z) > speed * .7f, "no jump off it, or its speed lost");
+        }
+        // Gone: he falls. A thing that is no vehicle is not held on to.
+        Street w; Swing s([] { SwingConfig c; c.walls = true; return c; }()); s.allowHandClimb(true); Body b{{1.7f, 1.2f, 0}, {}, false};
+        for (int i = 0; i < 10; ++i) { const auto m = s.predictNativeStep(dt, hand(b.position, {-1, 0, 0}, 1), w, b); b = {m.target, m.velocity, false}; }
+        check(s.wall().ride, "not on it"); w.there = false; s.predictNativeStep(dt, Input{}, w, b); check(!s.wall().on, "held by nothing");
+        Street o; o.vehicle = false; Swing r([] { SwingConfig c; c.walls = true; return c; }()); r.allowHandClimb(true);
+        for (int i = 0; i < 10; ++i) r.predictNativeStep(dt, hand({1.7f, 1.2f, 0}, {-1, 0, 0}, 1), o, {{1.7f, 1.2f, 0}, {}, false});
+        check(!r.wall().on, "held on to what is no vehicle");
+    });
+    test("standing on a wall, a web shot out from it leaves him there; reeling it in takes him off", [] {
+        struct Face : World {
+            std::optional<RayHit> raycast(Vec3 o, Vec3 d, float reach) const override {
+                if (d.z < -1e-4f && o.z > 0 && -o.z / d.z <= reach) return RayHit{o + d * (-o.z / d.z), {0, 0, 1}, 1, true};
+                if (d.z > 1e-4f && (30 - o.z) / d.z <= reach) return RayHit{o + d * ((30 - o.z) / d.z), {0, 0, -1}, 2, true};
+                return {}; }
+            bool exists(std::uint64_t) const override { return true; }
+            MoveResult sweep(Vec3, Vec3 to, float) const override { return {to, {}, false}; }
+        } w;
+        for (const bool stands : {true, false}) {
+            Swing s([] { SwingConfig c; c.walls = true; return c; }()); s.allowHandClimb(true); Body b{{0, 20, .9f}, {0, 0, -2}, false}; const float dt = 1.f / 60;
+            const auto run = [&](Input in, int n) { in.wallStand = stands; for (int i = 0; i < n; ++i) {
+                const auto m = s.predictNativeStep(dt, in, w, b); check(m.valid, "no step"); b = {m.target, m.velocity, false}; } };
+            run(Input{}, 30); check(s.wall().on, "not on the wall");
+            Input shoot; auto& h = shoot.hands[0]; h.tracked = true; h.aim.position = b.position + Vec3{0, 0, .4f}; h.aim.orientation = Quat::around({0, 1, 0}, 3.14159f);
+            run(shoot, 3); h.grip = 1; run(shoot, 60);
+            check(s.webs()[0].attached, "no web"); check(s.wall().on == stands, stands ? "the web took him off the wall" : "hung on the wall");
+            if (!stands) continue;
+            h.trigger = 1; run(shoot, 20); check(!s.wall().on && b.position.z > 1, "the reel did not take him off");
+        }
     });
     test("the walking stick: a little tilt walks, more runs, wherever the game's own line is", [] {
         for(const float line:{.35f,.5f,.7f}){ // the game runs from here
@@ -27702,11 +27785,11 @@ int main() {
         c.serial = 1;
         c.focused = 1;
         c.tilt = Quat{};
-        for (uint32_t asks = 0; asks < 1024; ++asks) {
+        for (uint32_t asks = 0; asks < 2048; ++asks) {
             c.asks = asks;
             check(game_swing::valid(c), "a command with the tie's click, a zip or a dodge was refused (2001)");
         }
-        c.asks = 1024;
+        c.asks = 2048;
         check(!game_swing::valid(c), "an unknown ask was accepted");
     });
     // Web lines (web_line.hpp): both hands' webs on surfaces, hands together, the click.

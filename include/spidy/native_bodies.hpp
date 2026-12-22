@@ -62,6 +62,13 @@ uint32_t stop();
 // once; a thrown one ends the web. `component` is the actor's
 // PhysicsComponent. False when no slot is free.
 bool drive(uint64_t actor, uint64_t component, const TargetCommand& command, uint32_t leaseMs);
+// Somebody of the crowd in a hand: he stands, hangs or flies where `matrix`
+// has him until the lease ends or `down` sets him on his feet there, to walk
+// on. `mover` is his PedestrianMover. Nothing without holdsPeople().
+bool holdsPeople();
+void hold(uint64_t record, uint64_t mover, const float (&matrix)[16], uint32_t leaseMs, bool down);
+// What he carries falls, by the game's own event.
+void dropProp(uint64_t mover);
 // No more web on this actor (a launch not yet applied still is): it flies on
 // by physics, in real time, until it rests.
 void release(uint64_t actor);

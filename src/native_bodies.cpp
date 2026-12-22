@@ -4,6 +4,7 @@
 #include "spidy/game_time.hpp"
 #include <MinHook.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstring>
@@ -30,6 +31,9 @@ using StateType = void* (*)();
 constexpr uintptr_t preCollideRva = 0x2e54300, setFreebodyRva = 0x1810530, setModeRva = 0x1835780,
                     rebuildRva = 0x1830930, rebuildAssetRva = 0x1834b70, modelOverrideRva = 0x1776050,
                     setVelocityRva = 0x2e48b80, setSpinRva = 0x2e48830, setMatrixRva = 0x191c0e0,
+                    // The crowd: a PedestrianMover's class, its own "stand there"
+                    // (matrix), and an actor's call to drop what he carries.
+                    pedestrianMover = 0x3911c10, pedestrianPlaceRva = 0xdd2c70, dropPropRva = 0xd96920,
                     requestStateRva = 0x20e51c0, flungParamsRva = 0x556040, flungTypeRva = 0x300440;
 constexpr uintptr_t worldGlobal = 0x78939e8, physicsGlobal = 0x609a570, recordTable = 0x1ea98,
                     physicsComponent = 0x3d0a460, actorTable = 0x7a436e8, actorCount = 0x7a43704,
@@ -392,6 +396,83 @@ void freeProp(Followed& f, uint32_t handle) {
     ++totals.frees;
     ++totals.rebuilds;
 }
+// People of the crowd in a hand (native_bodies::hold): no physics moves them
+// and no state machine, only their own mover, which writes the instance's
+// matrix each frame (setMatrix). While one is held every such write puts him
+// where the hand has him.
+struct Person {
+    uint64_t record{}, mover{}, entity{};
+    alignas(16) float at[16]{};
+    ULONGLONG until{};
+    bool held{}, down{}; // down: set him on his feet there, and let go
+};
+std::array<Person, 4> people;
+SRWLOCK peopleLock = SRWLOCK_INIT;
+std::atomic<uint32_t> peopleHeld{};
+SetMatrix originalSetMatrix{};
+bool matrixHooked{};
+std::array<uint64_t, 4> dropAsks{}; // movers (under peopleLock)
+void heldMatrix(void* entity, const float* matrix, void* scale) {
+    if (peopleHeld.load(std::memory_order_relaxed) && enabled) {
+        alignas(16) float at[16];
+        bool mine{};
+        const auto now = GetTickCount64();
+        AcquireSRWLockShared(&peopleLock);
+        for (const auto& p : people)
+            if (p.held && p.entity == reinterpret_cast<uintptr_t>(entity) && now < p.until) {
+                std::memcpy(at, p.at, sizeof(at));
+                mine = true;
+            }
+        ReleaseSRWLockShared(&peopleLock);
+        if (mine) {
+            originalSetMatrix(entity, at, scale);
+            return;
+        }
+    }
+    originalSetMatrix(entity, matrix, scale);
+}
+bool ownMover(const Person& p) {
+    return p.mover && pointer(p.mover) == base + pedestrianMover && pointer(p.mover + 8) == p.record &&
+           pointer(p.record) == p.entity;
+}
+void placePeople() {
+    std::array<Person, 4> now;
+    std::array<uint64_t, 4> drops;
+    AcquireSRWLockExclusive(&peopleLock);
+    const auto time = GetTickCount64();
+    uint32_t count{};
+    drops = dropAsks;
+    dropAsks = {};
+    now = people;
+    for (auto& p : people) {
+        if (p.held && (p.down || time >= p.until))
+            p = {};
+        count += p.held;
+    }
+    peopleHeld = count;
+    ReleaseSRWLockExclusive(&peopleLock);
+    // The game's own: what he carries falls (PedestrianDropPropEvent).
+    for (const auto mover : drops)
+        if (mover && pointer(mover) == base + pedestrianMover)
+            __try {
+                reinterpret_cast<void (*)(void*)>(base + dropPropRva)(reinterpret_cast<void*>(mover));
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+            }
+    for (auto& p : now) {
+        uint32_t handle{};
+        if (!p.held || !ownMover(p) || !liveActor(p.entity, handle))
+            continue;
+        __try {
+            if (p.down || time >= p.until)
+                reinterpret_cast<void (*)(void*, const float*)>(base + pedestrianPlaceRva)(
+                    reinterpret_cast<void*>(p.mover), p.at);
+            else
+                originalSetMatrix(reinterpret_cast<void*>(p.entity), p.at,
+                                  reinterpret_cast<void*>(p.entity + 0x70));
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
+    }
+}
 // The machine's driver (layer 1) when it is the local driver of BotStateFlung.
 uintptr_t flight(uintptr_t machine) {
     const auto driver = pointer(machine + 0x98);
@@ -490,6 +571,8 @@ void apply(uintptr_t world, const void* input) {
     // The world API may only change the world while it is idle (stage 1).
     if (value<uint32_t>(world + 0x9f8) != 1)
         return;
+    if (matrixHooked)
+        placePeople();
     Fling due[slots]{};
     AcquireSRWLockExclusive(&lock);
     for (unsigned i = 0; i < slots; ++i) {
@@ -813,6 +896,16 @@ uint32_t native_bodies::start(uintptr_t gameBase) {
             }
             hooked = true;
         }
+        // Without it people cannot be held; the rest goes on.
+        if (!matrixHooked &&
+            entry(pedestrianPlaceRva, {0x40, 0x53, 0x48, 0x83, 0xec, 0x70, 0x0f, 0x10, 0x4a, 0x10, 0x48, 0x8b}) &&
+            entry(dropPropRva, {0x48, 0x83, 0xec, 0x78, 0x48, 0x8d, 0x94, 0x24, 0x88, 0x00, 0x00, 0x00})) {
+            const auto at = reinterpret_cast<void*>(base + setMatrixRva);
+            const auto made = originalSetMatrix ? MH_OK
+                                                : MH_CreateHook(at, reinterpret_cast<void*>(heldMatrix),
+                                                                reinterpret_cast<void**>(&originalSetMatrix));
+            matrixHooked = made == MH_OK && MH_EnableHook(at) == MH_OK;
+        }
         AcquireSRWLockExclusive(&lock);
         for (auto& s : table)
             s = {};
@@ -850,6 +943,11 @@ uint32_t native_bodies::stop() {
     if (hooked)
         if (const auto s = MH_DisableHook(hook); s != MH_OK && s != MH_ERROR_DISABLED)
             result = 8400 + s;
+    if (matrixHooked) {
+        MH_DisableHook(reinterpret_cast<void*>(base + setMatrixRva));
+        matrixHooked = false;
+        peopleHeld = 0;
+    }
     if (requestEnabled) {
         MH_DisableHook(requestHook);
         requestEnabled = false;
@@ -863,6 +961,47 @@ uint32_t native_bodies::stop() {
         result = 8501;
     ReleaseSRWLockExclusive(&lifecycle);
     return result;
+}
+bool native_bodies::holdsPeople() {
+    return enabled && matrixHooked;
+}
+void native_bodies::hold(uint64_t record, uint64_t mover, const float (&matrix)[16], uint32_t leaseMs, bool down) {
+    if (!holdsPeople() || !record || !mover)
+        return;
+    const auto entity = pointer(record);
+    AcquireSRWLockExclusive(&peopleLock);
+    Person* slot{};
+    for (auto& p : people)
+        if (p.held && p.record == record)
+            slot = &p;
+    for (auto& p : people)
+        if (!slot && !p.held)
+            slot = &p;
+    if (slot && entity) {
+        slot->record = record;
+        slot->mover = mover;
+        slot->entity = entity;
+        std::memcpy(slot->at, matrix, sizeof(matrix));
+        slot->until = GetTickCount64() + leaseMs;
+        slot->held = true;
+        slot->down = down;
+        uint32_t count{};
+        for (const auto& p : people)
+            count += p.held;
+        peopleHeld = count;
+    }
+    ReleaseSRWLockExclusive(&peopleLock);
+}
+void native_bodies::dropProp(uint64_t mover) {
+    if (!holdsPeople() || !mover)
+        return;
+    AcquireSRWLockExclusive(&peopleLock);
+    for (auto& d : dropAsks)
+        if (!d || d == mover) {
+            d = mover;
+            break;
+        }
+    ReleaseSRWLockExclusive(&peopleLock);
 }
 bool native_bodies::drive(uint64_t actor, uint64_t component, const TargetCommand& command, uint32_t leaseMs) {
     if (!enabled || !actor)

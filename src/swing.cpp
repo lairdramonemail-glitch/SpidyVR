@@ -293,9 +293,64 @@ void Swing::leaveWall() {
     climbing_ = {};
     wallLost_ = 0;
     wrapWay_ = {};
+    vehicle_.reset();
+    rideKnown_ = false;
+    rideLift_ = 0;
+}
+// The vehicle's own motion, out of his: on its side he climbs, clings and
+// stands as on a wall that keeps still.
+void Swing::rideFrame(float dt, const WorldQueries& world) {
+    carry_ = {};
+    if (!wall_.on || !wall_.ride)
+        return;
+    const auto now = world.carrier(wall_.surface);
+    if (!now || !now->valid()) {
+        leaveWall(); // it is gone, or a wreck the physics throws about
+        return;
+    }
+    body_.grounded = false;
+    Vec3 carry = now->velocity;
+    if (vehicle_) {
+        const auto& was = *vehicle_;
+        const auto moved = [&](Vec3 p) { return now->at + now->out(was.in(p - was.at)); };
+        const Vec3 n = normalized(now->out(was.in(wall_.normal)));
+        if (length(moved(wall_.point) - wall_.point) > 4 || length(n) < .5f) {
+            leaveWall(); // set down elsewhere
+            return;
+        }
+        wall_.normal = n;
+        wall_.point = moved(wall_.point);
+        // How far it went in the step before says how fast it goes.
+        if (rideSeconds_ > 1e-4f)
+            carry = (moved(body_.position) - body_.position) / rideSeconds_;
+        if (rideKnown_) {
+            Vec3 behind = now->at + now->out(rideAt_) - body_.position;
+            behind -= n * dot(behind, n);
+            if (length(behind) < .8f)
+                carry += limited(behind * 6, 3);
+        }
+    }
+    vehicle_ = now;
+    rideSeconds_ = dt;
+    carry_ = finite(carry) ? limited(carry, config_.maxSpeed) : Vec3{};
+    // His own is what he has over what the last step gave him.
+    body_.velocity -= rideKnown_ ? carried_ : carry_;
+}
+void Swing::rideEnd(float dt) {
+    if (wall_.on && wall_.ride && vehicle_) {
+        rideAt_ = vehicle_->in(body_.position - vehicle_->at);
+        rideKnown_ = true;
+    }
+    carried_ = carry_;
+    body_.velocity += carry_;
+    body_.position += carry_ * dt;
+    carry_ = {};
 }
 void Swing::joinWall(const RayHit& hit) {
-    const Vec3 n = hit.normal;
+    Vec3 n = hit.normal;
+    // A car's side leans in at the windows: he holds on upright.
+    if (!hit.fixed)
+        n = normalized(Vec3{n.x, 0, n.z});
     // A wall the body is behind is the inside of one. Off the game's own
     // crawl the body is on the wall's surface, inside its collision, and a ray
     // from there meets a face turned back toward the body: taken, it held the
@@ -328,6 +383,10 @@ void Swing::joinWall(const RayHit& hit) {
     wall_.normal = n;
     wall_.point = hit.point;
     wall_.distance = dot(body_.position - hit.point, n);
+    if (!wall_.ride && !hit.fixed)
+        rideLift_ = .3f; // his feet off the road
+    wall_.ride = !hit.fixed;
+    wall_.surface = hit.surface;
     wallLost_ = crest_ = 0;
     wrapWay_ = {};
 }
@@ -340,6 +399,7 @@ void Swing::offerWall(const RayHit& wall) {
     offered_ = true;
 }
 void Swing::senseWall(float dt, const Input& in, const WorldQueries& world) {
+    rideFrame(dt, world);
     sinceWallJump_ += dt;
     backLeft_ = std::max(0.f, backLeft_ - dt);
     const bool offered = offered_;
@@ -357,12 +417,16 @@ void Swing::senseWall(float dt, const Input& in, const WorldQueries& world) {
         if (!finite(from) || length(direction) < .9995f || !(reach >= .02f))
             return {};
         const auto hit = world.bodyRaycast(from, direction, std::min(reach, 100.f));
-        if (!hit || !hit->fixed || !finite(hit->point) || !finite(hit->normal))
+        const bool ride = wall_.on && wall_.ride;
+        if (!hit || (ride ? hit->fixed || hit->surface != wall_.surface : !hit->fixed) || !finite(hit->point) ||
+            !finite(hit->normal))
             return {};
-        const Vec3 n = normalized(hit->normal);
+        Vec3 n = normalized(hit->normal);
+        if (ride && std::abs(n.y) < .8f)
+            n = normalized(Vec3{n.x, 0, n.z});
         if (length(n) < .5f || std::abs(n.y) > config_.wallSlope || dot(n, direction) > -.2f)
             return {};
-        return RayHit{hit->point, n, hit->surface, true};
+        return RayHit{hit->point, n, hit->surface, !ride};
     };
     // The wall the stick walks the body at, level: within the mount's reach,
     // and faced within `facing` (a cosine) of head on.
@@ -448,7 +512,10 @@ void Swing::senseWall(float dt, const Input& in, const WorldQueries& world) {
         // at most. Once more if the game stood the body again meanwhile.
         mountLeft_ -= dt;
         const Vec3 n = mountWall_.normal;
-        if (const float distance = dot(at - mountWall_.point, n);
+        // A vehicle has gone on meanwhile: the hand takes it anew, below.
+        if (!mountWall_.fixed)
+            mountLeft_ = 0;
+        else if (const float distance = dot(at - mountWall_.point, n);
             !wall_.on && distance > -.2f && distance <= config_.mountReach + .5f) {
             body_.velocity = mountOffered_ ? Vec3{}
                                            : limited(body_.velocity - n * dot(body_.velocity, n),
@@ -467,7 +534,8 @@ void Swing::senseWall(float dt, const Input& in, const WorldQueries& world) {
     if (!wall_.on)
         for (int i = 0; i < 2; ++i)
             if (const auto wall = gripWall(i, in, world)) {
-                body_.velocity = {};
+                const auto car = wall->fixed ? std::nullopt : world.carrier(wall->surface);
+                body_.velocity = car ? car->velocity : Vec3{};
                 joinWall(*wall);
                 if (wall_.on) {
                     tookWall_[i] = true;
@@ -536,6 +604,11 @@ void Swing::senseWall(float dt, const Input& in, const WorldQueries& world) {
                 }
             }
         }
+        // Beside a car's window or roof edge the side he holds is lower down.
+        if (!hit && wall_.ride)
+            for (const float down : {.35f, .7f, 1.f})
+                if (!hit && along.y < .3f)
+                    hit = facade(at - Vec3{0, down, 0});
         if (hit) {
             // A facade's sills and pilasters turn the normal for a moment.
             wall_.normal = normalized(n + (hit->normal - n) * (1 - std::exp(-dt / .08f)));
@@ -586,10 +659,13 @@ void Swing::senseWall(float dt, const Input& in, const WorldQueries& world) {
             }
         }
         wrapWay_ = {};
+        // A vehicle he does not climb off carries him on.
+        if (wall_.ride && along.y < .3f)
+            return;
         wallLost_ += dt;
         if (wallLost_ > config_.wallGrace) {
             // Over the wall's top edge: on over it, onto the roof.
-            if (along.y > 1) {
+            if (along.y > (wall_.ride ? .3f : 1.f)) {
                 crest_ = config_.crestSeconds;
                 crestNormal_ = n;
                 body_.velocity.y = std::max(body_.velocity.y, config_.crestHop);
@@ -645,8 +721,9 @@ std::optional<RayHit> Swing::wallContact(const HandInput& hand, const WorldQueri
     // it. Project the palm onto the facade, then confirm solid wall there.
     const Vec3 outside = hand.wallPosition + n * (.35f - distance);
     const auto hit = world.bodyRaycast(outside, -n, .6f);
-    if (hit && hit->fixed && world.exists(hit->surface) && finite(hit->point) && finite(hit->normal) &&
-        dot(hit->normal, n) > .8f)
+    const bool solidHit = hit && (wall_.ride ? !hit->fixed && hit->surface == wall_.surface
+                                             : hit->fixed && world.exists(hit->surface));
+    if (solidHit && finite(hit->point) && finite(hit->normal) && dot(hit->normal, n) > (wall_.ride ? .4f : .8f))
         return hit;
     return {};
 }
@@ -666,9 +743,22 @@ std::optional<RayHit> Swing::gripWall(int i, const Input& in, const WorldQueries
         return {};
     const Vec3 way = out / far;
     const auto hit = world.bodyRaycast(from, way, far + .22f);
-    if (!hit || !hit->fixed || !finite(hit->point) || !finite(hit->normal))
+    if (!hit || !finite(hit->point) || !finite(hit->normal))
         return {};
-    const Vec3 n = normalized(hit->normal);
+    Vec3 n = normalized(hit->normal);
+    if (!hit->fixed) {
+        // A vehicle: wide enough to hold him, by a ray to each side of the hand.
+        n = std::abs(n.y) < .8f ? normalized(Vec3{n.x, 0, n.z}) : Vec3{};
+        if (length(n) < .5f || dot(n, way) > -.2f || !world.carrier(hit->surface))
+            return {};
+        const Vec3 side{-n.z, 0, n.x};
+        bool wide{};
+        for (const float reach : {.6f, -.6f}) {
+            const auto more = world.bodyRaycast(hit->point + side * reach + n * .4f, -n, .9f);
+            wide = wide || (more && more->surface == hit->surface);
+        }
+        return wide ? std::optional<RayHit>{RayHit{hit->point, n, hit->surface, false}} : std::nullopt;
+    }
     if (length(n) < .5f || std::abs(n.y) > config_.wallSlope || dot(n, way) > -.2f)
         return {};
     return RayHit{hit->point, n, hit->surface, true};
@@ -706,7 +796,7 @@ void Swing::climbInputs(const Input& in, const WorldQueries& world) {
         if (valid || !(h.wallGrip > .35f))
             tookWall_[i] = false;
         c.held = valid ? held : true;
-        if (!held || (c.attached && !world.exists(c.surface)))
+        if (!held || (c.attached && !world.exists(c.surface) && !(wall_.ride && c.surface == wall_.surface)))
             c.attached = false;
         if (press && !webs_[i].attached && wallHand(i, in, world)) {
             const auto hit = wallContact(h, world);
@@ -1203,7 +1293,10 @@ void Swing::inputs(float dt, const Input& in, const WorldQueries& world) {
                 // wall hung there until a jump (October 22: nine webs in two
                 // rests, no tension, then A each time). One up the wall
                 // keeps it there, for a zip or the reel up it.
-                if (w.ready() && wall_.on && dot(w.anchor - body_.position, wall_.normal) > 0) {
+                // Standing on the wall by choice he stays: the web only comes
+                // to pull him off it once he reels it in (below).
+                if (w.ready() && wall_.on && !in.wallStand &&
+                    dot(w.anchor - body_.position, wall_.normal) > 0) {
                     leaveWall();
                     sinceWallJump_ = 0;
                     mountLeft_ = 0;
@@ -1216,6 +1309,11 @@ void Swing::inputs(float dt, const Input& in, const WorldQueries& world) {
             if (h.trigger < .35f)
                 s.triggerReleased = true;
             const bool reel = s.triggerReleased && h.trigger > .65f;
+            if (reel && wall_.on && in.wallStand && dot(w.anchor - body_.position, wall_.normal) > 0) {
+                leaveWall();
+                sinceWallJump_ = 0;
+                mountLeft_ = 0;
+            }
             if (reel && !s.reeling) {
                 // A yank/forward swing leaves slack. Starting a winch should
                 // engage at the current distance, not spend seconds winding in
@@ -1631,6 +1729,10 @@ void Swing::step(float dt, const Input& in, const WorldQueries& world, const Wor
         // On a wall the stick walks it, and gravity does not pull along it.
         wallMotion(dt, in);
         body_.grounded = false;
+        if (wall_.ride && rideLift_ > 0) {
+            rideLift_ -= dt;
+            body_.velocity.y += 1.f;
+        }
     } else if (groundRun_ && body_.grounded) {
         // SPIDY RUN: the run's own speed across the ground, pressed onto it.
         groundAlong_ = standRun_ ? run_update::standRunStep(groundAlong_, in.move, dt)
@@ -1742,7 +1844,7 @@ void Swing::step(float dt, const Input& in, const WorldQueries& world, const Wor
                 hands_[i].slack = 0;
                 w.engageAge = 0;
                 w.catching = true;
-                if (wall_.on && dot(w.anchor - body_.position, wall_.normal) > 0) {
+                if (wall_.on && !in.wallStand && dot(w.anchor - body_.position, wall_.normal) > 0) {
                     leaveWall();
                     sinceWallJump_ = 0;
                     mountLeft_ = 0;
@@ -1882,6 +1984,7 @@ void Swing::update(float seconds, const Input& input, const World& world) {
         step(config_.fixedStep, input, world, &world);
         accumulator_ -= config_.fixedStep;
     }
+    rideEnd(seconds);
 }
 void Swing::settleStep(float predictedSeconds, float actualSeconds) {
     float extra = actualSeconds - predictedSeconds;
@@ -2050,6 +2153,7 @@ MotionIntent Swing::predictNativeStep(float seconds, const Input& input, const W
     const float dt = seconds / count;
     for (unsigned i = 0; i < count; ++i)
         step(dt, input, world, nullptr);
+    rideEnd(seconds);
     // SPIDY RUN: at the sprint, or a second without the stick, it is the game's run again.
     // A run from standing held past standTilt is still building: not yet.
     const bool building = standRun_ && run_update::standHeld(input.move);

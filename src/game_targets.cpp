@@ -110,6 +110,9 @@ constexpr Rule rules[] = {
     {".?AVBossHealth@@", trait(boss)},
     {".?AVBotStateStunned@@", trait(stunned)},
     {".?AVBotStateElectricStun@@", trait(stunned)},
+    {".?AVVehicle@@", trait(vehicle)},
+    {".?AVVehicleBase@@", trait(vehicle)},
+    {".?AVParkedCar@@", trait(vehicle)},
     {".?AVHelicopter@@", trait(neutral)},
     {".?AVSilverSableCraftBot@@", trait(neutral)},
     {".?AVHealth@@", healthClass},
@@ -324,6 +327,36 @@ bool game_targets::scan(uintptr_t base, uint32_t kinds, std::vector<Candidate>& 
         for (const auto& [record, tracker] : trackers)
             if (!bots.count(record))
                 out.push_back({tracker.component, record, tracker.handle, Kind::device, tracker.vtable});
+    // What physics moves about and is nobody, no vehicle and no prop above:
+    // the hand takes it (Trait::loose). Its component is the physics one.
+    if (kinds & marker(Kind::throwable)) {
+        std::unordered_map<uint64_t, bool> known;
+        for (const auto& c : out)
+            known[c.record] = true;
+        const auto world = pointer(base + 0x78939e8), bodies = pointer(world + 0x28);
+        uint32_t capacity{};
+        if (bodies && read(world + 0x30, &capacity, 4) && capacity <= 0x1000000)
+            for (const auto& [record, component] : physics) {
+                if (known.count(record) || bots.count(record) || machines.count(record))
+                    continue;
+                if (const auto t = traits.find(record);
+                    t != traits.end() && (t->second & (vehicle | neutral | boss)))
+                    continue;
+                // Simulated: a motion of its own, neither static nor keyframed.
+                uint32_t id{}, own{}, handle{};
+                struct {
+                    uint32_t motion, flags;
+                } state{};
+                if (!read(pointer(record) + 0xe8, &id, 4) || (id & 0xffffff) >= capacity)
+                    continue;
+                const auto body = bodies + (id & 0xffffff) * 0xc0ull;
+                if (!read(body + 0x40, &state, sizeof(state)) || !state.motion || (state.flags & 7) != 2 ||
+                    !read(body + 0x70, &own, 4) || own != id || !read(component + 0x14, &handle, 4))
+                    continue;
+                traits[record] |= loose;
+                out.push_back({component, record, handle, Kind::throwable, pointer(component)});
+            }
+    }
     for (auto& c : out) {
         if (c.kind == Kind::bot)
             sizeOf(base, c.component, c.size);

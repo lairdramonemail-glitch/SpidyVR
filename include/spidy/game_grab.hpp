@@ -193,5 +193,6 @@ void allowTies(bool on);
 TieData tieData();
 // The kinds this build can move.
 constexpr uint32_t movableKinds = 1u << static_cast<unsigned>(game_targets::Kind::throwable) |
-                                  1u << static_cast<unsigned>(game_targets::Kind::bot);
+                                  1u << static_cast<unsigned>(game_targets::Kind::bot) |
+                                  1u << static_cast<unsigned>(game_targets::Kind::pedestrian);
 } // namespace spidy::game_grab

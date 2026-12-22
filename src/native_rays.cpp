@@ -89,6 +89,16 @@ void bodyMetadata(uintptr_t world, Hit& hit) {
         hit.bodyMatches = get<uint32_t>(metadata, 0x30) == hit.bodyId && (hit.bodyFlags & 3);
     }
 }
+std::atomic<VehicleTest> vehicles{};
+// Moving with a motion of its own, and an actor's that the test calls one.
+bool vehicleBody(uintptr_t world, const Hit& hit) {
+    const auto test = vehicles.load();
+    uint32_t handle{};
+    return test && hit.count && hit.bodyMatches && hit.motionId && hit.motionId != 0xffffffff &&
+           (hit.bodyFlags & 3) == 2 && hit.broadPhaseId != 0xffffffff &&
+           read(pointer(world + 0x28) + (hit.bodyId & 0xffffffull) * 0xc0 + 0x98, &handle, 4) && (handle >> 24) &&
+           test(handle);
+}
 // The player's body (native_rays::BodyFilter): his MoverManager (the registry's
 // component of that table on his record), the game's collision profiles and
 // what was last read of his. Packed as categories | types << 32.
@@ -199,6 +209,32 @@ class Context final : public QueryContext {
         bodyMetadata(identity(), hit);
         return fixedSurface(hit);
     }
+    std::optional<Carrier> carrier(uint64_t id) const override {
+        if (id > UINT32_MAX)
+            return {};
+        Hit hit;
+        hit.count = 1;
+        hit.bodyId = static_cast<uint32_t>(id);
+        bodyMetadata(identity(), hit);
+        if (!vehicleBody(identity(), hit))
+            return {};
+        // Its transform (the axes, then where it is) and its motion's velocity.
+        float m[16]{};
+        Carrier c;
+        uint32_t motions{};
+        if (!read(pointer(identity() + 0x28) + (hit.bodyId & 0xffffffull) * 0xc0, m, sizeof(m)) ||
+            !read(identity() + 0x150, &motions, 4) || hit.motionId >= motions ||
+            !read(pointer(identity() + 0x148) + hit.motionId * 0x80ull + 0x40, &c.velocity, sizeof(Vec3)))
+            return {};
+        c.x = {m[0], m[1], m[2]};
+        c.y = {m[4], m[5], m[6]};
+        c.z = {m[8], m[9], m[10]};
+        c.at = {m[12], m[13], m[14]};
+        for (const Vec3 axis : {c.x, c.y, c.z})
+            if (!finite(axis) || std::abs(length(axis) - 1) > .02f)
+                return {};
+        return c.valid() ? std::optional{c} : std::nullopt;
+    }
 
   private:
     std::optional<RayHit> castOne(Vec3 origin, Vec3 direction, float distance, bool body) const {
@@ -273,6 +309,8 @@ void cast(void* world, const void* nativeQuery, void* nativeCollector) {
         error = queryOne(world, nativeQuery, batch.rays[i], results[i], (batch.bodyRays >> i) & 1);
         if (error)
             break;
+        if (vehicleBody(reinterpret_cast<uintptr_t>(world), results[i]))
+            results[i].bodyMatches |= 2;
         ++count;
     }
     LARGE_INTEGER qpc{};
@@ -301,6 +339,9 @@ void cast(void* world, const void* nativeQuery, void* nativeCollector) {
     ReleaseSRWLockExclusive(&requests);
 }
 } // namespace
+void spidy::native_rays::setVehicles(VehicleTest value) {
+    vehicles = value;
+}
 void spidy::native_rays::setVisitor(Visitor value) {
     visitor = value;
 }

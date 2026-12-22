@@ -13,7 +13,9 @@
 #include "spidy/game_shooter.hpp"
 #include "spidy/native_bodies.hpp"
 #include "spidy/native_movement.hpp"
+#include "spidy/native_query_context.hpp"
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <unordered_map>
 #include <windows.h>
@@ -94,6 +96,10 @@ struct Tracked {
     // such step. flingAsked: the game was asked to fling it. falling: let go
     // of off the ground on its mover, Spidy brings it down along `flight`.
     bool flying{}, flew{}, steering{}, grounded{}, flingAsked{}, falling{};
+    // People of the crowd: held or falling, placed by Spidy (carry()), as they
+    // were turned when the hand took them.
+    bool carried{};
+    float facing[16]{};
     Vec3 flight{};
     float airborne{};
     // Snatched: yanked by a player in the air, it comes to him and floats
@@ -205,8 +211,25 @@ bool offers(Kind kind) {
 // (game_guard) No enemy whose guard stands - a baton's, a swordsman's, a brute's, a shield's - is dragged by
 // a web until his guard is open. ignoreGuard: the pick that finds out whether one was refused.
 bool takes(const Candidate& c, bool ignoreGuard = false) {
-    return offers(c.kind) && (c.kind != Kind::bot ||
+    return offers(c.kind) && c.kind != Kind::pedestrian && !(c.traits & game_targets::loose) &&
+           (c.kind != Kind::bot ||
                               (game_targets::fighting(base, c) && (ignoreGuard || !game_guard::holds(c))));
+}
+uintptr_t pointer(uintptr_t p);
+// Whether the game draws somebody at all: the crowd keeps those it is done with, hidden, for later.
+bool shown(const Candidate& c) {
+    uint32_t flags{};
+    return read(pointer(c.record) + 0x5c, &flags, 4) && !(flags & 0xff000020);
+}
+// What only the hand itself takes, never a web: people on the street, the
+// civilians among the bots, and loose things nobody made to be thrown.
+bool byHand(const Candidate& c) {
+    if (!offers(c.kind) || (c.traits & game_targets::vehicle))
+        return false;
+    if (c.kind == Kind::bot)
+        return (c.traits & game_targets::civilian) && !(c.traits & (game_targets::neutral | game_targets::boss)) &&
+               game_targets::up(base, c) && !game_targets::held(base, c);
+    return (c.kind == Kind::pedestrian && shown(c)) || (c.traits & game_targets::loose);
 }
 Tracked* track(uint64_t record) {
     for (auto& t : tracked)
@@ -232,6 +255,8 @@ bool movable(const Candidate& c) {
         return c.physics != 0;
     case Kind::bot:
         return c.machine && game_targets::botMover(base, c);
+    case Kind::pedestrian:
+        return native_bodies::holdsPeople();
     default:
         return false;
     }
@@ -332,7 +357,7 @@ class Targets final : public TargetQueries {
         limbs::Touch part;
         for (const auto& c : candidates) {
             const auto s = shape(c);
-            if (!takes(c) || !movable(c))
+            if ((!takes(c) && !byHand(c)) || !movable(c))
                 continue;
             // One already moved is where its body is, not where its actor rests.
             const auto* t = track(c.record);
@@ -399,7 +424,7 @@ class Targets final : public TargetQueries {
             // A web struck it directly (owner): take it up like a pick.
             for (const auto& c : candidates) {
                 Vec3 at{};
-                if (c.record == id && takes(c) && movable(c) && game_targets::live(base, c) &&
+                if (c.record == id && (takes(c) || byHand(c)) && movable(c) && game_targets::live(base, c) &&
                     game_targets::position(c, at)) {
                     t = follow(c, at + Vec3{0, shape(c).lift, 0});
                     break;
@@ -1056,6 +1081,59 @@ void grip(Tracked& t, const TargetCommand& c, float dt, const WorldQueries& worl
     t.falling = false;
 }
 void release(Tracked& t, bool thrown, Vec3 velocity, bool flung);
+// Somebody of the crowd: no body and no state machine to push, so the hand's
+// law moves him here, under Spidy's rays, and native_bodies draws him there.
+// Let go of, he falls, slides to a stop and walks on from where he is.
+void carry(Tracked& t, const TargetCommand* c, float dt, const WorldQueries& world, Vec3 gravity) {
+    if (!c && !t.carried)
+        return;
+    const float lift = shape(t.who).lift;
+    if (!t.carried) {
+        if (!read(t.actor, t.facing, sizeof(t.facing)))
+            return;
+        t.carried = true;
+        t.velocity = {};
+        t.airborne = 0;
+    }
+    Vec3 v = t.velocity;
+    if (c && c->thrown)
+        v = c->velocity;
+    else if (c && !(c->slack && t.grounded && !t.flying))
+        v = advance(*c, t.position, v, dt, gravity);
+    else
+        v += gravity * dt;
+    v = limited(finite(v) ? v : Vec3{}, maxDriveSpeed);
+    t.grounded = guard(t, v, dt, world);
+    const bool held = c && !c->thrown;
+    // Off his feet once he is lifted: his limbs hang (limbs::Hold::limp).
+    t.flying = held && (c->lifts || !t.grounded);
+    if (held) {
+        t.airborne = 0;
+        t.free = -1;
+    } else {
+        t.airborne += dt;
+        t.free = t.grounded ? -1.f : t.airborne;
+        if (t.grounded) {
+            const float keep = std::exp(-6 * dt);
+            v.x *= keep;
+            v.z *= keep;
+        }
+    }
+    t.position += v * dt;
+    t.velocity = v;
+    t.seen = true;
+    const Vec3 feet = t.position - Vec3{0, lift, 0};
+    t.facing[12] = feet.x;
+    t.facing[13] = feet.y;
+    t.facing[14] = feet.z;
+    const bool down = !held && ((t.grounded && length(Vec3{v.x, 0, v.z}) < landingSpeed) || t.airborne > 6);
+    native_bodies::hold(t.who.record, t.who.component, t.facing, leaseMs, down);
+    if (down) {
+        t.carried = t.flying = false;
+        t.free = -1;
+        ++botsLanded;
+    }
+}
 // An enemy yanked by a player in the air comes to the player, wherever the
 // player goes meanwhile and whether or not the grip still holds, stops an
 // arm's length before him at chest height and floats there, to be hit:
@@ -1288,6 +1366,10 @@ void observe(float dt) {
             t.gone = true;
             continue;
         }
+        // Somebody of the crowd is where the hand's law has him, not where the
+        // frame before drew him.
+        if (t.carried)
+            continue;
         at += Vec3{0, shape(t.who).lift, 0};
         Vec3 velocity = t.seen ? (at - t.position) / dt : Vec3{};
         Vec3 centre{}, moving{}, measured{};
@@ -1307,6 +1389,56 @@ void observe(float dt) {
         t.velocity = finite(velocity) ? velocity : Vec3{};
         t.seen = true;
     }
+}
+// Who of the crowd stood near him, and what became of one who is not there
+// any more: a line for the log, to find why people go when he comes close.
+struct Neighbour {
+    Candidate who;
+    float away{};
+};
+std::vector<Neighbour> neighbours;
+float neighboursAge{};
+unsigned neighbourLines{};
+void watchNeighbours(float dt) {
+    if (!limbCalls.note || (neighboursAge += dt) < .2f)
+        return;
+    neighboursAge = 0;
+    for (const auto& n : neighbours) {
+        const bool there = game_targets::live(base, n.who), seen = there && shown(n.who);
+        if (seen || neighbourLines >= 60)
+            continue;
+        ++neighbourLines;
+        unsigned bots{};
+        for (const auto& c : candidates) {
+            Vec3 at{};
+            bots += c.kind == Kind::bot && (c.traits & game_targets::civilian) && game_targets::position(c, at) &&
+                    length(at - heroBody.position) < 4;
+        }
+        char line[128];
+        std::snprintf(line, sizeof(line), "crowd: one %.1f m away went (%s); %u civilian bots near", n.away,
+                      there ? "hidden" : "deleted", bots);
+        limbCalls.note(line);
+    }
+    neighbours.clear();
+    for (const auto& c : candidates) {
+        Vec3 at{};
+        if (c.kind != Kind::pedestrian || !game_targets::position(c, at))
+            continue;
+        const float away = length(at - heroBody.position);
+        if (away < 4 && neighbours.size() < 12 && shown(c))
+            neighbours.push_back({c, away});
+    }
+}
+// native_rays::VehicleTest: nobody, the player included, and nothing a hand
+// or a web picks up. What else moves with a body of its own is a car, a van, a
+// train, a lift.
+bool vehicle(uint32_t handle) {
+    if (!handle || (hero && actorHandle(hero) == handle))
+        return false;
+    for (const auto& c : candidates)
+        if (!(c.traits & game_targets::vehicle) && actorHandle(c.record) == handle)
+            return false;
+    return true;
 }
 } // namespace
 
@@ -1334,6 +1466,7 @@ uint32_t game_grab::start(uintptr_t gameBase, Call drive, Call driven, uint32_t 
     hangs.clear();
     if (offered)
         watch.start(base, offered);
+    native_rays::setVehicles(offered ? &vehicle : nullptr);
     stepped = botsLanded = 0;
     AcquireSRWLockExclusive(&output);
     SpidyGrabData = {};
@@ -1349,6 +1482,7 @@ uint32_t game_grab::stop() {
     finishing.clear();
     cancel();
     watch.stop();
+    native_rays::setVehicles(nullptr);
     const auto result = offered ? native_bodies::stop() : 0u;
     offered = 0;
     AcquireSRWLockExclusive(&output);
@@ -1461,6 +1595,7 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
         return;
     hero = player;
     observe(dt);
+    watchNeighbours(dt);
     commands.clear();
     core.step(dt, world, targets, commands);
     for (unsigned i = 0; i < 2; ++i) {
@@ -1641,6 +1776,10 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
             }
             continue;
         }
+        if (t.who.kind == Kind::pedestrian) {
+            carry(t, command, dt, world, gravity);
+            continue;
+        }
         const bool flung = native_bodies::flung(t.who.machine);
         if (t.knocked >= 0)
             t.knocked += dt;
@@ -1738,7 +1877,7 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
         limbs::Hold holds[limbs::most]{};
         uint32_t n{};
         for (const auto& t : tracked) {
-            if (t.gone || t.who.kind != Kind::bot || n >= limbs::most || ties.tied(t.who.record))
+            if (t.gone || (t.who.kind != Kind::bot && !t.carried) || n >= limbs::most || ties.tied(t.who.record))
                 continue;
             limbs::Hold h{t.who.record};
             bool mine{};
@@ -1762,7 +1901,8 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
         const Vec3 eyes = heroBody.position + Vec3{0, .6f, 0};
         for (const auto& c : candidates) {
             Vec3 at{};
-            if (c.kind != Kind::bot || !game_targets::position(c, at))
+            if ((c.kind != Kind::bot && c.kind != Kind::pedestrian) || !game_targets::position(c, at) ||
+                (c.kind == Kind::pedestrian && (length(at - eyes) > 3.5f || !shown(c))))
                 continue;
             const auto close = [&](unsigned i) {
                 return palmsKnown[i] && core.grabs()[i].phase == GrabPhase::None && length(palms[i] - at) < 2.6f;
@@ -1787,8 +1927,13 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
         const Vec3 hand = g.wrist - heroBody.position;
         const Vec3 moving = arm ? (hand - wristBefore[i]) / dt : Vec3{};
         wristBefore[i] = hand;
-        if (wrenches[i].update(arm, hand, moving) && limbCalls.disarm)
-            limbCalls.disarm(g.target, moving * .8f + Vec3{0, 1, 0});
+        if (wrenches[i].update(arm, hand, moving)) {
+            const auto* t = track(g.target);
+            if (t && t->who.kind == Kind::pedestrian)
+                native_bodies::dropProp(t->who.component);
+            else if (limbCalls.disarm)
+                limbCalls.disarm(g.target, moving * .8f + Vec3{0, 1, 0});
+        }
     }
     // Forget targets nothing acts on any longer, nor a web trails, nor flies
     // where it may strike something.
@@ -1802,7 +1947,7 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
                                                          (t.free >= 0 && t.free < freeFlightSeconds) ||
                                                          (t.thrown >= 0 && t.thrown < thrownSeconds &&
                                                           length(t.velocity) > 1);
-                                     return t.gone || (!held && !t.steering && !t.falling && !flying &&
+                                     return t.gone || (!held && !t.carried && !t.steering && !t.falling && !flying &&
                                                        !trailing(t.who.record) && !ties.tied(t.who.record));
                                  }),
                   tracked.end());

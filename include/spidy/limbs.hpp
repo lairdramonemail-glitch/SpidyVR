@@ -337,6 +337,8 @@ struct Calls {
     // How far each of the player's hands is to be drawn from where it is, to
     // stop at an enemy's skin instead of going into him; again each step.
     void (*skin)(const Vec3 push[2]){};
+    // A line for the session's log.
+    void (*note)(const char* text){};
 };
 constexpr std::uint32_t most = 4;
 // A weapon comes out of the hand of an arm the player pulls: this far from
