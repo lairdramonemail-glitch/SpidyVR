@@ -1889,6 +1889,11 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
                 h.limb[i] = g.limb;
                 h.at[i] = g.limbAt;
             }
+            // Held by a limb with slack in it he is on his own feet and does as he likes.
+            const bool loose = std::any_of(commands.begin(), commands.end(), [&](const TargetCommand& c) {
+                return c.id == t.who.record && c.slack;
+            });
+            h.stiff = mine && (t.flying || t.carried || !loose);
             h.limp = (mine && t.flying) || (!mine && t.free >= 0 && t.free < freeFlightSeconds);
             if (mine || h.limp)
                 holds[n++] = h;

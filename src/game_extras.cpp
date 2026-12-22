@@ -454,6 +454,22 @@ bool __fastcall drawnInAnyView(void* views, uint32_t instance) {
     ++keptNear;
     return true;
 }
+// The game fades out whoever of the crowd stands within 1.5 m of the view, so
+// as not to be in the way of a camera behind the hero, and draws them again
+// once they are away (dc8cc0; the player's video, December 22: a man on the
+// street turns to glass as he is walked up to). Its own switch (+29f2) says
+// nobody is too near: whoever was faded comes back.
+constexpr uintptr_t fadeRva = 0xdc8cc0, fadeOff = 0x29f2;
+using FadeNear = void(__fastcall*)(uintptr_t, void*, const float*, float);
+FadeNear originalFade{};
+bool fadeHooked{};
+void __fastcall fadeNear(uintptr_t crowd, void* memory, const float* view, float dt) {
+    auto* off = reinterpret_cast<uint8_t*>(crowd + fadeOff);
+    const uint8_t was = *off;
+    *off = 1;
+    originalFade(crowd, memory, view, dt);
+    *off = was;
+}
 // Peter's place (game_extras.hpp). Checkpoints by the CRC of their names.
 constexpr uint32_t penthouseIn = 0x4701a16e,  // CHK_NORMANAPT_Penthouse
     penthouseOut = 0x857c3cd6;                // CHK_NORMAN_APT_ABANDON, the roof beside it
@@ -557,15 +573,28 @@ void game_extras::install(uintptr_t gameBase) {
                                                           reinterpret_cast<void**>(&originalDrawn));
         drawnHooked = made == MH_OK && MH_EnableHook(at) == MH_OK;
     }
-    game_fp::note(drawnHooked ? "crowd: people near him stay" : "crowd: not this game version");
+    if (!fadeHooked && same({fadeRva, {0x48, 0x8b, 0xc4, 0x4c, 0x89, 0x40, 0x18, 0x48, 0x89, 0x50, 0x10, 0x48, 0x89, 0x48, 0x08, 0x55}})) {
+        const auto s = MH_Initialize();
+        const auto at = reinterpret_cast<void*>(base + fadeRva);
+        const auto made = s != MH_OK && s != MH_ERROR_ALREADY_INITIALIZED ? s
+                          : originalFade ? MH_OK
+                                         : MH_CreateHook(at, reinterpret_cast<void*>(fadeNear),
+                                                         reinterpret_cast<void**>(&originalFade));
+        fadeHooked = made == MH_OK && MH_EnableHook(at) == MH_OK;
+    }
     char line[160];
-    std::snprintf(line, sizeof(line), "extras: people %s, outfits %s, weapons %s",
+    std::snprintf(line, sizeof(line), "extras: crowd stays %s, solid up close %s, people %s, outfits %s, weapons %s",
+                  drawnHooked ? "on" : "off", fadeHooked ? "on" : "off",
                   people ? "ready" : "not this game version", outfits ? "ready" : "not this game version",
                   weapons ? "ready" : "not this game version");
     game_fp::note(line);
 }
 void game_extras::uninstall() {
     game_time::onUpdate(nullptr);
+    if (fadeHooked) {
+        MH_DisableHook(reinterpret_cast<void*>(base + fadeRva));
+        fadeHooked = false;
+    }
     if (drawnHooked) {
         MH_DisableHook(reinterpret_cast<void*>(base + drawnRva));
         drawnHooked = false;

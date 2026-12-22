@@ -14914,6 +14914,32 @@ int main() {
         check(most>.1f,"his arms do not trail");
         for(float v:p)check(std::isfinite(v),"a joint is no number");
     });
+    test("limbs: held stiff he keeps his pose whatever the game plays, and a limb he is let go of by drops", [] {
+        const Man man;limbs::State s;const float dt=1.f/90;limbs::Place place;place.at={5,0,2};
+        limbs::Hold h{1};h.stiff=h.limp=1;std::vector<float> p=man.rest;
+        // Flailing: the game bends his whole body another way every frame.
+        const auto flail=[&](int i){p=man.rest;guard_pose::turn(p.data(),man.rig.body.belowChest,Quat::around({1,0,0},.8f*std::sin(i*.3f)),guard_pose::at(p.data(),4));};
+        const auto apart=[&](const std::vector<float>& a,const std::vector<float>& b){float d=0;for(size_t i=0;i<a.size();++i)d=std::max(d,std::abs(a[i]-b[i]));return d;};
+        check(limbs::pose(p.data(),man.rig,&h,place,dt,s),"he was not posed");
+        for(int i=1;i<40;++i){flail(i);limbs::pose(p.data(),man.rig,&h,place,dt,s);if(i>10)check(apart(p,man.rest)<1e-4f,"he did not keep his pose");}
+        // His arm goes with the hand, and drops to his side once let go of.
+        const Vec3 want{.35f,1.2f,.3f};h.limb[0]=limbs::leftArm;h.at[0]=place.toWorld(want);
+        for(int i=0;i<40;++i){flail(i);limbs::pose(p.data(),man.rig,&h,place,dt,s);}
+        check(length(guard_pose::at(p.data(),8)-want)<.01f,"the wrist is not in the hand");
+        h.limb[0]=0;float jump=0;Vec3 was=guard_pose::at(p.data(),8);
+        for(int i=0;i<360;++i){flail(i);limbs::pose(p.data(),man.rig,&h,place,dt,s);const Vec3 now=guard_pose::at(p.data(),8);jump=std::max(jump,length(now-was));was=now;}
+        check(jump<.08f,"the arm jumped");
+        check(was.y<.96f&&std::abs(was.x-.18f)<.05f&&std::abs(was.z)<.05f,"the arm does not hang at his side");
+        check(length(guard_pose::at(p.data(),5)-Vec3{0,1.62f,0})<1e-3f&&length(guard_pose::at(p.data(),17)-Vec3{-.1f,.08f,0})<1e-3f,"more of him moved");
+        // And out again from there.
+        h.limb[0]=limbs::leftArm;h.at[0]=place.toWorld({.5f,1.7f,.1f});
+        for(int i=0;i<40;++i){flail(i);limbs::pose(p.data(),man.rig,&h,place,dt,s);}
+        check(length(guard_pose::at(p.data(),8)-Vec3{.5f,1.7f,.1f})<.01f,"the arm did not move again");
+        check(length(guard_pose::at(p.data(),11)-Vec3{-.74f,1.45f,0})<1e-3f,"the other arm moved");
+        // Let go: the game's own pose is back.
+        for(int i=0;i<90;++i){flail(5);const auto game=p;limbs::pose(p.data(),man.rig,nullptr,place,dt,s);if(i>60)check(p==game,"he stayed stiff");}
+        check(s.idle()&&s.kept.empty(),"the pose was not forgotten");
+    });
     test("limbs: a hand inside him is drawn at his skin, on the player's side", [] {
         const Man man;const auto at=[&](int j){return guard_pose::at(man.rest.data(),j);};
         const Vec3 eyes{0,1.6f,1};const auto out=[&](Vec3 h){return h+limbs::outOf(man.rig.joints,h,eyes,at);};
