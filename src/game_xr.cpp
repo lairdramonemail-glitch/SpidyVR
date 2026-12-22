@@ -3229,10 +3229,13 @@ DWORD WINAPI run(void*) {
                                 // Caught, yanked, at the hand: each its own pulse.
                                 const auto phase = static_cast<GrabPhase>(held.phase);
                                 if (held.phase != grabPhases[i]) {
-                                    runtime.haptic(i, phase == GrabPhase::Yanked ? 1.f
-                                                      : phase == GrabPhase::Held ? .4f
-                                                                                 : .55f);
-                                    pulseUntil[i] = displayAt + 30'000'000;
+                                    // The hand itself sticks to it: a long firm pulse.
+                                    runtime.haptic(i,
+                                                   held.byHand || phase == GrabPhase::Yanked ? 1.f
+                                                   : phase == GrabPhase::Held               ? .4f
+                                                                                            : .55f,
+                                                   held.byHand ? .09f : .025f);
+                                    pulseUntil[i] = displayAt + (held.byHand ? 130'000'000 : 30'000'000);
                                     feel(phase == GrabPhase::Yanked ? body_haptics::Kind::grabYanked
                                          : phase == GrabPhase::Held ? body_haptics::Kind::grabHeld
                                                                     : body_haptics::Kind::grabCaught,

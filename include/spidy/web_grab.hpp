@@ -21,8 +21,8 @@ class TargetQueries {
     // lies within `cone` radians of the ray and starts nearer than `distance`,
     // the one nearest the ray.
     virtual std::optional<GrabTarget> pick(Vec3 origin, Vec3 direction, float distance, float cone) const = 0;
-    // The object (never a character) whose surface is nearest a hand at
-    // `hand`, no farther than `reach`: what the hand itself can take.
+    // The target whose surface is nearest a hand at `hand`, no farther than
+    // `reach`: what the hand itself can take.
     virtual std::optional<GrabTarget> touching(Vec3 /*hand*/, float /*reach*/) const {
         return {};
     }
@@ -114,6 +114,12 @@ struct GrabConfig {
     // from where the hand holds it (it is jammed behind something). Off, every
     // press shoots a web, as before.
     bool handGrab = false;
+    // And characters too, wherever on them the hand is: he hangs from that
+    // place, upright, whichever way the wrist turns, for as long as the grip
+    // is held. He stays on his feet until the hand lifts or drags him: it is
+    // liftMiss metres from where it holds him, or moves at liftSpeed.
+    bool handGrabCharacters = false;
+    float liftMiss = .25f, liftSpeed = 2, characterReach = 1.3f, characterSlip = 3;
     float handReach = .22f, handResponse = 30, handSlip = 1.2f, handSpin = 250;
     float gravity = 9.81f, fixedStep = 1.0f / 120.0f;
 };
@@ -164,6 +170,9 @@ struct TargetCommand {
     TargetKind kind{};
     Mode mode{};
     bool thrown{}; // the web let go: the last command for this target
+    // In the hand itself, not on a web; and a character the hand lifts or
+    // drags off his feet, rather than one it only holds on to.
+    bool byHand{}, lifts{};
     // Rope: a taut web takes up its stretch at `response` per second, and
     // the target's swing across it, relative to the hand, slows at `damping`
     // per second.
@@ -228,7 +237,7 @@ class WebGrab {
     }
     // GrabConfig::handGrab, switched during play.
     void handGrab(bool on) {
-        config_.handGrab = on;
+        config_.handGrab = config_.handGrabCharacters = on;
     }
 
   private:
@@ -243,6 +252,7 @@ class WebGrab {
         float closest{}, stalled{};
         bool launched{}; // the yank's jerk is sent
         Quat turn{};     // the hand's orientation at the latest sample
+        Quat heading{};  // the player's own turning (the stick's), about the vertical
         Vec3 turning{};  // its angular velocity, world axes, radians per second
         Vec3 offset{};   // the held object's centre from the wrist, in the hand's axes
     };
@@ -253,6 +263,11 @@ class WebGrab {
     std::optional<GrabTarget> touched(Vec3 hand, const TargetQueries&) const;
     // Takes hold of a held object where it is now.
     void anchorHand(int hand, Vec3 centre);
+    // What a held target turns with: an object the wrist, a character only
+    // the player.
+    Quat holdFrame(int hand) const {
+        return grabs_[hand].kind == TargetKind::Character ? hands_[hand].heading : hands_[hand].turn;
+    }
     // How long a yanked target's arc to `hold` takes: as long as a straight
     // flight at `speed`, or longer and higher where the world is in the way.
     float planYank(Vec3 from, Vec3 hold, Vec3 holdVelocity, float speed, float radius, std::uint64_t target,

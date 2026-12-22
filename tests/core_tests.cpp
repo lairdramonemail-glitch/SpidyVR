@@ -311,7 +311,7 @@ struct GrabTargets : TargetQueries {
     std::optional<GrabTarget> touching(Vec3 hand,float reach) const override {
         std::optional<GrabTarget> best;
         for(const auto& t:items)
-            if(const float gap=length(t.position-hand)-t.radius;t.kind==TargetKind::Object&&gap<=reach){reach=gap;best=t;}
+            if(const float gap=length(t.position-hand)-t.radius*(t.kind==TargetKind::Character?2.f:1.f);gap<=reach){reach=gap;best=t;}
         return best;
     }
     std::vector<std::pair<std::uint64_t,std::uint64_t>> owners; // surface, target
@@ -14619,13 +14619,39 @@ int main() {
          check(g.grabs()[0].phase==GrabPhase::Tethered&&!g.grabs()[0].byHand,"a far prop was not webbed");}
         {GrabTargets t;t.add(7,{0,1,-.4f});WebGrab g;g.claim(1.f/90,forward(),world,t,player);
          check(!g.grabs()[0].byHand,"taken by hand with the setting off");}
-        {GrabTargets t;t.add(7,{0,1,-.4f});t.items[0].kind=TargetKind::Character;WebGrab g(on);
+        {GrabTargets t;t.add(7,{0,1,-.4f});t.items[0].kind=TargetKind::Character;WebGrab g(on); // props only
          g.claim(1.f/90,forward(),world,t,player);check(!g.grabs()[0].byHand,"a character was taken by hand");}
         // Jammed behind something: it slips out instead of dragging on.
         {GrabTargets t;t.add(7,{0,1,-.4f});WebGrab g(on);auto in=forward();g.claim(1.f/90,in,world,t,player);
          std::vector<TargetCommand> out;
          for(int i=0;i<60;++i){in.hands[0].aim.position.y+=.05f;g.claim(1.f/90,in,world,t,player);g.step(1.f/90,world,t,out);}
          check(g.grabs()[0].phase==GrabPhase::None,"a jammed prop never slipped out");}
+    });
+    test("an enemy in the hand stays on his feet, is lifted, held for minutes and thrown", [] {
+        TestWorld world;world.anchor={0,20,-30};Body player{{0,1,0},{},true};
+        GrabConfig on;on.handGrab=on.handGrabCharacters=true;
+        GrabTargets t;t.add(7,{0,.95f,-.45f},80,.45f,TargetKind::Character);WebGrab g(on);
+        auto in=forward();in.hands[0].aim.position={0,1.5f,-.4f}; // by the collar
+        const float dt=1.f/90;std::vector<TargetCommand> out;
+        g.claim(dt,in,world,t,player);g.step(dt,world,t,out);
+        check(g.grabs()[0].byHand&&g.grabs()[0].kind==TargetKind::Character,"the hand did not take him");
+        check(out.size()==1&&out[0].byHand&&!out[0].lifts,"a hand that only holds on lifted him");
+        const Vec3 offset=t.items[0].position-in.hands[0].aim.position;
+        bool lifted=false;
+        for(int i=0;i<30;++i){in.hands[0].aim.position.y+=2.5f*dt;g.claim(dt,in,world,t,player);out.clear();g.step(dt,world,t,out);
+            lifted=lifted||(out.size()==1&&out[0].lifts);t.apply(dt,out);}
+        check(lifted,"raising the hand did not lift him");
+        // The wrist turns over: he hangs as he did. Held two minutes, he is still there.
+        in.hands[0].aim.orientation=Quat::around({0,0,1},2);
+        for(int i=0;i<90*120;++i)settle(g,t,world,player,in,dt,90);
+        check(g.grabs()[0].byHand,"he slipped out of the hand");
+        check(length(t.items[0].position-in.hands[0].aim.position-offset)<.03f,"he did not hang where he was held");
+        // The player turns with the stick: he goes round too.
+        in.trackingYaw=1;for(int i=0;i<60;++i)settle(g,t,world,player,in,dt,90);
+        check(length(t.items[0].position-in.hands[0].aim.position-Quat::yaw(1).rotate(offset))<.03f,"he did not turn with the player");
+        for(int i=0;i<14;++i){in.hands[0].aim.position+=Vec3{5,0,0}*dt;settle(g,t,world,player,in,dt,90);}
+        in.hands[0].grip=0;settle(g,t,world,player,in,dt,90);
+        check(events(g,GrabEventKind::Throw)==1&&t.items[0].velocity.x>4,"letting go did not throw him");
     });
     test("two hands hold one prop, and one letting go leaves it in the other", [] {
         TestWorld world;world.anchor={0,20,-30};Body player{{0,1,0},{},true};

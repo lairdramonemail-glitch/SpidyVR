@@ -127,7 +127,8 @@ WebGrab::WebGrab(GrabConfig c) : config_(c) {
                                  c.slack,         c.minAssistSpeed, c.obstructionTime, c.breakStretch,
                                  c.gravity,       c.yankTumble,     c.yankReel,        c.reelLead,
                                  c.webSpin,       c.reelSteer,      c.swingDamping,    c.handReach,
-                                 c.handResponse,  c.handSlip,       c.handSpin};
+                                 c.handResponse,  c.handSlip,       c.handSpin,        c.liftMiss,
+                                 c.liftSpeed,     c.characterReach, c.characterSlip};
     for (float v : nonnegative)
         if (!std::isfinite(v) || v < 0)
             throw std::invalid_argument("Invalid grab configuration");
@@ -157,16 +158,21 @@ std::optional<GrabTarget> WebGrab::touched(Vec3 hand, const TargetQueries& targe
     if (!config_.handGrab || !finite(hand))
         return {};
     const auto t = targets.touching(hand, config_.handReach);
-    if (!t || t->kind != TargetKind::Object || !finite(t->position) || !finite(t->velocity) ||
-        t->mass > config_.maxMass || !std::isfinite(t->radius) || t->radius < 0 ||
-        length(t->position - hand) > t->radius + config_.handReach)
+    if (!t || !finite(t->position) || !finite(t->velocity) || t->mass > config_.maxMass ||
+        !std::isfinite(t->radius) || t->radius < 0)
+        return {};
+    // A character is tall: the adapter knows his shape, this only bounds it.
+    const bool character = t->kind == TargetKind::Character;
+    if ((character && !config_.handGrabCharacters) ||
+        length(t->position - hand) > (character ? config_.characterReach : t->radius + config_.handReach))
         return {};
     return t;
 }
 void WebGrab::anchorHand(int i, Vec3 centre) {
     auto& h = hands_[i];
     const auto& g = grabs_[i];
-    h.offset = h.turn.conjugate().rotate(limited(centre - h.wrist, g.radius + config_.handReach));
+    const float most = g.kind == TargetKind::Character ? config_.characterReach : g.radius + config_.handReach;
+    h.offset = holdFrame(i).conjugate().rotate(limited(centre - h.wrist, most));
 }
 float WebGrab::holdLength(int i) const {
     return config_.holdDistance + grabs_[i].radius;
@@ -305,6 +311,7 @@ Input WebGrab::claim(float seconds, const Input& in, const WorldQueries& world, 
                 h.turning = h.sample ? smooth(h.turning, turnRate(h.turn, hand.aim.orientation, seconds), seconds)
                                      : Vec3{};
                 h.turn = hand.aim.orientation;
+                h.heading = Quat::yaw(in.trackingYaw);
                 const bool held = h.held ? hand.grip > .35f : hand.grip > .65f;
                 const bool shoot = held && !h.held;
                 h.held = held;
@@ -469,17 +476,20 @@ void WebGrab::step(float dt, const WorldQueries& world, const TargetQueries& tar
             // with the wrist. The brake law, with gravity (which every law
             // adds) carried by the hand.
             const float strength = config_.webForce / std::max(target->mass, 1.f);
-            const Vec3 arm = h.turn.rotate(h.offset);
+            const bool character = g.kind == TargetKind::Character;
+            const Vec3 arm = holdFrame(i).rotate(h.offset);
             const Vec3 miss = wrist + arm - p;
-            if (length(miss) > config_.handSlip) {
+            if (length(miss) > (character ? config_.characterSlip : config_.handSlip)) {
                 end(i, GrabEventKind::Lost);
                 continue;
             }
             const float take = (1 - std::exp(-config_.handResponse * dt)) / dt;
             TargetCommand c{g.target, g.kind, TargetCommand::Mode::Follow};
-            c.velocity = h.wristVelocity + cross(h.turning, arm) + miss * take - gravity * dt;
+            c.velocity = h.wristVelocity + (character ? Vec3{} : cross(h.turning, arm)) + miss * take - gravity * dt;
             c.maxAcceleration = strength + config_.gravity;
-            c.spins = true;
+            c.byHand = true;
+            c.lifts = character && (length(miss) > config_.liftMiss || length(h.wristVelocity) > config_.liftSpeed);
+            c.spins = !character;
             c.spin = h.turning;
             c.spinAcceleration = config_.handSpin;
             g.length = distance;
@@ -492,6 +502,7 @@ void WebGrab::step(float dt, const WorldQueries& world, const TargetQueries& tar
                 // Both hands hold it: it goes between where each would have it.
                 existing->velocity = (existing->velocity + c.velocity) * .5f;
                 existing->spin = (existing->spin + c.spin) * .5f;
+                existing->lifts = existing->lifts || c.lifts;
             } else
                 *existing = c; // a hand on it outweighs a web
             continue;

@@ -134,6 +134,8 @@ struct Tracked {
     float dt1{}, cruise{};
     float speeds[3]{};
     uint32_t seenSteps{};
+    // HAND GRAB: blows in a row that brought no flight (grip()).
+    unsigned handMisses{};
 };
 // Bots a strike hurt lately: no other blow before `until` (GetTickCount64).
 struct Shield {
@@ -293,14 +295,14 @@ class Targets final : public TargetQueries {
         const auto* t = follow(*best, centre);
         return described(*best, t->position, t->velocity);
     }
-    // HAND GRAB: the throwable whose sphere is nearest the hand.
+    // HAND GRAB: the throwable or the enemy nearest the hand.
     std::optional<GrabTarget> touching(Vec3 hand, float reach) const override {
         const Candidate* best{};
         Vec3 centre{};
         float nearestGap = reach;
         for (const auto& c : candidates) {
             const auto s = shape(c);
-            if (s.core != TargetKind::Object || !takes(c) || !movable(c))
+            if (!takes(c) || !movable(c))
                 continue;
             // One already moved is where its body is, not where its actor rests.
             const auto* t = track(c.record);
@@ -311,7 +313,11 @@ class Targets final : public TargetQueries {
                 at += Vec3{0, s.lift, 0};
             else
                 continue;
-            const float gap = length(at - hand) - s.radius;
+            // A person is a capsule, head to feet; `at` is his middle.
+            const float half = s.core == TargetKind::Character ? std::max(s.lift - s.radius * .6f, 0.f) : 0.f;
+            const float radius = s.core == TargetKind::Character ? s.radius * .6f : s.radius;
+            const Vec3 axis = at + Vec3{0, std::clamp(hand.y - at.y, -half, half), 0};
+            const float gap = length(axis - hand) - radius;
             if (!(gap <= nearestGap))
                 continue;
             best = &c;
@@ -524,12 +530,12 @@ PullConfig pulling() {
 }
 // Off his feet onto `velocity`: the blow knocks him into the game's flight,
 // which takes the launch at its first step.
-void launchInto(Tracked& t, Vec3 velocity) {
+void launchInto(Tracked& t, Vec3 velocity, float amount = knockDamage) {
     if (t.steering) {
         steer(t, false, {});
         t.steering = false;
     }
-    knock(t, velocity);
+    knock(t, velocity, amount);
     t.launch = velocity;
     t.launching = true;
     t.launchAge = 0;
@@ -916,6 +922,52 @@ void hold(Tracked& t, const TargetCommand& c, const Tie& tie, float dt, const Wo
     t.grounded = guard(t, v, dt, world);
     steer(t, true, v);
     t.steering = true;
+}
+// An enemy in the player's hand (HAND GRAB). Only held on to, he stays on his
+// feet and his mover follows the hand. Lifted or dragged, the web's own blow
+// takes him into the game's flight, and the flight follows the hand for as
+// long as it holds him. The game ends a flight that meets the ground: lifted
+// again, the next blow (handRegrip seconds on, and all but harmless) takes him
+// back up. One that handTries blows did not fling (a heavy, a scripted scene)
+// is only dragged by his mover.
+constexpr float handRegrip = .7f, handKnock = .1f;
+constexpr unsigned handTries = 2;
+void grip(Tracked& t, const TargetCommand& c, float dt, const WorldQueries& world, bool flung, Vec3 gravity) {
+    t.free = -1;
+    if (flung) {
+        if (t.steering) {
+            steer(t, false, {});
+            t.steering = false;
+        }
+        fly(t, limited(advance(c, t.position, t.flying ? t.expected : t.paced, dt, gravity), maxDriveSpeed),
+            t.launching);
+        t.launching = t.falling = false;
+        t.flying = t.flew = true;
+        t.handMisses = 0;
+        return;
+    }
+    t.flying = false;
+    // A blow lands within a step or two; meanwhile he keeps still.
+    if (t.knocked >= 0 && t.knocked < knockWait)
+        return;
+    if (c.lifts && t.handMisses < handTries && (t.knocked < 0 || t.knocked > handRegrip)) {
+        ++t.handMisses;
+        launchInto(t, limited(c.velocity, maxDriveSpeed), t.flew || t.knocked >= 0 ? handKnock : knockDamage);
+        return;
+    }
+    if (t.launching && !t.flingAsked) {
+        native_bodies::fling(t.who.machine, t.who.record, t.launch);
+        t.flingAsked = true;
+    }
+    // Down from a flight: he lies until the next lift.
+    if (t.flew && t.knocked <= handRegrip)
+        return;
+    Vec3 v = advance(c, t.position, t.velocity, dt, gravity);
+    v = limited(v, maxDriveSpeed);
+    t.grounded = guard(t, v, dt, world);
+    steer(t, true, v);
+    t.steering = true;
+    t.falling = false;
 }
 void release(Tracked& t, bool thrown, Vec3 velocity, bool flung);
 // An enemy yanked by a player in the air comes to the player, wherever the
@@ -1537,6 +1589,10 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
         }
         if (t.snatched) {
             snatch(t, dt, flung);
+            continue;
+        }
+        if (command && !command->thrown && command->byHand) {
+            grip(t, *command, dt, world, flung, gravity);
             continue;
         }
         if (command && !command->thrown) {
