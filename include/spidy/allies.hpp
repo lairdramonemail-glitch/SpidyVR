@@ -47,6 +47,12 @@ struct Exchange {
     std::uint32_t bytes = sizeof(Exchange), wanted{};
     std::uint32_t here{}, blows{}, fightsOver{}, step{};
     Pose poses[count];
+    // For those who come to a fight (foes.hpp): in, a ring asked for around
+    // the hero, or around the fight there is; out, the ground on it in the open.
+    float ring{};
+    std::uint32_t aroundFight{};
+    std::uint32_t fighters{}, places{};
+    Vec3 hero{}, place[8]{};
 };
 struct Enemy {
     std::uint64_t id{};

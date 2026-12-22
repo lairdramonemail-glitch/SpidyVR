@@ -1,4 +1,5 @@
 #pragma once
+#include "foes.hpp"
 #include "math.hpp"
 #include <cstdint>
 
@@ -12,8 +13,12 @@ void install(uintptr_t base);
 void uninstall();
 // SpidyAllies of the ray module (game_grab.cpp); null: none.
 void minds(unsigned long(__stdcall* exchange)(void*));
-// Called on the game's main thread each update (game_extras).
-void update(bool inGame);
+// Called on the game's main thread each update (game_extras). street: free in
+// the city, where villains may join a crime (foes::Street).
+void update(bool inGame, bool street);
+// Starts a place's fight around him; false: one is on, or it cannot be. Main
+// thread.
+bool fight(const foes::Fight&);
 // Their webs, for the headset: from a hand to where it holds. How many.
 struct Web {
     Vec3 hand{}, anchor{};

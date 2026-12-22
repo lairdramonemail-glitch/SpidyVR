@@ -7560,13 +7560,25 @@ int main() {
         f.buttons=buttonB;
         check(p.take(f,0).action==PhoneAction::close&&!p.open()&&!p.live(),"B on the home screen did not put it away");
         check(!(f.buttons&buttonB),"the B that put the phone away reached the game");
-        // A on HOME (up from MUSIC) puts it away, for the penthouse.
+        // A on CITY (up from MUSIC, in one of the places) puts it away, for the way back.
         check(p.update(frame,true,head,grips,tracked,0,grips[0].position)&&p.live(),"the phone did not open for HOME");
         f=XrFrame{};p.take(f,0);
         f=XrFrame{};f.hands[1].stickY=1;p.take(f,0);
         f=XrFrame{};p.take(f,0);
         f=XrFrame{};f.buttons=buttonA;f.jump=true;
-        check(p.take(f,0).action==PhoneAction::goHome&&!p.open()&&!p.live()&&!f.jump,"A on HOME did not put the phone away");
+        check(p.take(f,0,true).action==PhoneAction::goHome&&!p.open()&&!p.live()&&!f.jump,"A on CITY did not put the phone away");
+        // In the city it is PLACES: A opens them, A again goes to the one picked and puts the phone away.
+        check(p.update(frame,true,head,grips,tracked,0,grips[0].position)&&p.live(),"the phone did not open for PLACES");
+        f=XrFrame{};p.take(f,0);
+        f=XrFrame{};f.hands[1].stickY=1;p.take(f,0);
+        f=XrFrame{};p.take(f,0);
+        f=XrFrame{};f.buttons=buttonA;f.jump=true;
+        check(p.take(f,0).action==PhoneAction::none&&p.open()&&p.ui().screen()==PhoneScreen::places&&!f.jump,"A on PLACES did not open them");
+        f=XrFrame{};p.take(f,0);
+        f=XrFrame{};f.hands[1].stickY=-1;p.take(f,0);
+        f=XrFrame{};p.take(f,0);
+        f=XrFrame{};f.buttons=buttonA;f.jump=true;
+        check(p.take(f,0).action==PhoneAction::goPlace&&p.ui().place()==1&&!p.open()&&!p.live(),"A on a place did not go there");
         // A on CAMERA (up twice from MUSIC) puts it away too, for the game's camera, and that A reaches nothing either.
         check(p.update(frame,true,head,grips,tracked,0,grips[0].position)&&p.live(),"the phone did not open again");
         f=XrFrame{};p.take(f,0);
@@ -7630,7 +7642,11 @@ int main() {
               "A on MENU did not ask for the game's menu");
         step(E{0,1});step(E{0,1});
         check(ui.app()==phoneHomeApp,"up from MUSIC did not wrap to HOME");
-        check(step(E{0,0,true})==PhoneAction::goHome&&ui.screen()==PhoneScreen::home,"A on HOME did not ask to go home");
+        check(ui.update(E{0,0,true},0,true)==PhoneAction::goHome&&ui.screen()==PhoneScreen::home,"A on CITY did not ask for the way back");
+        check(step(E{0,0,true})==PhoneAction::none&&ui.screen()==PhoneScreen::places,"A on PLACES did not open them");
+        step(E{0,1});check(ui.place()==home_spots::venueCount-1,"up from the first place did not wrap");
+        step(E{0,-1});step(E{0,-1});check(ui.place()==1,"down did not pick the second place");
+        check(step(E{0,0,false,true})==PhoneAction::none&&ui.screen()==PhoneScreen::home,"B in PLACES did not go home");
         step(E{0,1});
         check(ui.app()==phoneCameraApp,"up from HOME did not pick CAMERA");
         // CAMERA has no screen: A on it is the game's camera, the home screen left as it is.
@@ -14732,8 +14748,8 @@ int main() {
     test("the penthouse: in from the city, out from it, from nowhere else; its switch is never kept", [] {
         using game_extras::Visit; using game_extras::way;
         check(way(0, 1843) == Visit::in && way(349, 1843) == Visit::in, "not from the city");
-        for (int r : {766, 767, 768}) check(way(r, 1843) == Visit::out, "not back out");
-        for (int r : {740, 747, 765, 769, 771, 1800}) check(way(r, 1843) == Visit::elsewhere, "from another interior");
+        for (int r : {766, 767, 768, 747, 753, 855, 897, 777, 791, 895, 761}) check(way(r, 1843) == Visit::out, "not back out");
+        for (int r : {740, 748, 765, 769, 771, 792, 864, 1800}) check(way(r, 1843) == Visit::elsewhere, "from another interior");
         check(way(-1, 1843) == Visit::unavailable && way(3, 270) == Visit::unavailable, "in another level");
         vr_settings::Values v; check(!v.penthouse && vr_settings::choose(vr_settings::Item::penthouse, 1, v) && v.penthouse, "no switch");
     });
@@ -15017,13 +15033,26 @@ int main() {
         a.enemies={};for(int i=0;i<500;++i)both();check(length(one.pose().position-a.hero)<5&&length(two.pose().position-a.hero)<5&&!one.target(),"they stayed at the fight");
         one.leave();check(!one.here(),"he did not leave");
     });
+    test("a villain in the street: one crime in four, sometimes two, once each; never on a mission", [] {
+        using foes::Street;int ones=0,twos=0;std::uint32_t seed=7;
+        for(int k=0;k<4000;++k){Street s;int came=0,calls=0;for(int i=0;i<200;++i){seed=seed*1664525u+1013904223u;const auto n=s.update(.1f,true,4,seed>>8);came+=n;calls+=n>0;
+                check(!n||i>=39,"at once");}
+            check(calls<=1&&came<=2,"more than once");ones+=came==1;twos+=came==2;}
+        check(ones>650&&ones<950&&twos>130&&twos<270,"the odds");
+        Street s;for(int i=0;i<500;++i)check(!s.update(.1f,true,2,static_cast<unsigned>(i))&&!s.update(.1f,false,9,static_cast<unsigned>(i)),"for two thugs, or on a mission");
+        for(const auto* f:{&foes::fiskFight,&foes::barFight,&foes::demonFight}){check(f->waves>0&&f->waves<=foes::wavesMost,"no waves");for(int w=0;w<f->waves;++w)check(f->size[w]>0&&f->size[w]<=foes::waveSize,"an empty wave");}
+    });
     test("the penthouse's places: one at a time, each within reach, and a Y at one is only that place's", [] {
         using namespace home_spots;
-        for(const auto& p:places){check(home_spots::at(p.at+Vec3{0,1,0})==p.spot,"standing at it is not at it");
-            for(const auto& q:places)check(p.spot==q.spot||length(p.at-q.at)>p.within+q.within,"two places overlap");
-            check(home_spots::at(p.at+Vec3{0,8,0})==Spot::none&&home_spots::at(p.at+Vec3{0,-40,0})==Spot::none,"another floor is at it");
+        for(int v=0;v<venueCount;++v)for(const auto& p:std::span(venues[v].spots,venues[v].count)){check(home_spots::at(p.at+Vec3{0,1,0},v)==p.spot,"standing at it is not at it");
+            for(const auto& q:std::span(venues[v].spots,venues[v].count))check(p.spot==q.spot||length(p.at-q.at)>p.within+q.within,"two places overlap");
+            check(home_spots::at(p.at+Vec3{0,8,0},v)==Spot::none&&home_spots::at(p.at+Vec3{0,-40,0},v)==Spot::none,"another floor is at it");
+            check(p.spot!=Spot::fight||venues[v].fight,"a fight with nobody");
             for(const char* c=p.name;*c;++c)check(drawable(*c)||*c==' ',"a name the font has not");
             for(const char* c=p.does;*c;++c)check(drawable(*c)||*c==' ',"a letter the font has not");}
+        for(int v=0;v<venueCount;++v)for(const char* t:{venues[v].name,venues[v].note})for(const char* c=t;*c;++c)check(drawable(*c)||*c==' ',"a place's name the font has not");
+        for(int v=0;v<venueCount;++v)check(venueAt(venues[v].first,levelRegions)==v&&venueAt(venues[v].last,levelRegions)==v,"a place's regions are another's");
+        check(venueAt(3,levelRegions)==-1&&venueAt(740,levelRegions)==-2&&venueAt(3,9)==-2&&home_spots::at({},-1)==Spot::none,"the city");
         {Leap l;const auto falls=[&](float y,bool home,bool webbed,int n){int k=0;for(int i=0;i<n;++i)k+=l.update(home,{360,y,-1300},webbed,1.f/90);return k;};
          check(falls(222.8f,true,false,200)==0&&falls(221,true,false,200)==0,"sent off the floor");
          check(falls(150,false,false,200)==0,"sent from the city's own streets");

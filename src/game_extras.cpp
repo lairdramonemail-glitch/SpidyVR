@@ -497,8 +497,6 @@ template <int which> bool __fastcall notices(uintptr_t awareness, uintptr_t entr
     return !overlooks(awareness, actor) && originalNotices[which](awareness, entry, actor);
 }
 // Peter's place (game_extras.hpp). Checkpoints by the CRC of their names.
-constexpr uint32_t penthouseIn = 0x4701a16e,  // CHK_NORMANAPT_Penthouse
-    penthouseOut = 0x857c3cd6;                // CHK_NORMAN_APT_ABANDON, the roof beside it
 constexpr uintptr_t warpRva = 0x7121b0, warpSystem = 0x5d96af0, loadSystemAt = 0x7c37560, regionNowRva = 0x1f70660,
                     missionsAt = 0x7c4bbb0, missionsOn = 0x7c8c1a8, missionCountRva = 0x201ef30,
                     missionAtRva = 0x201efa0, missionStateRva = 0x201f800,
@@ -513,7 +511,8 @@ const Check warpChecks[] = {
     {missionAtRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xec, 0x20, 0x33}},
     {missionStateRva, {0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x6c, 0x24, 0x18, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48}},
 };
-std::atomic<bool> warps{}, visitWanted{}, home{};
+std::atomic<bool> warps{}, busyWithMission{};
+std::atomic<int> visitWanted{-1}, venueNow{-1}; // a venue asked for, the one he is in; -1 none
 std::atomic<uint8_t> useWanted{};
 std::atomic<uint8_t> visitDone{};
 // As the game's "Any Mission Active" asks: with its newer list switched on,
@@ -536,8 +535,10 @@ uint32_t missionNow() {
     return 0;
 }
 void stepVisit() {
-    if (!visitWanted.exchange(false))
+    const int asked = visitWanted.exchange(-1);
+    if (asked < 0 || asked >= home_spots::venueCount)
         return;
+    int venue = asked;
     auto to = game_extras::Visit::unavailable;
     int region = -1;
     uint32_t mission{};
@@ -546,6 +547,8 @@ void stepVisit() {
         if (level && hero.load(std::memory_order_relaxed)) {
             region = reinterpret_cast<int(__fastcall*)(uintptr_t)>(base + regionNowRva)(loads);
             to = game_extras::way(region, value<int32_t>(level + 0x34));
+            if (to == game_extras::Visit::out)
+                venue = home_spots::venueAt(region, value<int32_t>(level + 0x34));
         }
         // The warp's own state: 3 to 5 is one under way.
         const auto busy = value<int8_t>(base + warpSystem + 0x18);
@@ -555,13 +558,13 @@ void stepVisit() {
             to = game_extras::Visit::mission;
         if (to == game_extras::Visit::in || to == game_extras::Visit::out)
             reinterpret_cast<void(__fastcall*)(uintptr_t, uint32_t)>(base + warpRva)(
-                base + warpSystem, to == game_extras::Visit::in ? penthouseIn : penthouseOut);
+                base + warpSystem, to == game_extras::Visit::in ? home_spots::venues[venue].in : home_spots::venues[venue].out);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         to = game_extras::Visit::unavailable;
         warps = false; // not again this session
     }
     char line[128];
-    std::snprintf(line, sizeof(line), "penthouse: %s (from region %d, warp state %d, mission %08x)",
+    std::snprintf(line, sizeof(line), "places: %s, %s (from region %d, warp state %d, mission %08x)", home_spots::venues[venue].name,
                   to == game_extras::Visit::in          ? "going in"
                   : to == game_extras::Visit::out       ? "going out"
                   : to == game_extras::Visit::mission   ? "not during a mission"
@@ -650,6 +653,7 @@ void nextSuit() {
         c = c == '_' ? ' ' : c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c;
     tell(change.on ? shown : "NO SUITS NOW");
 }
+bool inCity{};
 void stepHome() {
     static unsigned frame{};
     if (++frame % 16 == 0) {
@@ -663,13 +667,20 @@ void stepHome() {
         } __except (EXCEPTION_EXECUTE_HANDLER) {
             region = -1;
         }
-        home = game_extras::way(region, regions) == game_extras::Visit::out;
+        venueNow = std::max(-1, home_spots::venueAt(region, regions));
+        inCity = home_spots::venueAt(region, regions) == -1;
+        __try {
+            busyWithMission = missionNow() != 0;
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            busyWithMission = true;
+        }
     }
     const auto what = static_cast<home_spots::Spot>(useWanted.exchange(0));
-    if (what == home_spots::Spot::none || !home)
+    const int venue = venueNow.load(std::memory_order_relaxed);
+    if (what == home_spots::Spot::none || venue < 0)
         return;
     if (what == home_spots::Spot::elevator) {
-        visitWanted = true;
+        visitWanted = venue;
     } else if (what == home_spots::Spot::bed) {
         int mode{};
         const int done = lights ? light(mode) : 0;
@@ -681,10 +692,32 @@ void stepHome() {
         const int done = saves ? autosave() : 0;
         saves = saves && done >= 0;
         tell(done > 0 ? "GAME SAVED" : "CANNOT SAVE NOW");
+    } else if (what == home_spots::Spot::mask) {
+        const bool shirt = !peterNow.load(std::memory_order_relaxed);
+        tell(outfits.load() && hero.load() ? (wanted = shirt ? 1u : 2u, shirt ? "PETER" : "SPIDER-MAN") : "NOT NOW");
+    } else {
+        using foes::Foe;
+        const auto one = [&]() -> Foe {
+            switch (what) {
+            case home_spots::Spot::shocker:
+                return Foe::shocker;
+            case home_spots::Spot::scorpion:
+                return Foe::scorpion;
+            case home_spots::Spot::rhino:
+                return Foe::rhino;
+            default:
+                return Foe::taskmaster;
+            }
+        };
+        const auto* own = home_spots::venues[venue].fight;
+        const bool on = what == home_spots::Spot::fight ? own && game_allies::fight(*own)
+                                                        : game_allies::fight(foes::alone(one()));
+        tell(on ? "HERE THEY COME" : "NOT NOW");
     }
 }
 void onUpdate() {
-    game_allies::update(hero.load(std::memory_order_relaxed) != 0);
+    game_allies::update(hero.load(std::memory_order_relaxed) != 0,
+                        inCity && !busyWithMission.load(std::memory_order_relaxed));
     if (warps.load(std::memory_order_relaxed)) {
         stepHome();
         stepVisit();
@@ -774,9 +807,9 @@ void game_extras::uninstall() {
 void game_extras::player(uint64_t record) {
     hero = record;
 }
-void game_extras::visit() {
+void game_extras::visit(int venue) {
     if (warps)
-        visitWanted = true;
+        visitWanted = std::clamp(venue, 0, home_spots::venueCount - 1);
     else
         visitDone = static_cast<uint8_t>(Visit::unavailable);
 }
@@ -784,7 +817,10 @@ bool game_extras::peter() {
     return peterNow.load(std::memory_order_relaxed);
 }
 bool game_extras::atHome() {
-    return home.load(std::memory_order_relaxed);
+    return venueNow.load(std::memory_order_relaxed) == 0;
+}
+int game_extras::venue() {
+    return venueNow.load(std::memory_order_relaxed);
 }
 void game_extras::use(home_spots::Spot spot) {
     useWanted = static_cast<uint8_t>(spot);

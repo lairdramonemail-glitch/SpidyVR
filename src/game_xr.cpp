@@ -1510,6 +1510,7 @@ DWORD WINAPI run(void*) {
         game_extras::Done extrasBefore;
         home_spots::Press homePress;
         home_spots::Leap homeLeap;
+        int placeWanted{}; // of home_spots::venues; the penthouse for the tab's row
         bool peter{}; // he is out of the suit, in the shirt
         // And the moments it slows by itself (a finisher, a called blow, a
         // thug pulled in the air, a perfect dodge).
@@ -1867,7 +1868,7 @@ DWORD WINAPI run(void*) {
                     // puts it away and the triggers step the volume, and none of
                     // its controls reaches the swing or the game.
                     {
-                        const auto use = phone.take(frame, phoneShown.gearCount);
+                        const auto use = phone.take(frame, phoneShown.gearCount, game_extras::venue() >= 0);
                         const auto& e = use.controls;
                         if (e.x || e.y)
                             runtime.haptic(use.stick, .08f);
@@ -1913,6 +1914,11 @@ DWORD WINAPI run(void*) {
                             break;
                         case PhoneAction::goHome:
                             values.penthouse = true; // as the tab's row (below)
+                            placeWanted = 0;
+                            break;
+                        case PhoneAction::goPlace:
+                            values.penthouse = true;
+                            placeWanted = phone.ui().place();
                             break;
                         case PhoneAction::none:
                         case PhoneAction::close:
@@ -1929,7 +1935,7 @@ DWORD WINAPI run(void*) {
                         } else if (use.action == PhoneAction::menu) {
                             message(3, 0, "The game's menu (map, suits, skills) - B closes it");
                         } else if (use.action == PhoneAction::goHome) {
-                            message(3, 0, "The phone's HOME: to the penthouse, or back to the city");
+                            message(3, 0, "The phone: back to the city");
                         }
                     }
                     uint64_t changes{};
@@ -2809,7 +2815,8 @@ DWORD WINAPI run(void*) {
                     }
                     if (values.penthouse && immersive && nowMs - immersiveSince >= 800 && !swingState.owned) {
                         values.penthouse = false; // the tab shows STAY again
-                        game_extras::visit();
+                        game_extras::visit(placeWanted);
+                        placeWanted = 0;
                     }
                     if (const auto went = game_extras::visited(); went != game_extras::Visit::none) {
                         const bool goes = went == game_extras::Visit::in || went == game_extras::Visit::out;
@@ -4420,8 +4427,8 @@ DWORD WINAPI run(void*) {
                         // turn or step of the interact's.
                         const uint32_t named = namedPress.claimed();
                         // At a place in the penthouse Y is that place's (home_spots.hpp).
-                        const auto homeSpot = immersive && swingFresh && !phone.open() && game_extras::atHome()
-                                                  ? home_spots::at(swingState.position)
+                        const auto homeSpot = immersive && swingFresh && !phone.open() && game_extras::venue() >= 0
+                                                  ? home_spots::at(swingState.position, game_extras::venue())
                                                   : home_spots::Spot::none;
                         if (const auto used = homePress.update(homeSpot, (origins.play() & buttonY) != 0);
                             used != home_spots::Spot::none) {
@@ -5859,7 +5866,8 @@ DWORD WINAPI run(void*) {
                         auto& view = phoneShown;
                         view.screen = phone.ui().screen();
                         view.app = phone.ui().app();
-                        view.atHome = game_extras::atHome();
+                        view.atHome = game_extras::venue() >= 0;
+                        view.place = phone.ui().place();
                         view.lit = phone.ui().button();
                         // GEAR: the gadget wheel's places in its order, the web
                         // shooter's first, and the one equipped as the wheel has it.
@@ -6370,11 +6378,12 @@ DWORD WINAPI run(void*) {
                                                   static_cast<float>(clock), saved->uiStyle);
                         }
                         // The penthouse's places, each under its name.
-                        if (!bare && !saved->flatScreen && game_extras::atHome()) {
-                            const auto here = home_spots::at(viewer);
+                        if (!bare && !saved->flatScreen && game_extras::venue() >= 0) {
+                            const auto& venue = home_spots::venues[game_extras::venue()];
+                            const auto here = home_spots::at(viewer, static_cast<int>(&venue - home_spots::venues));
                             char came[48]{};
                             const bool told = game_extras::told(came, sizeof(came));
-                            for (const auto& place : home_spots::places)
+                            for (const auto& place : std::span(venue.spots, venue.count))
                                 tech::appendPlaceSign(translucent, place.at + Vec3{0, 1.45f, 0}, place.name,
                                                       told ? came : place.does, here == place.spot, viewer,
                                                       pixelAngle);

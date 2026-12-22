@@ -20,7 +20,7 @@ constexpr int phoneButtons = 4;
 // The phone's screens: its home and the apps that have one (the player,
 // October 17: "a home screen with apps on it ... look more like the fnsm app
 // from the 2nd game").
-enum class PhoneScreen : int { home, music, gear };
+enum class PhoneScreen : int { home, music, gear, places };
 // The apps on the home screen in their order: music, the game's menu, gear
 // and the camera. The menu and the camera have no screen of their own: each
 // puts the phone away and opens the game's own. MENU is the game's Back, its
@@ -60,15 +60,20 @@ class PhoneControls {
 // What the phone's screens make of those steps. On the home screen the stick
 // picks an app and A opens it, B puts the phone away; in an app B goes home.
 // In MUSIC left and right pick a button and A presses it; in GEAR up and down
-// scroll the list. A on MENU, CAMERA or HOME puts the phone away, each its
-// own action.
-enum class PhoneAction : int { none, close, previous, play, next, autoplay, camera, menu, goHome };
+// scroll the list. A on MENU or CAMERA puts the phone away, each its own
+// action. PLACES (where HOME was until the player, December 22, asked for
+// "more places to go to") lists them: up and down pick one, A goes there; in
+// one of them it is CITY, the way back, at once.
+enum class PhoneAction : int { none, close, previous, play, next, autoplay, camera, menu, goHome, goPlace };
 class PhoneUi {
   public:
     // Rows GEAR shows at once.
-    static constexpr int gearShown = 6;
+    static constexpr int gearShown = 6, placesShown = 9;
     // gearRows: how many rows GEAR has now.
-    PhoneAction update(const PhoneControls::Event& e, int gearRows);
+    PhoneAction update(const PhoneControls::Event& e, int gearRows, bool away = false);
+    int place() const {
+        return place_;
+    }
     PhoneScreen screen() const {
         return screen_;
     }
@@ -87,11 +92,12 @@ class PhoneUi {
         app_ = 0;
         button_ = PhoneButton::play;
         gearTop_ = 0;
+        place_ = 0;
     }
 
   private:
     PhoneScreen screen_ = PhoneScreen::home;
-    int app_{}, gearTop_{};
+    int app_{}, gearTop_{}, place_{};
     PhoneButton button_ = PhoneButton::play;
 };
 // The volume's step, and where it starts until the player sets it, percent.
@@ -104,7 +110,8 @@ struct PhoneView {
     float age{};
     PhoneScreen screen = PhoneScreen::home;
     int app{}; // the app picked on the home screen
-    bool atHome{}; // he is in the penthouse: HOME is the way back to the city
+    bool atHome{}; // he is in one of the places: PLACES is the way back to the city
+    int place{};   // the one picked in PLACES
     PhoneButton lit = PhoneButton::play;
     // GEAR: the player's gadgets in the gadget wheel's places (gadget_wheel.hpp),
     // from gearTop on.
@@ -184,7 +191,7 @@ class Phone {
     // rows GEAR has. B on the home screen puts the phone away at once, and so
     // does A on MENU or CAMERA (PhoneAction::menu, PhoneAction::camera: the
     // caller opens the game's menu, or takes its camera out).
-    Use take(XrFrame& frame, int gearRows);
+    Use take(XrFrame& frame, int gearRows, bool away = false);
     // Once the frame knows. play: VR shows play and no calibration has the
     // controllers. head, grips: tracking space; tracked: each grip's.
     // drawHand: the hand a back-pocket draw brought the phone out with this

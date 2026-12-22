@@ -44,10 +44,14 @@ void disarm(uint64_t record, Vec3 velocity);
 // refused (a mission is on, another interior, a warp under way), on the main
 // one: visited() says which, once.
 enum class Visit : uint8_t { none, in, out, mission, elsewhere, unavailable };
-void visit();
+// venue: which of home_spots::venues, from the city; in one of them, any goes
+// back out.
+void visit(int venue = 0);
 Visit visited();
-// In it now, as the game's regions have him.
+// In the penthouse now, as the game's regions have him; and the venue he is
+// in, -1 for none.
 bool atHome();
+int venue();
 // What Y does at one of its places (home_spots.hpp): the lift is visit(), the
 // bed the game's next lighting mode (what its "Set Lighting Mode" does), the
 // closet the next suit, the desk the game's own autosave, where it allows one.
@@ -55,14 +59,12 @@ bool atHome();
 void use(home_spots::Spot);
 bool told(char* text, unsigned size);
 // Where a warp goes from region `at` of a level of `regions`, by its index
-// there: only from the city (its tiles come first) and from the penthouse.
-constexpr int cityRegions = 740, penthouseFirst = 766, penthouseLast = 768, levelRegions = 1843;
+// there: only from the city (its tiles come first) and from one of the venues.
 constexpr Visit way(int at, int regions) {
-    if (regions != levelRegions || at < 0)
+    if (regions != home_spots::levelRegions || at < 0)
         return Visit::unavailable;
-    return at < cityRegions ? Visit::in
-           : at >= penthouseFirst && at <= penthouseLast ? Visit::out
-                                                         : Visit::elsewhere;
+    const int v = home_spots::venueAt(at, regions);
+    return v == -1 ? Visit::in : v >= 0 ? Visit::out : Visit::elsewhere;
 }
 // Weapons that came out of a hand, and outfits put on, since the start.
 struct Done {

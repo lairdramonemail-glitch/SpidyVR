@@ -1,7 +1,9 @@
 #pragma once
+#include "foes.hpp"
 #include "math.hpp"
 #include <algorithm>
 #include <cstdint>
+#include <iterator>
 
 // Peter's penthouse (game_extras.hpp): the places in it where Y does something
 // (the player, December 22: "the bed gives an option to change time of day,
@@ -13,7 +15,9 @@
 //
 // Engine independent (tests/core_tests.cpp).
 namespace spidy::home_spots {
-enum class Spot : std::uint8_t { none, elevator, bed, closet, save };
+// elevator: the way back to the city, whatever it looks like there. mask: the
+// shirt or the suit. fight: the place's own; the rest: that villain alone.
+enum class Spot : std::uint8_t { none, elevator, bed, closet, save, mask, fight, shocker, scorpion, rhino, taskmaster };
 struct Place {
     Spot spot{};
     Vec3 at{};       // on the floor
@@ -28,13 +32,95 @@ inline constexpr Place places[] = {
     {Spot::closet, {347.5f, floorY, -1361.0f}, 1.6f, "CLOSET", "PRESS Y: NEXT SUIT"},
     {Spot::save, {360.9f, floorY, -1346.4f}, 1.8f, "DESK", "PRESS Y: SAVE GAME"},
 };
-// The one he stands at: the nearest he is within of, on that floor.
-inline Spot at(Vec3 feetOrChest) {
+// The other places (the player, December 22: "more places to go to like feast
+// maybe king pin tower etc they all have options to do something"): the
+// story's own rooms, at the checkpoints its missions put him at. Each spot
+// stands where a checkpoint is, or where the room's art says.
+struct Venue {
+    const char* name{};      // on the phone
+    const char* note{};
+    int first{}, last{};     // its regions, by their index in the level
+    std::uint32_t in{}, out{}; // checkpoints, by the CRC of their names
+    const Place* spots{};
+    unsigned count{};
+    const foes::Fight* fight{};
+};
+inline constexpr Place shelterSpots[] = {
+    {Spot::elevator, {733.0f, 0, 1111.5f}, 1.8f, "WAY OUT", "PRESS Y: BACK TO THE CITY"},
+    {Spot::save, {666.2f, 4, 1112.0f}, 1.8f, "OFFICE", "PRESS Y: SAVE GAME"},
+    {Spot::bed, {685.0f, 0, 1121.3f}, 2, "DINING ROOM", "PRESS Y: CHANGE TIME OF DAY"},
+    {Spot::closet, {727.6f, 0, 1106.0f}, 1.8f, "DONATED CLOTHES", "PRESS Y: NEXT SUIT"},
+};
+inline constexpr Place fiskSpots[] = {
+    {Spot::elevator, {-553.6f, 170, -611.0f}, 1.8f, "ELEVATOR", "PRESS Y: BACK TO THE CITY"},
+    {Spot::fight, {-585.5f, 170, -643.5f}, 2.5f, "FISK'S OFFICE", "PRESS Y: FIGHT FISK AND HIS MEN"},
+};
+inline constexpr Place peterSpots[] = {
+    {Spot::closet, {1310.0f, 44.9f, 1229.5f}, 1.1f, "LAUNDRY", "PRESS Y: NEXT SUIT"},
+    {Spot::elevator, {1309.7f, 44.9f, 1233.6f}, 1.4f, "STAIRS", "PRESS Y: BACK TO THE CITY"},
+    {Spot::bed, {1309.7f, 44.9f, 1226.4f}, 1.1f, "HOME", "PRESS Y: CHANGE TIME OF DAY"},
+    {Spot::save, {1309.6f, 44.9f, 1221.4f}, 1.6f, "DESK", "PRESS Y: SAVE GAME"},
+};
+inline constexpr Place mjSpots[] = {
+    {Spot::elevator, {111.2f, 25, 1383.2f}, 1.1f, "DOOR", "PRESS Y: BACK TO THE CITY"},
+    {Spot::bed, {107.4f, 25, 1382.6f}, 1.1f, "WINDOW", "PRESS Y: CHANGE TIME OF DAY"},
+    {Spot::mask, {109.6f, 25, 1379.8f}, 1.2f, "COAT RACK", "PRESS Y: PETER OR SPIDER-MAN"},
+};
+inline constexpr Place labSpots[] = {
+    {Spot::elevator, {454.1f, -15, 794.3f}, 1.8f, "WAY OUT", "PRESS Y: BACK TO THE CITY"},
+    {Spot::closet, {453.0f, -15, 772.6f}, 1.8f, "WORKBENCH", "PRESS Y: NEXT SUIT"},
+    {Spot::bed, {446.0f, -15, 772.5f}, 1.6f, "COFFEE", "PRESS Y: CHANGE TIME OF DAY"},
+    {Spot::save, {463.0f, -15, 765.7f}, 1.8f, "PETER'S ROOM", "PRESS Y: SAVE GAME"},
+};
+inline constexpr Place raftSpots[] = {
+    {Spot::elevator, {1414.6f, 39, -1155.6f}, 2, "WAY OUT", "PRESS Y: BACK TO THE CITY"},
+    {Spot::shocker, {1384.9f, 39, -1185.4f}, 2.5f, "SHOCKER'S CELL", "PRESS Y: FIGHT HIM"},
+    {Spot::rhino, {1352.3f, 45, -1217.8f}, 2.5f, "RHINO'S CELL", "PRESS Y: FIGHT HIM"},
+    {Spot::scorpion, {1327.5f, 45, -1288.0f}, 2.5f, "SCORPION'S CELL", "PRESS Y: FIGHT HIM"},
+    {Spot::taskmaster, {1344.7f, 45, -1321.0f}, 2.5f, "TASKMASTER'S CELL", "PRESS Y: FIGHT HIM"},
+};
+inline constexpr Place barSpots[] = {
+    {Spot::fight, {5.1f, .5f, 8.0f}, 2.5f, "THE BAR", "PRESS Y: START A BAR FIGHT"},
+};
+inline constexpr Place stationSpots[] = {
+    {Spot::elevator, {382.5f, -4, 12.0f}, 2, "WAY OUT", "PRESS Y: BACK TO THE CITY"},
+    {Spot::fight, {384.7f, -4, 42.1f}, 2.5f, "MAIN HALL", "PRESS Y: FIGHT THE DEMONS"},
+};
+constexpr int cityRegions = 740, levelRegions = 1843;
+inline constexpr Venue venues[] = {
+    {"PENTHOUSE", "NORMAN'S OLD PLACE", 766, 768, 0x4701a16e, 0x857c3cd6, places, 4},
+    {"F.E.A.S.T.", "AUNT MAY'S SHELTER", 746, 747, 0xb6abb012, 0x4c40b524, shelterSpots, 4},
+    {"FISK TOWER", "KINGPIN'S OFFICE", 851, 855, 0xeb0968aa, 0x4701e773, fiskSpots, 2, &foes::fiskFight},
+    {"PETER'S APARTMENT", "RENT IS DUE", 896, 898, 0x0d80eaa3, 0xe5218641, peterSpots, 4},
+    {"MJ'S APARTMENT", "DROP IN", 776, 777, 0xa9240397, 0x6962c6b6, mjSpots, 3},
+    {"OTTO'S LAB", "OCTAVIUS INDUSTRIES", 752, 753, 0x7f84dc40, 0x339756e1, labSpots, 4},
+    {"THE RAFT", "PICK A VILLAIN", 790, 791, 0xe50b5bb6, 0x153b6885, raftSpots, 5},
+    {"TOMBSTONE'S BAR", "BAR FIGHT", 894, 895, 0xbb2fd223, 0xf7185bd7, barSpots, 1, &foes::barFight},
+    {"GRAND CENTRAL", "DEMONS IN THE HALL", 760, 761, 0xe27fd53d, 0xf2aee5ed, stationSpots, 2, &foes::demonFight},
+};
+constexpr int venueCount = static_cast<int>(std::size(venues));
+// The venue region `at` of a level of `regions` belongs to; -1 the city, -2
+// another interior or level.
+constexpr int venueAt(int at, int regions) {
+    if (regions != levelRegions || at < 0)
+        return -2;
+    if (at < cityRegions)
+        return -1;
+    for (int i = 0; i < venueCount; ++i)
+        if (at >= venues[i].first && at <= venues[i].last)
+            return i;
+    return -2;
+}
+// The one he stands at: the nearest he is within of, on its floor.
+inline Spot at(Vec3 feetOrChest, int venue = 0) {
     Spot best = Spot::none;
     float nearest = 1e9f;
-    if (!finite(feetOrChest) || feetOrChest.y < floorY - 1 || feetOrChest.y > floorY + 3)
+    if (!finite(feetOrChest) || venue < 0 || venue >= venueCount)
         return best;
-    for (const auto& p : places) {
+    for (unsigned i = 0; i < venues[venue].count; ++i) {
+        const auto& p = venues[venue].spots[i];
+        if (feetOrChest.y < p.at.y - 1 || feetOrChest.y > p.at.y + 3)
+            continue;
         const float away = length(Vec3{feetOrChest.x - p.at.x, 0, feetOrChest.z - p.at.z});
         if (away <= p.within && away < nearest) {
             nearest = away;

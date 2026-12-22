@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#include <vector>
 #include <windows.h>
 #include <MinHook.h>
 
@@ -106,6 +107,33 @@ struct Double {
     uint64_t lookMs{}, bornMs{};
 };
 Double doubles[allies::count];
+// Those of a fight who are here or on their way (foes.hpp).
+constexpr const char* foePaths[foes::foeCount] = {
+    "character/enemy/villains/shocker.actor",
+    "character/enemy/enm_meleethug/enm_tombstone.actor",
+    "character/enemy/enm_meleethug/scorpion.actor",
+    "character/enemy/enm_meleethug/rhino.actor",
+    "character/enemy/enm_meleethug/npc_taskmaster.actor",
+    "character/enemy/enm_meleethug/npc_mrnegative.actor",
+    "character/enemy/enm_riflethug/enm_hammerhead_boss_rough.actor",
+    "character/enemy/enm_meleethug/enm_kingpin_boss.actor",
+    "character/enemy/enm_meleethug/enm_thug_kingpin_melee.actor",
+    "character/enemy/enm_meleethug/enm_swat_kingpin_melee.actor",
+    "character/enemy/enm_meleethug/enm_thug_tombstone_melee.actor",
+    "character/enemy/enm_meleethug/enm_melee_innerdemon.actor",
+    "character/enemy/enm_meleethug/enm_baton_innerdemon.actor",
+};
+struct Comer {
+    foes::Foe who{};
+    uint32_t handle{};
+    uint64_t askedMs{}, sinceMs{}, farMs{};
+    bool street{};
+};
+std::vector<Comer> comers;
+foes::Fight fightOn;
+unsigned fightWave{};
+uint64_t waveMs{}, streetMs{};
+foes::Street streetFights;
 uint32_t wanted{};
 bool leaving{}, tried[static_cast<size_t>(Clip::count)]{};
 int chosen[static_cast<size_t>(Clip::count)]{};
@@ -181,9 +209,9 @@ uint64_t modelOf(uintptr_t actor) {
 void ask(const char* path) {
     at<uintptr_t(__fastcall*)(uintptr_t, const char*, uintptr_t, uintptr_t)>(loaderRva)(base + loader, path, 0, 0);
 }
-uintptr_t doubleAsset() {
+uintptr_t assetOf(const char* path) {
     const auto asset =
-        at<uintptr_t(__fastcall*)(uintptr_t, uint64_t)>(actorAssetRva)(base + actorAssets, assetId(doublePath));
+        at<uintptr_t(__fastcall*)(uintptr_t, uint64_t)>(actorAssetRva)(base + actorAssets, assetId(path));
     return asset && value<uint8_t>(asset) == 4 && !at<bool(__fastcall*)(uintptr_t)>(pendingRva)(asset) ? asset : 0;
 }
 bool modelReady(unsigned i) {
@@ -263,19 +291,129 @@ void talk(const allies::Exchange& e, uint64_t now) {
     const unsigned who = wanted == 3 ? dice & 1 : wanted - 1;
     say(who, ended ? over : (dice >> 1) % 6 == 5 ? praise : fight1 + (dice >> 1) % 5);
 }
-bool step(bool inGame) {
+// Whether somebody of a fight still stands: his actor, with hit points left.
+// (The game takes the beaten away itself.)
+constexpr uintptr_t healthType = 0x3839e98; // BotHealth's vtable (game_targets.hpp)
+bool stands(uint32_t handle) {
+    const auto actor = actorOf(handle);
+    if (!actor)
+        return false;
+    // His components: a list of {type, component}, or the same as a table.
+    const bool table = value<uint16_t>(actor + 0x88) != 0;
+    const auto list = value<uintptr_t>(actor + (table ? 0x80 : 0x68));
+    const auto n = value<uint16_t>(actor + (table ? 0x88 : 0x70));
+    for (unsigned i = 0; list && i < n && i < 256; ++i) {
+        const auto component = value<uintptr_t>(list + i * 16ull + 8);
+        if (component && value<uintptr_t>(component) == base + healthType)
+            return value<float>(component + 0x88) > 0;
+    }
+    return true;
+}
+void come(foes::Foe who, bool street, uint64_t now) {
+    if (comers.size() < 12)
+        comers.push_back({who, 0, 0, now, 0, street});
+}
+void wave(uint64_t now) {
+    for (unsigned i = 0; i < fightOn.size[fightWave] && i < foes::waveSize; ++i)
+        come(fightOn.who[fightWave][i], false, now);
+    waveMs = now;
+}
+// The fights' comers: each loaded, put where the ring is open, and forgotten
+// once beaten, or gone when he left them behind.
+void stepFoes(const allies::Exchange& e, bool street, uint64_t now) {
+    const float seconds = streetMs ? std::min(.1f, static_cast<float>(now - streetMs) * .001f) : 0;
+    streetMs = now;
+    LARGE_INTEGER ticks{};
+    QueryPerformanceCounter(&ticks);
+    const auto dice = static_cast<uint32_t>(ticks.QuadPart);
+    if (comers.empty())
+        if (const auto n = streetFights.update(seconds, street && !fightOn.waves, e.fighters, dice)) {
+            constexpr unsigned kinds = static_cast<unsigned>(std::size(foes::street));
+            const unsigned first = dice / 7 % kinds;
+            for (unsigned i = 0; i < n; ++i)
+                come(foes::street[(first + i) % kinds], true, now);
+        }
+    unsigned next = dice / 13;
+    for (auto& c : comers) {
+        const auto k = static_cast<size_t>(c.who);
+        if (!c.handle) {
+            if (now - c.askedMs > 1500) {
+                c.askedMs = now;
+                ask(foePaths[k]);
+            }
+            const auto asset = e.places && now - c.sinceMs > 700 ? assetOf(foePaths[k]) : 0;
+            if (!asset)
+                continue;
+            const Vec3 at = e.place[next++ % e.places];
+            allies::Pose pose;
+            pose.position = at;
+            const Vec3 to{e.hero.x - at.x, 0, e.hero.z - at.z};
+            if (length(to) > .1f)
+                pose.forward = normalized(to);
+            alignas(16) float m[16];
+            matrixOf(pose, 0, m);
+            c.handle = create(asset, m);
+            c.sinceMs = now;
+            char line[112];
+            std::snprintf(line, sizeof(line), "foes: %s %s (%08x) at %.0f %.0f %.0f", foes::names[k],
+                          c.handle ? "comes" : "could not be made", c.handle, at.x, at.y, at.z);
+            game_fp::note(line);
+            if (!c.handle)
+                c.sinceMs = 0; // given up below
+            continue;
+        }
+        const auto actor = actorOf(c.handle);
+        if (!actor)
+            continue;
+        const auto instance = value<uintptr_t>(actor);
+        const Vec3 at = instance ? value<Vec3>(instance + 0x30) : e.hero;
+        c.farMs = length(at - e.hero) > 130 ? c.farMs ? c.farMs : now : 0;
+    }
+    std::erase_if(comers, [&](Comer& c) {
+        // Never loaded, beaten, left behind, or five minutes at it: he gets away.
+        const bool late = !c.handle && now - c.sinceMs > 25000;
+        const bool gone = c.handle && ((c.farMs && now - c.farMs > 6000) || now - c.sinceMs > 300000);
+        if (gone)
+            at<void(__fastcall*)(uint32_t)>(removeRva)(c.handle);
+        const bool beaten = c.handle && !gone && now - c.sinceMs > 1500 && !stands(c.handle);
+        if (late || gone || beaten) {
+            char line[96];
+            std::snprintf(line, sizeof(line), "foes: %s %s", foes::names[static_cast<size_t>(c.who)],
+                          late ? "never loaded" : gone ? "is gone" : "is beaten");
+            game_fp::note(line);
+        }
+        return late || gone || beaten;
+    });
+    if (fightOn.waves && comers.empty() && now - waveMs > 2500) {
+        if (++fightWave < fightOn.waves)
+            wave(now);
+        else {
+            fightOn = {};
+            game_fp::note("foes: the fight is over");
+        }
+    }
+}
+bool step(bool inGame, bool street) {
     __try {
         const auto now = GetTickCount64();
-        if (!inGame)
-            return true; // a loading screen: what was there went with its level
+        if (!inGame) {
+            // A loading screen: what was there goes with its level.
+            comers.clear();
+            fightOn = {};
+            return true;
+        }
         for (auto n = presses.exchange(0); n; --n)
             press();
         allies::Exchange e;
         e.wanted = wanted;
+        const bool waiting = std::any_of(comers.begin(), comers.end(), [](const Comer& c) { return !c.handle; });
+        e.ring = !waiting ? 0.f : comers.front().street ? 11.f : 5.5f;
+        e.aroundFight = waiting && comers.front().street;
         const auto minds = exchange.load();
         if (!minds || minds(&e) != 0)
             return true;
         talk(e, now);
+        stepFoes(e, street, now);
         if (e.step != stepSeen) {
             stepSeen = e.step;
             stepMs = now;
@@ -305,7 +443,7 @@ bool step(bool inGame) {
             if (!actor) {
                 // Not there yet, or gone with the level he was in.
                 d = {};
-                const auto asset = doubleAsset();
+                const auto asset = assetOf(doublePath);
                 if (!asset || !modelReady(i))
                     continue;
                 d.handle = create(asset, m);
@@ -393,10 +531,19 @@ void game_allies::uninstall() {
 void game_allies::minds(unsigned long(__stdcall* call)(void*)) {
     exchange = call;
 }
-void game_allies::update(bool inGame) {
+bool game_allies::fight(const foes::Fight& f) {
+    if (!ready || !exchange.load() || fightOn.waves || !comers.empty())
+        return false;
+    fightOn = f;
+    fightWave = 0;
+    wave(GetTickCount64());
+    game_fp::note("foes: a fight is asked for");
+    return true;
+}
+void game_allies::update(bool inGame, bool street) {
     if (!ready)
         return;
-    if (!step(inGame) && ++faults >= 3) {
+    if (!step(inGame, street) && ++faults >= 3) {
         ready = false; // not again this session
         AcquireSRWLockExclusive(&webLock);
         webCount = 0;

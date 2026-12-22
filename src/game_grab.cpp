@@ -1634,11 +1634,10 @@ float allyQuiet{};
 void stepAllies(float dt, const WorldQueries& world) {
     AcquireSRWLockShared(&allyLock);
     const auto wanted = allyData.wanted;
+    const auto ring = allyData.ring;
+    const bool aroundFight = allyData.aroundFight != 0;
     ReleaseSRWLockShared(&allyLock);
-    bool any = wanted != 0;
-    for (const auto& m : allyMinds)
-        any = any || m.here();
-    if (!any || !finite(heroBody.position))
+    if (!finite(heroBody.position))
         return;
     std::vector<allies::Enemy> enemies;
     for (const auto& c : candidates) {
@@ -1646,6 +1645,28 @@ void stepAllies(float dt, const WorldQueries& world) {
         if (game_targets::enemy(c) && game_targets::live(base, c) && game_targets::fighting(base, c) &&
             game_targets::up(base, c) && game_targets::position(c, at))
             enemies.push_back({c.record, at});
+    }
+    // Who fights him near by, and where others could join in: eight ways
+    // round, open to there, with ground under it.
+    uint32_t fighters{}, places{};
+    Vec3 middle{}, place[8]{};
+    for (const auto& e : enemies)
+        if (length(e.feet - heroBody.position) < 45) {
+            ++fighters;
+            middle += e.feet;
+        }
+    if (ring > 0) {
+        const Vec3 centre = (aroundFight && fighters ? middle * (1.f / static_cast<float>(fighters))
+                                                     : heroBody.position - Vec3{0, 1, 0}) +
+                            Vec3{0, 1.6f, 0};
+        for (int i = 0; i < 8; ++i) {
+            const float turn = static_cast<float>(i) * .785398f + .3f;
+            const Vec3 way{std::sin(turn), 0, std::cos(turn)};
+            if (world.bodyRaycast(centre, way, ring + .8f))
+                continue;
+            if (const auto down = world.bodyRaycast(centre + way * ring, {0, -1, 0}, 6); down && down->normal.y > .7f)
+                place[places++] = down->point;
+        }
     }
     allies::Around around;
     around.hero = heroBody.position;
@@ -1679,6 +1700,10 @@ void stepAllies(float dt, const WorldQueries& world) {
         over = true;
     }
     AcquireSRWLockExclusive(&allyLock);
+    allyData.fighters = fighters;
+    allyData.hero = heroBody.position;
+    allyData.places = places;
+    std::copy(std::begin(place), std::end(place), std::begin(allyData.place));
     allyData.here = 0;
     for (unsigned i = 0; i < allies::count; ++i)
         if (allyMinds[i].here()) {
@@ -1697,6 +1722,8 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyAllies(void* inout) {
         return 2201;
     AcquireSRWLockExclusive(&allyLock);
     allyData.wanted = e->wanted;
+    allyData.ring = e->ring;
+    allyData.aroundFight = e->aroundFight;
     *e = allyData;
     ReleaseSRWLockExclusive(&allyLock);
     return 0;

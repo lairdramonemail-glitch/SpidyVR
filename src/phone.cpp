@@ -1,4 +1,5 @@
 #include "spidy/phone.hpp"
+#include "spidy/home_spots.hpp"
 #include "spidy/overlay_text.hpp"
 #include <algorithm>
 #include <array>
@@ -174,10 +175,10 @@ const char* musicState(const PhoneView& view) {
 // The home screen: a card for each app, the picked one red; under them what plays.
 void homeScreen(std::vector<Vertex>& v, const Plane& p, const PhoneView& view) {
     const char* const names[phoneApps] = {"MUSIC", "MENU", "GEAR", "CAMERA",
-                                          view.atHome ? "CITY" : "HOME"};
+                                          view.atHome ? "CITY" : "PLACES"};
     const char* const notes[phoneApps] = {view.pcMedia ? "WHAT THE PC PLAYS" : "YOUR SONGS",
                                           "MAP, SUITS, SKILLS", "GADGETS AND XP", "THE GAME'S CAMERA",
-                                          view.atHome ? "LEAVE THE PENTHOUSE" : "PETER'S PENTHOUSE"};
+                                          view.atHome ? "BACK OUTSIDE" : "GO SOMEWHERE"};
     for (int i = 0; i < phoneApps; ++i) {
         const float y = .0485f - i * .0197f;
         const bool lit = view.app == i;
@@ -250,6 +251,17 @@ void musicScreen(std::vector<Vertex>& v, const Plane& p, const PhoneView& view) 
            : view.autoplay ? "AUTOPLAY ON"
                            : "AUTOPLAY OFF",
            0, -.0569f, .0038f, .046f, white);
+}
+// PLACES: each by name, the picked one red with what is there.
+void placesScreen(std::vector<Vertex>& v, const Plane& p, const PhoneView& view) {
+    for (int i = 0; i < home_spots::venueCount; ++i) {
+        const float y = .0505f - i * .01295f;
+        const bool lit = view.place == i;
+        p.rounded(v, 0, y, .068f, .0112f, .003f, .002f, lit ? red : dim);
+        p.text(v, home_spots::venues[i].name, -.031f, y + (lit ? .0004f : -.0014f), .0036f, .062f, lit ? white : soft, 0);
+        if (lit)
+            p.text(v, home_spots::venues[i].note, -.031f, y - .0043f, .0021f, .062f, white, 0);
+    }
 }
 // GEAR: each gadget, the equipped one marked red, its charges; the level under them.
 void gearScreen(std::vector<Vertex>& v, const Plane& p, const PhoneView& view) {
@@ -404,7 +416,7 @@ PhoneControls::Event PhoneControls::update(float stickX, float stickY, bool a, b
     return e;
 }
 
-PhoneAction PhoneUi::update(const PhoneControls::Event& e, int gearRows) {
+PhoneAction PhoneUi::update(const PhoneControls::Event& e, int gearRows, bool away) {
     switch (screen_) {
     case PhoneScreen::home:
         if (e.closed)
@@ -416,8 +428,12 @@ PhoneAction PhoneUi::update(const PhoneControls::Event& e, int gearRows) {
             return PhoneAction::menu;
         if (e.pressed && app_ == phoneCameraApp)
             return PhoneAction::camera;
-        if (e.pressed && app_ == phoneHomeApp)
-            return PhoneAction::goHome;
+        if (e.pressed && app_ == phoneHomeApp) {
+            if (away)
+                return PhoneAction::goHome;
+            screen_ = PhoneScreen::places;
+            return PhoneAction::none;
+        }
         // MUSIC and GEAR, the apps with screens.
         if (e.pressed)
             screen_ = app_ == 0 ? PhoneScreen::music : PhoneScreen::gear;
@@ -451,6 +467,13 @@ PhoneAction PhoneUi::update(const PhoneControls::Event& e, int gearRows) {
         if (e.closed)
             screen_ = PhoneScreen::home;
         return PhoneAction::none;
+    case PhoneScreen::places:
+        if (e.closed) {
+            screen_ = PhoneScreen::home;
+            return PhoneAction::none;
+        }
+        place_ = (place_ - e.y + home_spots::venueCount) % home_spots::venueCount;
+        return e.pressed ? PhoneAction::goPlace : PhoneAction::none;
     }
     return PhoneAction::none;
 }
@@ -493,7 +516,7 @@ void PhoneHold::update(bool live, XrFrame& frame, XrFrame& phone) {
     letGo(phone, holdAll & ~mine_);
 }
 
-Phone::Use Phone::take(XrFrame& frame, int gearRows) {
+Phone::Use Phone::take(XrFrame& frame, int gearRows, bool away) {
     Use use;
     XrFrame mine;
     hold_.update(live_, frame, mine);
@@ -505,9 +528,9 @@ Phone::Use Phone::take(XrFrame& frame, int gearRows) {
     const bool a = mine.jump || (mine.buttons & buttonA), b = (mine.buttons & buttonB) != 0;
     const auto& stick = h[use.stick];
     use.controls = controls_.update(stick.stickX, stick.stickY, a, b, h[0].trigger, h[1].trigger);
-    use.action = ui_.update(use.controls, gearRows);
+    use.action = ui_.update(use.controls, gearRows, away);
     if (use.action == PhoneAction::close || use.action == PhoneAction::menu || use.action == PhoneAction::camera ||
-        use.action == PhoneAction::goHome)
+        use.action == PhoneAction::goHome || use.action == PhoneAction::goPlace)
         open_ = live_ = false;
     return use;
 }
@@ -922,13 +945,14 @@ void appendPhoneScreen(std::vector<Vertex>& out, const PhoneView& view) {
     p.rounded(out, 0, 0, width - 2 * bezel, height - 2 * bezel, corner - bezel / 2, .001f, screen);
     // The red bar along the top, the screen's name in it; the controls' hint
     // along the bottom.
-    const char* const titles[] = {"FNSM", "MUSIC", "GEAR"};
+    const char* const titles[] = {"FNSM", "MUSIC", "GEAR", "PLACES"};
     p.rounded(out, 0, .0695f, width - 2 * bezel, .019f, corner - bezel / 2, .0015f, red);
-    p.text(out, titles[std::clamp(static_cast<int>(view.screen), 0, 2)], -.031f, .0655f, .0065f, .05f, white,
+    p.text(out, titles[std::clamp(static_cast<int>(view.screen), 0, 3)], -.031f, .0655f, .0065f, .05f, white,
            0);
     spider(out, p, .027f, .0695f, .006f, white);
     const char* hint = view.screen == PhoneScreen::home    ? "A OPEN   B PUT AWAY"
                        : view.screen == PhoneScreen::music ? "A PRESS   B HOME   TRIGGERS VOL"
+                       : view.screen == PhoneScreen::places ? "A GO   B HOME"
                                                            : "B HOME";
     p.text(out, hint, 0, -.0755f, .0026f, .066f, soft);
     switch (view.screen) {
@@ -940,6 +964,9 @@ void appendPhoneScreen(std::vector<Vertex>& out, const PhoneView& view) {
         break;
     case PhoneScreen::gear:
         gearScreen(out, p, view);
+        break;
+    case PhoneScreen::places:
+        placesScreen(out, p, view);
         break;
     }
 }
