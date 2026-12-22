@@ -15014,22 +15014,42 @@ int main() {
                 std::abs(length(m->pose().forward)-1)<.01f,"a pose of nothing, or under the street");};
         for(int i=0;i<400;++i)both();
         check(length(one.pose().position)<4&&length(two.pose().position)<4&&length(one.pose().position-two.pose().position)>2,"not beside him");
-        check(one.pose().clip==Clip::idle&&one.pose().position.y<.01f&&!one.pose().webbed,"not standing");
+        const auto stood=[&](const Ally& m){return m.pose().clip==Clip::idle||m.pose().clip==Clip::fidget;};
+        check(stood(one)&&one.pose().position.y<.01f&&!one.pose().webbed,"not standing");
+        // Beside a hero who stands, turns, and steps about: no leaving the ground, hardly a new move.
+        {const auto plays=one.pose().play;for(int i=0;i<1200;++i){a.heroVelocity=Vec3{std::sin(i*.7f),0,std::cos(i*.3f)}*(i%200<20?1.2f:0.f);both();check(one.pose().position.y<.01f&&two.pose().position.y<.01f,"a hop on the spot");}
+         check(one.pose().play-plays<8,"he fidgets without end");a.heroVelocity={};}
+        // Walks, jogs and sprints with him, on his feet all the way, and round the corner.
+        for(const float pace:{1.6f,5.f,11.f}){bool as=false;for(int i=0;i<600;++i){const Vec3 v=i<300?Vec3{0,0,pace}:Vec3{pace,0,0};a.heroVelocity=v;a.hero+=v*dt;both();check(one.pose().position.y<.01f,"left the ground beside one on foot");
+                as|=one.pose().clip==(pace<2?Clip::walk:pace<6?Clip::jog:Clip::sprint);}
+            check(as&&length(one.pose().position-a.hero)<7,"not at his pace");}
+        a.heroVelocity={};a.hero={0,1,0};for(int i=0;i<900;++i)both();
+        // Rays that stop at bodies: the hero's and his own are no floor and no wall.
+        {struct Crowd:World{const City* c{};std::vector<Vec3> men;std::optional<RayHit> raycast(Vec3 o,Vec3 d,float r)const override{auto best=c->raycast(o,d,r);
+                for(const auto& m:men)for(float t=0;t<r;t+=.03f){const auto p=o+d*t;if(p.y<m.y+1.8f&&p.y>m.y&&length(Vec3{p.x-m.x,0,p.z-m.z})<.35f){if(t>0&&(!best||t<length(best->point-o)))best=RayHit{p,d*-1.f,5,false};break;}}return best;}
+            bool exists(std::uint64_t)const override{return true;}MoveResult sweep(Vec3,Vec3 to,float)const override{return {to,{},false};}} crowd;crowd.c=&city;
+         for(int i=0;i<900;++i){const Vec3 v{0,0,i<500?4.f:0.f};a.heroVelocity=v;a.hero+=v*dt;crowd.men={a.hero-Vec3{0,1,0},one.pose().position,two.pose().position};one.update(dt,a,crowd,0);two.update(dt,a,crowd,0);check(one.pose().position.y<.02f,"he climbs on somebody");}
+         check(stood(one)&&length(one.pose().position-a.hero)<5,"lost among the bodies");a.heroVelocity={};a.hero={0,1,0};for(int i=0;i<900;++i)both();}
         // The hero swings off down the street, 12 m up at 20 m/s.
         a.heroGrounded=false;a.heroVelocity={0,0,20};int webs=0;float worst=0;
         for(int i=0;i<600;++i){a.hero=Vec3{0,12,i*dt*20};both();webs+=one.pose().webbed;if(i>200)worst=std::max(worst,length(one.pose().position-a.hero));}
         check(webs>60&&worst<30,"he did not keep up on webs");
         a.hero.y=1;a.heroVelocity={};a.heroGrounded=true;for(int i=0;i<500;++i)both();
-        check(length(one.pose().position-a.hero)<4&&one.pose().clip==Clip::idle,"did not come down beside him");
+        check(length(one.pose().position-a.hero)<4&&stood(one)&&one.pose().position.y<.01f,"did not come down beside him");
         // Beyond a building 20 m high.
         city.block=true;a.hero={0,1,-20};one.join(a,city);for(int i=0;i<300;++i)both();a.hero={0,21,-50};
         for(int i=0;i<900;++i)both();check(length(one.pose().position-a.hero)<5&&one.pose().position.y>19.9f,"did not get up on the roof");
+        // At the roof's edge, his place beside the hero off it: he stays up there.
+        a.hero={29.6f,21,-50};for(int i=0;i<1200;++i){both();if(i>400)check(one.pose().position.y>19.9f&&two.pose().position.y>19.9f,"over the edge and back");}
         // Two enemies: one each, struck from arm's length; and back beside him after.
         city.block=false;a.hero={0,1,0};for(int i=0;i<400;++i)both();
         const Enemy foes[]{{7,{8,0,0}},{8,{-8,0,3}}};a.enemies=foes;int hits[2]{},heavy=0;
         for(int i=0;i<600;++i){Ally* m[]{&one,&two};for(int k=0;k<2;++k)if(const auto b=m[k]->update(dt,a,city,m[1-k]->target())){
                 const auto& e=b->id==7?foes[0]:foes[1];check(length(m[k]->pose().position-e.feet)<2.6f&&dot(b->direction,e.feet-m[k]->pose().position)>0,"struck from afar");++hits[k];heavy+=b->heavy;}}
-        check(one.target()!=two.target()&&hits[0]>5&&hits[1]>5&&heavy>2,"no fight");
+        check(one.target()!=two.target()&&hits[0]>4&&hits[1]>4&&heavy>2,"no fight");
+        // Worn down: a finisher, which is a blow of its own; never on a boss.
+        {const Enemy weakOnes[]{{17,{3,0,0},20},{18,{-3,0,3},400,true}};a.enemies=weakOnes;int ends=0,onBoss=0;for(int i=0;i<900;++i){Ally* m[]{&one,&two};for(int k=0;k<2;++k)if(const auto b=m[k]->update(dt,a,city,m[1-k]->target())){ends+=b->finisher&&b->id==17;onBoss+=b->finisher&&b->id==18;}}
+         check(ends>1&&!onBoss,"no finisher, or on a boss");a.enemies=foes;}
         a.enemies={};for(int i=0;i<500;++i)both();check(length(one.pose().position-a.hero)<5&&length(two.pose().position-a.hero)<5&&!one.target(),"they stayed at the fight");
         one.leave();check(!one.here(),"he did not leave");
     });

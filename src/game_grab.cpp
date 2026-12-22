@@ -1644,7 +1644,13 @@ void stepAllies(float dt, const WorldQueries& world) {
         Vec3 at{};
         if (game_targets::enemy(c) && game_targets::live(base, c) && game_targets::fighting(base, c) &&
             game_targets::up(base, c) && game_targets::position(c, at))
-            enemies.push_back({c.record, at});
+        {
+            float left = -1, most = 0;
+            if (!game_targets::health(c, left))
+                left = -1;
+            const bool strong = (c.traits & game_targets::boss) || (game_targets::maxHealth(c, most) && most > 260);
+            enemies.push_back({c.record, at, left, strong});
+        }
     }
     // Who fights him near by, and where others could join in: eight ways
     // round, open to there, with ground under it.
@@ -1673,7 +1679,7 @@ void stepAllies(float dt, const WorldQueries& world) {
     around.heroVelocity = finite(heroBody.velocity) ? heroBody.velocity : Vec3{};
     around.heroGrounded = heroBody.grounded;
     around.enemies = enemies;
-    unsigned landed{};
+    unsigned landed{}, finished{};
     for (unsigned i = 0; i < allies::count; ++i) {
         auto& mind = allyMinds[i];
         if (!((wanted >> i) & 1u)) {
@@ -1688,7 +1694,13 @@ void stepAllies(float dt, const WorldQueries& world) {
             hit.knockback = b->heavy ? 5 : 2;
             hit.knockbackAmount = b->heavy ? knockAmount : 1.f;
             hit.fling = b->heavy;
-            landed += blow(b->id, 0, b->point, b->direction, hit);
+            if (b->finisher)
+                for (const auto& e : enemies)
+                    if (e.id == b->id)
+                        hit.damage = std::max(60.f, e.left + 10);
+            const bool struck = blow(b->id, 0, b->point, b->direction, hit);
+            landed += struck;
+            finished += struck && b->finisher;
         }
     }
     bool over{};
@@ -1711,6 +1723,7 @@ void stepAllies(float dt, const WorldQueries& world) {
             allyData.poses[i] = allyMinds[i].pose();
         }
     allyData.blows += landed;
+    allyData.finishers += finished;
     allyData.fightsOver += over;
     ++allyData.step;
     ReleaseSRWLockExclusive(&allyLock);

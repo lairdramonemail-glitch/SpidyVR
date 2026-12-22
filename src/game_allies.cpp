@@ -26,6 +26,7 @@ constexpr uintptr_t gadgetRva = 0xd2dff0, // the drone gadget's own spawn: (para
     paramsRva = 0x159ec90, placeRva = 0x15a07e0, createRva = 0x190cfa0, actorSystem = 0x7a42f80,
     setUpRva = 0x159db20, activateRva = 0x159c9c0, resolveRva = 0x15a0560, removeRva = 0x1f65270,
     swapModelRva = 0x2135290, setMatrixRva = 0x191c0e0, playRva = 0x15bae90, addSetRva = 0x15e8d40,
+    setChoiceRva = 0x15c2a30, setRateRva = 0x15c2670, // (component, key, value); (component, rate, 0)
     findInTableRva = 0x16799a0, findInListRva = 0x167ab40, animType = 0x73d09e0;
 constexpr Check checks[] = {
     {gadgetRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x20, 0x4c, 0x8d, 0x05, 0x9f, 0x1b, 0x38}},
@@ -43,6 +44,8 @@ constexpr Check checks[] = {
     {removeRva, {0x89, 0x4c, 0x24, 0x08, 0x48, 0x83, 0xec, 0x28, 0x48, 0x8d, 0x4c, 0x24, 0x30, 0xe8, 0xde, 0xb2}},
     {swapModelRva, {0x40, 0x57, 0x41, 0x56, 0x48, 0x81, 0xec, 0xb8, 0x01, 0x00, 0x00, 0x48, 0x8b, 0xf9, 0x48, 0x85}},
     {playRva, {0x48, 0x89, 0x5c, 0x24, 0x20, 0x56, 0x57, 0x41, 0x56, 0x48, 0x83, 0xec, 0x30, 0xf3, 0x0f, 0x10}},
+    {setChoiceRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x6c, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x48}},
+    {setRateRva, {0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x6c, 0x24, 0x18, 0x56, 0x57, 0x41, 0x56, 0x48, 0x83}},
     {addSetRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x6c, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57}},
 };
 constexpr Check movieCheck{movieRva,
@@ -55,6 +58,10 @@ constexpr const char* names[allies::count] = {"Raimi suit", "Amazing suit"};
 // The game's names for his moves, the first that he has.
 constexpr const char* moves[static_cast<size_t>(Clip::count)][3] = {
     {"Idle", "Performance_Idle", "LedgePerch_Idle"},
+    {"Idle_Fidget", "Idle", "Performance_Idle"},
+    {"Move", "Idle", "Performance_Idle"},
+    {"Move", "Idle", "Performance_Idle"},
+    {"Move", "Idle", "Performance_Idle"},
     {"Air_Jump", "Sprint_Jump", "Stand_Jump"},
     {"Air_ToTrick_Flip_Fwd", "Trick_Flip_Fwd", "Sprint_Jump"},
     {"Air_ToTrick_Spin_L", "Trick_Spin_L", "Sprint_High_Jump"},
@@ -66,6 +73,13 @@ constexpr const char* moves[static_cast<size_t>(Clip::count)][3] = {
     {"Melee_DodgeBack_SwingKick", "Melee_AirAttack_3", "Melee_AirAttack_1"},
     {"Melee_AirAttack_3", "Melee_AirAttack_4", "Melee_AirAttack_1"},
     {"Webstrike_Attack_Ground", "Melee_AirAttack_4", "Melee_AirAttack_1"},
+    // The finishers, as allies::finishTimes has them.
+    {"FlipKick_Finisher_Thug", "Melee_AirAttack_3", "Melee_AirAttack_1"},
+    {"WAM_Kill_7", "Melee_DodgeBack_SwingKick", "Melee_AirAttack_1"},
+    {"WAM_Kill_1", "Melee_AirAttack_4", "Melee_AirAttack_1"},
+    {"WAM_Kill_2", "Webstrike_CloseRange", "Melee_AirAttack_1"},
+    {"WAM_Kill_17", "Melee_AirAttack_3", "Melee_AirAttack_1"},
+    {"WAM_Kill_12", "Webstrike_Attack_Ground", "Melee_AirAttack_1"},
 };
 constexpr uint64_t assetId(const char* path) {
     constexpr uint64_t poly = 0xC96C5795D7870F42ull;
@@ -104,7 +118,7 @@ struct Double {
     uint32_t handle{}, played{};
     bool set{};               // his moves on the web are his
     unsigned dressed{};       // times he was put into his suit
-    uint64_t lookMs{}, bornMs{};
+    uint64_t lookMs{}, bornMs{}, toldMs{};
 };
 Double doubles[allies::count];
 // Those of a fight who are here or on their way (foes.hpp).
@@ -138,9 +152,9 @@ uint32_t wanted{};
 bool leaving{}, tried[static_cast<size_t>(Clip::count)]{};
 int chosen[static_cast<size_t>(Clip::count)]{};
 uint64_t askedMs{}, talkMs{};
-uint32_t blowsHeard{}, fightsHeard{}, stepSeen{};
+uint32_t blowsHeard{}, fightsHeard{}, finishersHeard{}, stepSeen{};
 uint64_t stepMs{};
-unsigned faults{};
+unsigned faults{}, told{};
 SRWLOCK webLock = SRWLOCK_INIT;
 game_allies::Web webLines[2];
 unsigned webCount{};
@@ -241,7 +255,18 @@ uint32_t create(uintptr_t asset, const float* m) {
     }
     return 0;
 }
+// "Move" is one move with three gaits; which, the game's own key says. The
+// speeds its clips cover the ground at: walk, jog, sprint.
+constexpr const char* gaits[]{"kSpeedWalk", "kSpeedJog", "kSpeedRun"};
+constexpr float gaitSpeeds[]{1.5f, 5.3f, 10.1f};
+void choose(uintptr_t anim, const char* key, const char* which) {
+    at<bool(__fastcall*)(uintptr_t, uint32_t, uint32_t)>(setChoiceRva)(anim, nameHash(key), nameHash(which));
+}
 void play(uintptr_t anim, Clip clip) {
+    if (allies::strides(clip))
+        choose(anim, "kSpeed", gaits[static_cast<unsigned>(clip) - static_cast<unsigned>(Clip::walk)]);
+    else if (clip == Clip::idle || clip == Clip::fidget)
+        choose(anim, "kSpeed", "kSpeedIdle");
     const auto c = static_cast<size_t>(clip);
     if (c >= static_cast<size_t>(Clip::count))
         return;
@@ -282,10 +307,12 @@ void press() {
     askedMs = 0;
 }
 void talk(const allies::Exchange& e, uint64_t now) {
-    const bool struck = e.blows != blowsHeard, ended = e.fightsOver != fightsHeard;
+    const bool struck = e.blows != blowsHeard, ended = e.fightsOver != fightsHeard,
+               finished = e.finishers != finishersHeard;
+    finishersHeard = e.finishers;
     blowsHeard = e.blows;
     fightsHeard = e.fightsOver;
-    if (!wanted || !(struck || ended) || now - talkMs < (ended ? 2500u : 8000u))
+    if (!wanted || !(struck || ended) || now - talkMs < (ended ? 2500u : finished ? 4500u : 8000u))
         return;
     const unsigned dice = static_cast<unsigned>(now * 2654435761u >> 16);
     const unsigned who = wanted == 3 ? dice & 1 : wanted - 1;
@@ -480,6 +507,23 @@ bool step(bool inGame, bool street) {
             if (anim && d.played != pose.play) {
                 d.played = pose.play;
                 play(anim, pose.clip);
+            }
+            // His feet at the pace he goes.
+            if (anim && allies::strides(pose.clip)) {
+                const auto g = static_cast<unsigned>(pose.clip) - static_cast<unsigned>(Clip::walk);
+                const float pace = length(Vec3{pose.velocity.x, 0, pose.velocity.z});
+                at<void(__fastcall*)(uintptr_t, float, uint32_t)>(setRateRva)(
+                    anim, std::clamp(pace / gaitSpeeds[g], .6f, 1.6f), 0);
+            }
+            // For the log, now and then: where he is and what he does.
+            if (now - d.toldMs > 4000 && told < 150) {
+                d.toldMs = now;
+                ++told;
+                char line[128];
+                std::snprintf(line, sizeof(line), "allies: %s clip %u at %.1f %.1f %.1f, %.1f from the hero, %.1f m/s, plays %u",
+                              names[i], static_cast<unsigned>(pose.clip), pose.position.x, pose.position.y,
+                              pose.position.z, length(pose.position - e.hero), length(pose.velocity), pose.play);
+                game_fp::note(line);
             }
             if (const auto instance = value<uintptr_t>(actor))
                 at<void(__fastcall*)(uintptr_t, const float*, uintptr_t)>(setMatrixRva)(instance, m, instance + 0x70);
