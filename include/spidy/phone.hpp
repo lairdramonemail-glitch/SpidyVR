@@ -30,7 +30,9 @@ enum class PhoneScreen : int { home, music, gear };
 // is its D-pad up, its camera (hantop, October 22, for the research stations
 // that ask for photos: "add a camera option to the in-game phone"). VR play
 // has no Back or D-pad up of its own.
-constexpr int phoneApps = 4, phoneMenuApp = 1, phoneCameraApp = 3;
+// HOME is the way to Peter's penthouse and back (game_extras::visit; the
+// player, December 22: "add the option to go home in the phone").
+constexpr int phoneApps = 5, phoneMenuApp = 1, phoneCameraApp = 3, phoneHomeApp = 4;
 // The controllers while the phone is out, as steps: the stick pushed one way
 // (x: -1 left, 1 right; y: -1 down, 1 up), A, B, and the volume from the
 // triggers, a pull of the left one a step down and of the right one a step up
@@ -58,9 +60,9 @@ class PhoneControls {
 // What the phone's screens make of those steps. On the home screen the stick
 // picks an app and A opens it, B puts the phone away; in an app B goes home.
 // In MUSIC left and right pick a button and A presses it; in GEAR up and down
-// scroll the list. A on MENU or CAMERA puts the phone away, each its own
-// action.
-enum class PhoneAction : int { none, close, previous, play, next, autoplay, camera, menu };
+// scroll the list. A on MENU, CAMERA or HOME puts the phone away, each its
+// own action.
+enum class PhoneAction : int { none, close, previous, play, next, autoplay, camera, menu, goHome };
 class PhoneUi {
   public:
     // Rows GEAR shows at once.
@@ -102,6 +104,7 @@ struct PhoneView {
     float age{};
     PhoneScreen screen = PhoneScreen::home;
     int app{}; // the app picked on the home screen
+    bool atHome{}; // he is in the penthouse: HOME is the way back to the city
     PhoneButton lit = PhoneButton::play;
     // GEAR: the player's gadgets in the gadget wheel's places (gadget_wheel.hpp),
     // from gearTop on.

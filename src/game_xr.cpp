@@ -34,6 +34,7 @@
 #include "spidy/swing_haptics.hpp"
 #include "spidy/phone_music.hpp"
 #include "spidy/phone_pc_media.hpp"
+#include "spidy/tech_marks.hpp"
 #include "spidy/game_shooter.hpp"
 #include "spidy/game_sound.hpp"
 #include "spidy/game_steam.hpp"
@@ -1506,6 +1507,8 @@ DWORD WINAPI run(void*) {
         Hang hang; // upside down on a web (hang.hpp)
         Unmask unmask;
         game_extras::Done extrasBefore;
+        home_spots::Press homePress;
+        bool peter{}; // he is out of the suit, in the shirt
         // And the moments it slows by itself (a finisher, a called blow, a
         // thug pulled in the air, a perfect dodge).
         SlowMoments moments;
@@ -1906,6 +1909,9 @@ DWORD WINAPI run(void*) {
                         case PhoneAction::menu:
                             menuTap = menuTapSeconds;
                             break;
+                        case PhoneAction::goHome:
+                            values.penthouse = true; // as the tab's row (below)
+                            break;
                         case PhoneAction::none:
                         case PhoneAction::close:
                             break;
@@ -1920,6 +1926,8 @@ DWORD WINAPI run(void*) {
                                           "right stick up puts it away");
                         } else if (use.action == PhoneAction::menu) {
                             message(3, 0, "The game's menu (map, suits, skills) - B closes it");
+                        } else if (use.action == PhoneAction::goHome) {
+                            message(3, 0, "The phone's HOME: to the penthouse, or back to the city");
                         }
                     }
                     uint64_t changes{};
@@ -2050,7 +2058,7 @@ DWORD WINAPI run(void*) {
                         const float triggers[2]{frame.hands[0].trigger, frame.hands[1].trigger};
                         const bool webs[2]{swingState.webs[0].attached != 0,
                                            swingState.webs[1].attached != 0};
-                        suitPress.update(frame.seconds, gesturesPlay, frame.head, grips, gripsTracked,
+                        suitPress.update(frame.seconds, gesturesPlay && !peter, frame.head, grips, gripsTracked,
                                          triggers, webs);
                         for (unsigned i = 0; i < 2; ++i)
                             if (suitPress.hands() & (1u << i))
@@ -2067,6 +2075,18 @@ DWORD WINAPI run(void*) {
                     // UNMASK: both grips at the face, pulled up: the Empire State
                     // shirt; down: the suit again. On his feet and out of a fight.
                     game_extras::player(player.record);
+                    // Peter, in the shirt (the player, December 22): web shots and no
+                    // gadget, no web to swing from, half the pace; he jumps and climbs.
+                    if (const bool now = spiderMan && player.record && game_extras::peter(); now != peter) {
+                        peter = now;
+                        if (peter && wheelShooter && shooterStarted) {
+                            gadgetFire = false;
+                            game_shooter::GadgetCommand webShots;
+                            wheelShooter(&webShots);
+                        }
+                        message(3, 0, peter ? "Peter: web shots only, no swinging, half the pace"
+                                            : "Spider-Man again: webs, gadgets and his own pace");
+                    }
                     {
                         const float squeezes[2]{frame.hands[0].squeeze, frame.hands[1].squeeze};
                         const bool calm = gesturesPlay && !fightLately && !swingState.webs[0].attached &&
@@ -3026,6 +3046,9 @@ DWORD WINAPI run(void*) {
                             input.asks |= 512u;
                         if (input.focused && wallStand)
                             input.asks |= 1024u;
+                        // Peter: no webs, half the pace.
+                        if (input.focused && peter)
+                            input.asks |= 2048u;
                         // HANG: up and down the web (bits 6 to 8); the stick steers no swing.
                         if (input.focused && hang.on()) {
                             input.asks |= 64u | (hang.climb() > 0 ? 128u : hang.climb() < 0 ? 256u : 0u);
@@ -4394,9 +4417,18 @@ DWORD WINAPI run(void*) {
                         // A Y the game names goes out as it is (NamedPress), with no
                         // turn or step of the interact's.
                         const uint32_t named = namedPress.claimed();
+                        // At a place in the penthouse Y is that place's (home_spots.hpp).
+                        const auto homeSpot = immersive && swingFresh && !phone.open() && game_extras::atHome()
+                                                  ? home_spots::at(swingState.position)
+                                                  : home_spots::Spot::none;
+                        if (const auto used = homePress.update(homeSpot, (origins.play() & buttonY) != 0);
+                            used != home_spots::Spot::none) {
+                            game_extras::use(used);
+                            runtime.haptic(0, .6f, .08f);
+                        }
                         walk.interact = offerUse.update(
                             frame.seconds,
-                            (reaching || inFlight) && (origins.play() & buttonY) != 0 &&
+                            (reaching || inFlight) && (origins.play() & buttonY) != 0 && !homePress.taken() &&
                                 !(named & game_pad::NamedPress::controlY),
                             onOwnWall, pointed,
                             {offers.usesTaken, offers.usesDeclined, offers.best},
@@ -4425,7 +4457,7 @@ DWORD WINAPI run(void*) {
                         }
                         // The game's Y: the player's, and after a tap the time the
                         // hero takes to turn to what they look at.
-                        walk.interact = interactStep.pressed();
+                        walk.interact = interactStep.pressed() && !(peter && fight); // no web strike of Peter's
                         // What the game names now, for a pull (below). Not in the pad
                         // layer: there the player presses the game's own buttons.
                         const auto asked = layerOn ? prompt_buttons::Demand{} : game_prompts::demand();
@@ -4577,7 +4609,7 @@ DWORD WINAPI run(void*) {
                             feel(body_haptics::Kind::webPull);
                             message(3, 0, "Web pull - the game's LB + RB, for as long as you hold both web buttons");
                         }
-                        const bool pulled = yanked && playing;
+                        const bool pulled = yanked && playing && !peter;
                         // A yank at a thing the game is prompting both triggers for
                         // sends those (its LT + RT for a vent as readily as its
                         // LB + RB for a door): the gesture is the player's first way
@@ -4619,7 +4651,7 @@ DWORD WINAPI run(void*) {
                         // With EYE AIM's zips, not before the game's camera is on the
                         // eyes' point (EyeZip; a moment at most).
                         const bool zipUp = eyeZip.update(
-                            frame.seconds, (reaching || inFlight) && push == game_pad::StickPush::Way::up,
+                            frame.seconds, !peter && (reaching || inFlight) && push == game_pad::StickPush::Way::up,
                             eyesZip && cameraSteered, cameraLook.error(), cameraPitch.error());
                         const auto gameTime = game_time::telemetry();
                         const bool slow = gameTime.installed && gameTime.own < game_pad::ZipPress::slowBelow;
@@ -4729,7 +4761,8 @@ DWORD WINAPI run(void*) {
                                                  !runGate.onCrawl && runGate.gameOwnsGround && !nativeRun.held() &&
                                                  !fightLately,
                                              walk.right, walk.forward,
-                                             std::hypot(swingState.velocity.x, swingState.velocity.z));
+                                             std::hypot(swingState.velocity.x, swingState.velocity.z) *
+                                                 (peter ? 2.f : 1.f)); // the game's own pace for him
                             // RUN LOGS (off by default): what running did, in the
                             // session's timeline (run_update::RunLog). Changes nothing.
                             if (values.runLogs) {
@@ -4858,7 +4891,7 @@ DWORD WINAPI run(void*) {
                             if (offered)
                                 buttons.buttons &= ~static_cast<uint32_t>(buttonX);
                             const auto chosen =
-                                gadgetWheel.update(frame.seconds, x, offered && steering && !calibrationInput,
+                                gadgetWheel.update(frame.seconds, x, offered && steering && !calibrationInput && !peter,
                                                    frame.hands[hand].grip.position, frame.head.position, places);
                             if (chosen.opened) {
                                 runtime.haptic(hand, .3f);
@@ -5818,6 +5851,7 @@ DWORD WINAPI run(void*) {
                         auto& view = phoneShown;
                         view.screen = phone.ui().screen();
                         view.app = phone.ui().app();
+                        view.atHome = game_extras::atHome();
                         view.lit = phone.ui().button();
                         // GEAR: the gadget wheel's places in its order, the web
                         // shooter's first, and the one equipped as the wheel has it.
@@ -6211,7 +6245,7 @@ DWORD WINAPI run(void*) {
                         for (unsigned hand = 0; hand < 2; ++hand) {
                             auto& steady = aimMotion[hand];
                             const auto& input = rendered.swing.hands[hand];
-                            if (bare) {
+                            if (bare || game_extras::peter()) {
                                 steady.reset();
                                 continue;
                             }
@@ -6311,6 +6345,16 @@ DWORD WINAPI run(void*) {
                             const double clock = std::fmod(static_cast<double>(shown) * 1e-9, 3600.);
                             appendSlowMotionMeter(translucent, saved->slow, wrist, viewer, pixelAngle,
                                                   static_cast<float>(clock), saved->uiStyle);
+                        }
+                        // The penthouse's places, each under its name.
+                        if (!bare && !saved->flatScreen && game_extras::atHome()) {
+                            const auto here = home_spots::at(viewer);
+                            char came[48]{};
+                            const bool told = game_extras::told(came, sizeof(came));
+                            for (const auto& place : home_spots::places)
+                                tech::appendPlaceSign(translucent, place.at + Vec3{0, 1.45f, 0}, place.name,
+                                                      told ? came : place.does, here == place.spot, viewer,
+                                                      pixelAngle);
                         }
                         // The pad layer's sign over the back of the right wrist while
                         // it is on: until October 25 only a buzz said so.

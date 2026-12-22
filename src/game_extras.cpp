@@ -78,7 +78,7 @@ using Drop = void(__fastcall*)(uintptr_t helper, const float* velocity, bool not
 uintptr_t base{};
 std::atomic<bool> outfits{}, weapons{};
 bool wornKnown{};
-std::atomic<bool> people{};
+std::atomic<bool> people{}, peterNow{};
 std::atomic<uint64_t> hero{};
 std::atomic<uint32_t> weaponsOut{}, outfitsOn{};
 // What is asked: an outfit (1 civilian, 2 the suit), and weapons to drop.
@@ -99,6 +99,7 @@ struct Change {
     uint64_t since{};
     bool on{};
 } change;
+bool suitMissed{}; // the last suit asked for never loaded
 constexpr uint64_t settleMs = 350, giveUpMs = 6000;
 
 uint64_t idOf(const char* path) {
@@ -245,6 +246,7 @@ void stepPeople() {
     const auto shirt = inShirt(loadoutSystem(), record);
     seen = seen || shirt.value_or(false);
     const bool plain = seen && shirt ? *shirt : shirtGiven;
+    peterNow = plain;
     if (plain == nobody && !plain)
         return;
     __try {
@@ -358,6 +360,7 @@ void stepOutfit() {
     if (!config || !actor) {
         if (now - change.since > giveUpMs) {
             change.on = false;
+            suitMissed = true;
             std::snprintf(line, sizeof(line), "outfit: %s never loaded", change.name);
             game_fp::note(line);
         }
@@ -487,7 +490,8 @@ const Check warpChecks[] = {
     {missionAtRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xec, 0x20, 0x33}},
     {missionStateRva, {0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x6c, 0x24, 0x18, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48}},
 };
-std::atomic<bool> warps{}, visitWanted{};
+std::atomic<bool> warps{}, visitWanted{}, home{};
+std::atomic<uint8_t> useWanted{};
 std::atomic<uint8_t> visitDone{};
 // As the game's "Any Mission Active" asks: with its newer list switched on,
 // one of those in state 2; off, as it is in this game (the player's session,
@@ -544,9 +548,123 @@ void stepVisit() {
     game_fp::note(line);
     visitDone = static_cast<uint8_t>(to);
 }
+// The game's light (1f7f9e0: its manager, whose mode is at +1179, is sent the
+// one asked for) and its autosave (2bccb0, "SAVE: Requesting Auto Save": at once,
+// unless the byte at +e3ced of the load system's object says not now).
+constexpr uintptr_t lightRva = 0x1f7f9e0, lightManagerRva = 0x1f03570, saveRva = 0x2bccb0, saveAllowed = 0x6e13a20 + 0xe3ced;
+const Check lightChecks[] = {
+    {lightRva, {0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x8b, 0xda, 0xe8, 0x83, 0x3b, 0xf8, 0xff, 0x48, 0x8b, 0xc8}},
+    {lightManagerRva, {0x48, 0x8d, 0x0d, 0x19, 0x7f, 0xd2, 0x05, 0xe9, 0x74, 0x63, 0x77, 0xff, 0xcc, 0xcc, 0xcc, 0xcc}},
+};
+const Check saveChecks[] = {
+    {saveRva, {0x48, 0x83, 0xec, 0x28, 0x48, 0x8d, 0x0d, 0x25, 0x0c, 0x57, 0x03, 0xe8, 0x20, 0xe8, 0x8f, 0x01}},
+};
+bool lights{}, saves{};
+SRWLOCK tellLock = SRWLOCK_INIT;
+char tellText[48]{};
+uint64_t tellUntil{};
+void tell(const char* text) {
+    AcquireSRWLockExclusive(&tellLock);
+    std::snprintf(tellText, sizeof(tellText), "%s", text);
+    tellUntil = GetTickCount64() + 4000;
+    ReleaseSRWLockExclusive(&tellLock);
+    char line[96];
+    std::snprintf(line, sizeof(line), "home: %s", text);
+    game_fp::note(line);
+}
+// 0 refused, 1 done, -1 it failed.
+int light(int& mode) {
+    __try {
+        const auto manager = reinterpret_cast<uintptr_t(__fastcall*)()>(base + lightManagerRva)();
+        if (!manager)
+            return 0;
+        mode = home_spots::nextMode(value<int8_t>(manager + 0x1179));
+        reinterpret_cast<void(__fastcall*)(uintptr_t, int)>(base + lightRva)(0, mode);
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+int autosave() {
+    __try {
+        if (!value<uint8_t>(base + saveAllowed))
+            return 0;
+        reinterpret_cast<void(__fastcall*)()>(base + saveRva)();
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+size_t suitTried = std::size(suits);
+void nextSuit() {
+    const auto system = loadoutSystem();
+    const auto record = hero.load(std::memory_order_relaxed);
+    if (!outfits.load() || !system || !record)
+        return tell("NO SUITS NOW");
+    if (change.on)
+        return;
+    // On from what he wears, or from the last one asked for that never came.
+    size_t from = suitTried;
+    if (const char* now = wearing(system, record))
+        for (size_t i = 0; i < std::size(suits); ++i)
+            if (!std::strcmp(suits[i], now) && (suitTried >= std::size(suits) || !suitMissed))
+                from = i;
+    suitTried = from >= std::size(suits) ? 0 : (from + 1) % std::size(suits);
+    suitMissed = false;
+    change = {};
+    std::snprintf(change.name, sizeof(change.name), "%s", suits[suitTried]);
+    pathOf(change.name, change.path);
+    change.id = idOf(change.path);
+    change.since = GetTickCount64();
+    change.on = preload(system, change.path);
+    // "spiderman_iron_spider" as IRON SPIDER.
+    char shown[48]{};
+    const char* name = suits[suitTried] + std::strlen("spiderman");
+    while (*name == '_')
+        ++name;
+    std::snprintf(shown, sizeof(shown), "%s", *name ? name : "SUIT");
+    for (char& c : shown)
+        c = c == '_' ? ' ' : c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c;
+    tell(change.on ? shown : "NO SUITS NOW");
+}
+void stepHome() {
+    static unsigned frame{};
+    if (++frame % 16 == 0) {
+        int region = -1, regions = 0;
+        __try {
+            const auto loads = value<uintptr_t>(base + loadSystemAt), level = loads ? value<uintptr_t>(loads + 0x18) : 0;
+            if (level && hero.load(std::memory_order_relaxed)) {
+                region = reinterpret_cast<int(__fastcall*)(uintptr_t)>(base + regionNowRva)(loads);
+                regions = value<int32_t>(level + 0x34);
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            region = -1;
+        }
+        home = game_extras::way(region, regions) == game_extras::Visit::out;
+    }
+    const auto what = static_cast<home_spots::Spot>(useWanted.exchange(0));
+    if (what == home_spots::Spot::none || !home)
+        return;
+    if (what == home_spots::Spot::elevator) {
+        visitWanted = true;
+    } else if (what == home_spots::Spot::bed) {
+        int mode{};
+        const int done = lights ? light(mode) : 0;
+        lights = lights && done >= 0;
+        tell(done > 0 ? home_spots::modes[mode] : "NOT NOW");
+    } else if (what == home_spots::Spot::closet) {
+        nextSuit();
+    } else if (what == home_spots::Spot::save) {
+        const int done = saves ? autosave() : 0;
+        saves = saves && done >= 0;
+        tell(done > 0 ? "GAME SAVED" : "CANNOT SAVE NOW");
+    }
+}
 void onUpdate() {
-    if (warps.load(std::memory_order_relaxed))
+    if (warps.load(std::memory_order_relaxed)) {
+        stepHome();
         stepVisit();
+    }
     if (outfits.load(std::memory_order_relaxed))
         stepOutfit();
     if (weapons.load(std::memory_order_relaxed))
@@ -562,6 +680,8 @@ void game_extras::install(uintptr_t gameBase) {
     weapons = std::all_of(std::begin(weaponChecks), std::end(weaponChecks), same);
     wornKnown = std::all_of(std::begin(wornChecks), std::end(wornChecks), same);
     warps = std::all_of(std::begin(warpChecks), std::end(warpChecks), same);
+    lights = std::all_of(std::begin(lightChecks), std::end(lightChecks), same);
+    saves = std::all_of(std::begin(saveChecks), std::end(saveChecks), same);
     people = std::all_of(std::begin(peopleChecks), std::end(peopleChecks), same);
     game_time::onUpdate(&onUpdate);
     if (!drawnHooked && same({drawnRva, {0x44, 0x8b, 0x51, 0x10, 0x33, 0xc0, 0x44, 0x8b, 0xca, 0x4c, 0x8b, 0xc1, 0x45, 0x85, 0xd2, 0x7e}})) {
@@ -613,6 +733,23 @@ void game_extras::visit() {
         visitWanted = true;
     else
         visitDone = static_cast<uint8_t>(Visit::unavailable);
+}
+bool game_extras::peter() {
+    return peterNow.load(std::memory_order_relaxed);
+}
+bool game_extras::atHome() {
+    return home.load(std::memory_order_relaxed);
+}
+void game_extras::use(home_spots::Spot spot) {
+    useWanted = static_cast<uint8_t>(spot);
+}
+bool game_extras::told(char* text, unsigned size) {
+    AcquireSRWLockShared(&tellLock);
+    const bool now = GetTickCount64() < tellUntil;
+    if (now)
+        std::snprintf(text, size, "%s", tellText);
+    ReleaseSRWLockShared(&tellLock);
+    return now;
 }
 game_extras::Visit game_extras::visited() {
     return static_cast<Visit>(visitDone.exchange(0));

@@ -1,4 +1,5 @@
 #pragma once
+#include "home_spots.hpp"
 #include "math.hpp"
 #include <cstdint>
 
@@ -31,6 +32,9 @@ bool wear(uint64_t heroRecord, bool civilian);
 // 6dd6130 overrides it at +0x70, -1 for none, as the game's own "Set
 // Pedestrian Hero Reaction" does, da6610).
 void player(uint64_t heroRecord);
+// Whether he is in the shirt now: Peter, who neither swings nor uses gadgets,
+// and goes at half the pace.
+bool peter();
 // The weapon out of this enemy's hands, flying at `velocity`. Any thread.
 void disarm(uint64_t record, Vec3 velocity);
 // Peter's place: Norman Osborn's penthouse, an interior the game loads only for
@@ -42,6 +46,14 @@ void disarm(uint64_t record, Vec3 velocity);
 enum class Visit : uint8_t { none, in, out, mission, elsewhere, unavailable };
 void visit();
 Visit visited();
+// In it now, as the game's regions have him.
+bool atHome();
+// What Y does at one of its places (home_spots.hpp): the lift is visit(), the
+// bed the game's next lighting mode (what its "Set Lighting Mode" does), the
+// closet the next suit, the desk the game's own autosave, where it allows one.
+// Any thread; told() has what came of it, in capitals, for a few seconds.
+void use(home_spots::Spot);
+bool told(char* text, unsigned size);
 // Where a warp goes from region `at` of a level of `regions`, by its index
 // there: only from the city (its tiles come first) and from the penthouse.
 constexpr int cityRegions = 740, penthouseFirst = 766, penthouseLast = 768, levelRegions = 1843;

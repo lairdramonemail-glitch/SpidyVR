@@ -402,7 +402,8 @@ Input WebGrab::claim(float seconds, const Input& in, const WorldQueries& world, 
                     } else if ((player.grounded || in.hanging) && h.forward.y < config_.handNearUp &&
                                nearby(h.palm, targets)) {
                         h.reaching = h.owned = true;
-                    } else if (const auto target = preview(hand.aim, world, targets)) {
+                    } else if (const auto target =
+                                   in.civilian ? std::nullopt : preview(hand.aim, world, targets)) {
                         g.phase = GrabPhase::Tethered;
                         g.target = target->id;
                         g.kind = target->kind;

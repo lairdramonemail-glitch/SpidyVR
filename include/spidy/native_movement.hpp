@@ -11,6 +11,20 @@ struct Config {
     float maxSpeed = 2;
     uint32_t syncAirVelocity{}, reserved{};
 };
+// Peter out of the suit: his share of the game's own steps along the ground
+// (the player, December 22: "his movement speed is 50% slower ... can still
+// jump and climb"); up and down they stay as they are. SpidyMotionPace sets
+// it, for paceMs at a time.
+constexpr float slowestPace = .1f;
+constexpr uint32_t paceMs = 300;
+// The game's step from `start` to `target` at that share; one too long for a
+// step (a warp) is left alone.
+inline Vec3 paced(Vec3 start, Vec3 target, float pace) {
+    const Vec3 d = target - start;
+    if (!finite(d) || !(pace >= slowestPace && pace < 1) || std::hypot(d.x, d.z) > 4)
+        return target;
+    return {start.x + d.x * pace, target.y, start.z + d.z * pace};
+}
 struct Command {
     uint32_t magic = 0x534d564d, version = 1, bytes = sizeof(Command), enabled{};
     uint64_t serial{};

@@ -1263,7 +1263,7 @@ void Swing::inputs(float dt, const Input& in, const WorldQueries& world) {
             events_.push_back({EventKind::Join, i, .5f});
             if (betterClimbing_)
                 s.ropeClimbing = hands_[o].ropeClimbing = true;
-        } else if (!w.attached && shoot) {
+        } else if (!w.attached && shoot && !in.civilian) {
             // From the body, stood off a surface the game holds it on.
             const Vec3 from = length(support_) > .5f ? body_.position + support_ * config_.wallClearance
                                                      : body_.position;

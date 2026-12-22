@@ -2,6 +2,7 @@
 #include "body_calibration.hpp"
 #include "gadget_wheel.hpp"
 #include "web_visual.hpp"
+#include <string_view>
 
 // Spidy's marks in the tech style (UiStyle::tech), as the game's own HUD and
 // menus draw theirs: lines a pixel or two wide in a pale blue white, cyan for
@@ -33,6 +34,10 @@ void appendAimMarker(std::vector<Vertex>& out, const AimMarker& marker, Vec3 vie
 // round an hourglass, a sweep turning round it in slow motion.
 void appendSlowMotionMeter(std::vector<Vertex>& out, const SlowMotionView& view, Pose hand, Vec3 viewer,
                            float pixelAngle, float seconds);
+// A place in the penthouse (home_spots.hpp): a tag standing over it, its
+// name, and once he is at it what Y does there, or what came of it.
+void appendPlaceSign(std::vector<Vertex>& out, Vec3 point, std::string_view name, std::string_view does, bool here,
+                     Vec3 viewer, float pixelAngle);
 // The pad layer's sign: a tag as the knockout's over the right wrist.
 void appendPadLayerSign(std::vector<Vertex>& out, Pose hand, Vec3 viewer, float pixelAngle);
 // A landed blow: a hit marker's four strokes springing out and a ring going

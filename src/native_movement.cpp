@@ -61,6 +61,8 @@ std::atomic<bool> enabled{};
 // Set when the module follows the player to another mover: the next step's
 // achieved velocity would otherwise span the jump between the two bodies.
 std::atomic<bool> restarted{};
+std::atomic<float> pace{1};
+std::atomic<uint64_t> paceUntil{};
 std::atomic<unsigned> active{};
 std::atomic<uint64_t> corrections{};
 // Steps of the player's mover so far, and how many had run when the command
@@ -326,6 +328,14 @@ uintptr_t query(void* self) {
         step.target = position + delta;
         current = &step;
     }
+    else if (GetTickCount64() < paceUntil.load(std::memory_order_relaxed) && !(flags & 0x80000000u)) {
+        Vec3 start{}, target{};
+        if (read(config.mover + 0x110, &start, 12) && read(config.mover + 0x11c, &target, 12)) {
+            const Vec3 slower = paced(start, target, pace.load(std::memory_order_relaxed));
+            if (slower.x != target.x || slower.z != target.z)
+                std::memcpy(reinterpret_cast<void*>(config.mover + 0x11c), &slower, 12);
+        }
+    }
     const auto result = prequery(self);
     current = previous;
     ++playerSteps;
@@ -530,6 +540,14 @@ static void requestSupport() {
         SpidyMotionSupport[0] = supportEnabled ? 1u : 0u;
     }
     ReleaseSRWLockExclusive(&lifecycle);
+}
+extern "C" __declspec(dllexport) DWORD WINAPI SpidyMotionPace(void* input) {
+    float share{};
+    if (!read(reinterpret_cast<uintptr_t>(input), &share, sizeof(share)) || !(share >= slowestPace && share <= 1))
+        return 2001;
+    pace = share;
+    paceUntil = GetTickCount64() + paceMs;
+    return 0;
 }
 extern "C" __declspec(dllexport) DWORD WINAPI SpidyMotionSubmit(void* input) {
     Command c{};

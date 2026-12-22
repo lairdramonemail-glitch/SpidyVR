@@ -464,6 +464,35 @@ void appendSlowMotionMeter(std::vector<Vertex>& out, const SlowMotionView& view,
     }
 }
 
+void appendPlaceSign(std::vector<Vertex>& out, Vec3 point, std::string_view name, std::string_view does, bool here,
+                     Vec3 viewer, float pixelAngle) {
+    const float distance = length(viewer - point);
+    if (!finite(point) || !finite(viewer) || !std::isfinite(pixelAngle) || pixelAngle <= 0 || name.empty() ||
+        !(distance >= .3f && distance <= 60))
+        return;
+    const Facing f = facing(point, viewer);
+    const float px = pixelAngle * distance;
+    // As large to the eye from three metres on; at it, its own size.
+    const float size = std::clamp(distance / 1.6f, .6f, 12.f);
+    const float title = .045f * size, hint = here ? .026f * size : 0.f, gap = here ? .018f * size : 0.f,
+                margin = .02f * size;
+    const float wide = std::max(textWidth(name, title), here ? textWidth(does, hint) : 0.f);
+    const float x0 = wide * -.5f - margin, x1 = -x0, y0 = (title + gap + hint) * -.5f - margin, y1 = -y0;
+    Hud hud(out, point, f.right, f.up, f.view, px);
+    hud.opacity(here ? 1.f : .75f);
+    hud.plain([&] { hud.fill({x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}, panel, .6f); });
+    hud.lit(0, [&] {
+        const float half = std::max(title * .025f, .7f * px);
+        hud.bar({x0, y1}, {x1, y1}, half, line, .9f);
+        hud.bar({x0, y0}, {x1, y0}, half, line, .9f);
+        hud.bar({x0, y0}, {x0, y1}, title * .07f, here ? amber : cyan);
+    });
+    hud.plain([&] {
+        hud.text(name, {textWidth(name, title) * -.5f, y1 - margin - title}, title, here ? cyan : line, 1, .13f);
+        if (here)
+            hud.text(does, {textWidth(does, hint) * -.5f, y0 + margin}, hint, line, 1, .12f);
+    });
+}
 void appendPadLayerSign(std::vector<Vertex>& out, Pose hand, Vec3 viewer, float pixelAngle) {
     if (!finite(hand.position) || !finite(viewer) || !std::isfinite(pixelAngle) || pixelAngle <= 0)
         return;

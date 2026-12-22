@@ -282,6 +282,9 @@ struct Input {
     bool hop{};
     // He stands on the wall by choice: a web shot off it leaves him there.
     bool wallStand{};
+    // Peter, out of the suit: no web comes of a grip, to swing from or to pull
+    // with; hands still climb and grab.
+    bool civilian{};
     int climb{};
 };
 // The tracking space's orientation in the world (Rig::orientation): hand

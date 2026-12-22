@@ -16,6 +16,7 @@
 #include "spidy/game_pad.hpp"
 #include "spidy/frame_stats.hpp"
 #include "spidy/gadget_wheel.hpp"
+#include "spidy/home_spots.hpp"
 #include "spidy/phone.hpp"
 #include "spidy/reel_haptics.hpp"
 #include "spidy/swing_haptics.hpp"
@@ -7558,8 +7559,17 @@ int main() {
         f.buttons=buttonB;
         check(p.take(f,0).action==PhoneAction::close&&!p.open()&&!p.live(),"B on the home screen did not put it away");
         check(!(f.buttons&buttonB),"the B that put the phone away reached the game");
-        // A on CAMERA (up from MUSIC) puts it away too, for the game's camera, and that A reaches nothing either.
+        // A on HOME (up from MUSIC) puts it away, for the penthouse.
+        check(p.update(frame,true,head,grips,tracked,0,grips[0].position)&&p.live(),"the phone did not open for HOME");
+        f=XrFrame{};p.take(f,0);
+        f=XrFrame{};f.hands[1].stickY=1;p.take(f,0);
+        f=XrFrame{};p.take(f,0);
+        f=XrFrame{};f.buttons=buttonA;f.jump=true;
+        check(p.take(f,0).action==PhoneAction::goHome&&!p.open()&&!p.live()&&!f.jump,"A on HOME did not put the phone away");
+        // A on CAMERA (up twice from MUSIC) puts it away too, for the game's camera, and that A reaches nothing either.
         check(p.update(frame,true,head,grips,tracked,0,grips[0].position)&&p.live(),"the phone did not open again");
+        f=XrFrame{};p.take(f,0);
+        f=XrFrame{};f.hands[1].stickY=1;p.take(f,0);
         f=XrFrame{};p.take(f,0);
         f=XrFrame{};f.hands[1].stickY=1;p.take(f,0);
         f=XrFrame{};p.take(f,0);
@@ -7618,7 +7628,10 @@ int main() {
         check(step(E{0,0,true})==PhoneAction::menu&&ui.screen()==PhoneScreen::home,
               "A on MENU did not ask for the game's menu");
         step(E{0,1});step(E{0,1});
-        check(ui.app()==phoneCameraApp,"up from MUSIC did not wrap to CAMERA");
+        check(ui.app()==phoneHomeApp,"up from MUSIC did not wrap to HOME");
+        check(step(E{0,0,true})==PhoneAction::goHome&&ui.screen()==PhoneScreen::home,"A on HOME did not ask to go home");
+        step(E{0,1});
+        check(ui.app()==phoneCameraApp,"up from HOME did not pick CAMERA");
         // CAMERA has no screen: A on it is the game's camera, the home screen left as it is.
         check(step(E{0,0,true})==PhoneAction::camera&&ui.screen()==PhoneScreen::home,
               "A on CAMERA did not ask for the game's camera");
@@ -10064,7 +10077,7 @@ int main() {
         check(game_swing::valid(c) && !game_swing::input(c).fighting, "the web tie's click (bit 1) taken for a fight");
         c.asks = 7;
         check(game_swing::valid(c), "asks 7 refused");
-        c.asks = 2048;
+        c.asks = 4096;
         check(!game_swing::valid(c), "an unknown asks bit accepted");
         c.asks = 1;
         check(!game_swing::input(c).fighting, "bit 0 read as a fight");
@@ -10148,7 +10161,7 @@ int main() {
         c.asks = 8;
         check(game_swing::valid(c) && game_swing::input(c).runJump && !game_swing::input(c).fighting,
               "asks bit 3 refused or lost");
-        c.asks = 2048;
+        c.asks = 4096;
         check(!game_swing::valid(c), "an unknown asks bit accepted");
         vr_settings::Values values;
         check(values.spidyRunJump && vr_settings::defaultChoice(vr_settings::Item::spidyRunJump) == 1 &&
@@ -14806,6 +14819,28 @@ int main() {
             h.trigger = 1; run(shoot, 20); check(!s.wall().on && b.position.z > 1, "the reel did not take him off");
         }
     });
+    test("Peter: no web from a grip, his hands still climb; half the pace along the ground, up and down as they were", [] {
+        for(const bool peter:{false,true}){
+            TestWorld w;w.anchor={0,20,-30};Swing s;Body b{{0,10,0},{},false};Input in;in.focused=true;in.civilian=peter;
+            auto& h=in.hands[0];h.tracked=true;h.aim.position={0,10.4f,-.3f};h.aim.orientation=Quat::around({1,0,0},.6f);
+            s.predictNativeStep(1.f/60,in,w,b);h.grip=1;for(int i=0;i<5;++i)s.predictNativeStep(1.f/60,in,w,b);
+            check(s.webs()[0].attached==!peter,peter?"a web came of Peter's grip":"no web of Spider-Man's");
+            GrabTargets t;t.add(7,{0,1.2f,-6},80,.45f,TargetKind::Character);GrabConfig on;WebGrab g(on);auto aim=forward();aim.civilian=peter;
+            std::vector<TargetCommand> out;Body p{{0,1,0},{},true};g.claim(1.f/60,aim,w,t,p);
+            check((g.grabs()[0].phase!=GrabPhase::None)==!peter,peter?"a web caught somebody for Peter":"nothing caught");
+        }
+        struct Face:World{std::optional<RayHit> raycast(Vec3 o,Vec3 d,float reach)const override{
+                if(d.z<-1e-4f&&o.z>0&&-o.z/d.z<=reach)return RayHit{o+d*(-o.z/d.z),{0,0,1},1,true};return {};}
+            bool exists(std::uint64_t)const override{return true;}MoveResult sweep(Vec3,Vec3 to,float)const override{return {to,{},false};}} f;
+        Swing s([]{SwingConfig c;c.walls=true;return c;}());s.allowHandClimb(true);Body b{{0,20,.9f},{0,0,-2},false};
+        for(int i=0;i<30;++i){Input in;in.civilian=true;const auto m=s.predictNativeStep(1.f/60,in,f,b);b={m.target,m.velocity,false};}
+        check(s.wall().on,"Peter does not climb");
+        using native_movement::paced;const Vec3 a{10,5,3};
+        check(length(paced(a,a+Vec3{.2f,.1f,-.4f},.5f)-(a+Vec3{.1f,.1f,-.2f}))<1e-5f,"not half the step");
+        check(length(paced(a,a+Vec3{9,0,0},.5f)-(a+Vec3{9,0,0}))<1e-5f&&length(paced(a,a+Vec3{1,0,0},1)-(a+Vec3{1,0,0}))<1e-5f&&
+              length(paced(a,a+Vec3{1,0,0},0)-(a+Vec3{1,0,0}))<1e-5f,"a warp, or his own pace, was changed");
+        game_swing::Command c;c.serial=1;c.asks=2048;check(game_swing::valid(c)&&game_swing::input(c).civilian,"Peter's ask was lost");
+    });
     test("the walking stick: a little tilt walks, more runs, wherever the game's own line is", [] {
         for(const float line:{.35f,.5f,.7f}){ // the game runs from here
             game_pad::WalkStick w;float speed=0;
@@ -14943,6 +14978,24 @@ int main() {
         // Let go: the game's own pose is back.
         for(int i=0;i<90;++i){flail(5);const auto game=p;limbs::pose(p.data(),man.rig,nullptr,place,dt,s);if(i>60)check(p==game,"he stayed stiff");}
         check(s.idle()&&s.kept.empty(),"the pose was not forgotten");
+    });
+    test("the penthouse's places: one at a time, each within reach, and a Y at one is only that place's", [] {
+        using namespace home_spots;
+        for(const auto& p:places){check(home_spots::at(p.at+Vec3{0,1,0})==p.spot,"standing at it is not at it");
+            for(const auto& q:places)check(p.spot==q.spot||length(p.at-q.at)>p.within+q.within,"two places overlap");
+            check(home_spots::at(p.at+Vec3{0,8,0})==Spot::none&&home_spots::at(p.at+Vec3{0,-40,0})==Spot::none,"another floor is at it");
+            for(const char* c=p.name;*c;++c)check(drawable(*c)||*c==' ',"a name the font has not");
+            for(const char* c=p.does;*c;++c)check(drawable(*c)||*c==' ',"a letter the font has not");}
+        check(home_spots::at({349.2f,222.7f,-1331.1f})==Spot::elevator&&home_spots::at({350,222,-1340})==Spot::none,"where he arrives");
+        Press y;check(y.update(Spot::bed,true)==Spot::none,"a Y held as he came counted");y.update(Spot::bed,false);
+        check(y.update(Spot::bed,true)==Spot::bed&&y.taken()&&y.update(Spot::bed,true)==Spot::none&&y.taken(),"one press is not one use");
+        y.update(Spot::none,false);check(!y.taken()&&y.update(Spot::none,true)==Spot::none&&!y.taken(),"a Y elsewhere was taken");
+        // The bed goes through every light but the blackout, and round.
+        int m=0;unsigned seen=0;for(int i=0;i<6;++i){seen|=1u<<m;m=nextMode(m);}check(m==0&&seen==(0x7fu&~(1u<<4)),"the bed's lights");
+        check(nextMode(4)==0&&nextMode(-1)==0&&nextMode(99)==0,"from an unknown light");
+        std::vector<Vertex> v;tech::appendPlaceSign(v,{0,1,0},"BED","PRESS Y",true,{0,1.6f,2},.001f);check(!v.empty(),"no sign");
+        for(const auto& x:v)check(finite(x.position),"a sign's vertex is no number");
+        const auto n=v.size();tech::appendPlaceSign(v,{0,1,0},"BED","PRESS Y",true,{0,1.1f,0},.001f);check(v.size()==n,"a sign inside the head");
     });
     test("limbs: by the elbow, the knee or the head, that goes to the hand", [] {
         const Man man;const float dt=1.f/90;limbs::Place place;place.at={5,0,2};std::vector<float> p;
@@ -27866,11 +27919,11 @@ int main() {
         c.serial = 1;
         c.focused = 1;
         c.tilt = Quat{};
-        for (uint32_t asks = 0; asks < 2048; ++asks) {
+        for (uint32_t asks = 0; asks < 4096; ++asks) {
             c.asks = asks;
             check(game_swing::valid(c), "a command with the tie's click, a zip or a dodge was refused (2001)");
         }
-        c.asks = 2048;
+        c.asks = 4096;
         check(!game_swing::valid(c), "an unknown ask was accepted");
     });
     // Web lines (web_line.hpp): both hands' webs on surfaces, hands together, the click.

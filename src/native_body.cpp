@@ -688,7 +688,7 @@ struct LimbRig {
     uint64_t used{};
     std::shared_ptr<const limbs::Rig> data;
 };
-std::array<LimbRig, 12> limbRigs; // under limbLock
+std::array<LimbRig, 64> limbRigs; // under limbLock
 uint64_t limbRigUses{};
 struct LimbSlot {
     limbs::Hold hold;

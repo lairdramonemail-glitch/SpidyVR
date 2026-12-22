@@ -45,6 +45,7 @@ using Call = DWORD(WINAPI*)(void*);
 // with.
 constexpr uint32_t motionLeaseMs = static_cast<uint32_t>(2000 * longestNativeStep) + 16;
 static_assert(motionLeaseMs > 200 && motionLeaseMs <= 250, "the movement module takes leases up to 250 ms");
+Call paceMotion{}; // how fast the game's own steps carry him; optional
 Call startMotion{}, submitMotion{}, sampleMotion{}, stopMotion{}, retargetMotion{}, driveMotion{},
     sampleDriven{};
 Config config;
@@ -175,7 +176,7 @@ uint64_t deadline{}, inputDeadline{}, motionSerial{}, lastStep{}, worldIdentity{
 float predictedDt{};
 uint64_t predictedStep{};
 // The rope a web has to spare while the game walks the player (Swing::payOut), m.
-constexpr float groundSlack = .1f;
+constexpr float groundSlack = .1f, civilianPace = .5f;
 SwingTakeoff takeoffTransition;
 // The same jump for a player who goes up onto a wall from the ground or out
 // of the game's crawl (Swing::mounting): the wall takes the body as it leaves.
@@ -1100,6 +1101,11 @@ void visit(const native_rays::QueryContext& world) {
     // A press aimed at something a web can catch belongs to the grab: the
     // swing gets the input without that hand's grip.
     auto swingInput = focused ? game_grab::forSwing(in) : in;
+    // Peter goes at half Spider-Man's pace.
+    if (paceMotion && in.civilian) {
+        float pace = civilianPace;
+        paceMotion(&pace);
+    }
     if (handCrawl) {
         // Do not let the outdoor solver attach a second wall or jump out of
         // the crawl while native input is moving through a duct.
@@ -1592,6 +1598,7 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidySwingStart(void* input) {
         }
         // Optional: a movement module without them cannot move bots on a web.
         driveMotion = reinterpret_cast<Call>(GetProcAddress(module, "SpidyMotionDrive"));
+        paceMotion = reinterpret_cast<Call>(GetProcAddress(module, "SpidyMotionPace"));
         sampleDriven = reinterpret_cast<Call>(GetProcAddress(module, "SpidyMotionDrivenSample"));
         native_movement::Config motion;
         motion.pid = config.pid;

@@ -160,19 +160,28 @@ void cameraIcon(std::vector<Vertex>& v, const Plane& p, float x, float y, float 
     p.disc(v, x, y - s * .05f, s * .17f, z + .0003f, hole);
     p.disc(v, x, y - s * .05f, s * .09f, z + .0006f, c);
 }
+// A house: its roof, its walls, the door in them.
+void houseIcon(std::vector<Vertex>& v, const Plane& p, float x, float y, float s, Vec3 c, Vec3 hole) {
+    constexpr float z = .0035f;
+    p.triangle(v, x, y + s * .42f, x - s * .42f, y + s * .02f, x + s * .42f, y + s * .02f, z, c);
+    p.rect(v, x, y - s * .16f, s * .56f, s * .4f, z, c);
+    p.rect(v, x, y - s * .23f, s * .16f, s * .26f, z + .0003f, hole);
+}
 // What the music is doing, as the screens say it.
 const char* musicState(const PhoneView& view) {
     return view.failed ? "CAN'T PLAY" : view.playing ? "PLAYING" : "PAUSED";
 }
 // The home screen: a card for each app, the picked one red; under them what plays.
 void homeScreen(std::vector<Vertex>& v, const Plane& p, const PhoneView& view) {
-    const char* const names[phoneApps] = {"MUSIC", "MENU", "GEAR", "CAMERA"};
+    const char* const names[phoneApps] = {"MUSIC", "MENU", "GEAR", "CAMERA",
+                                          view.atHome ? "CITY" : "HOME"};
     const char* const notes[phoneApps] = {view.pcMedia ? "WHAT THE PC PLAYS" : "YOUR SONGS",
-                                          "MAP, SUITS, SKILLS", "GADGETS AND XP", "THE GAME'S CAMERA"};
+                                          "MAP, SUITS, SKILLS", "GADGETS AND XP", "THE GAME'S CAMERA",
+                                          view.atHome ? "LEAVE THE PENTHOUSE" : "PETER'S PENTHOUSE"};
     for (int i = 0; i < phoneApps; ++i) {
-        const float y = .045f - i * .0235f;
+        const float y = .0485f - i * .0197f;
         const bool lit = view.app == i;
-        p.rounded(v, 0, y, .068f, .0195f, .004f, .002f, lit ? red : dim);
+        p.rounded(v, 0, y, .068f, .0177f, .004f, .002f, lit ? red : dim);
         const Vec3 ink = white, back = lit ? red : dim;
         p.rounded(v, -.0235f, y, .014f, .014f, .003f, .0025f, lit ? deepRed : Vec3{.1f, .1f, .12f});
         if (i == 0)
@@ -181,8 +190,10 @@ void homeScreen(std::vector<Vertex>& v, const Plane& p, const PhoneView& view) {
             menuIcon(v, p, -.0235f, y, .012f, ink);
         else if (i == 2)
             gearIcon(v, p, -.0235f, y, .012f, ink, back);
-        else
+        else if (i == phoneCameraApp)
             cameraIcon(v, p, -.0235f, y, .012f, ink, back);
+        else
+            houseIcon(v, p, -.0235f, y, .012f, ink, back);
         p.text(v, names[i], -.012f, y, .0045f, .04f, white, 0);
         p.text(v, notes[i], -.012f, y - .0058f, .0025f, .04f, lit ? white : soft, 0);
     }
@@ -405,6 +416,8 @@ PhoneAction PhoneUi::update(const PhoneControls::Event& e, int gearRows) {
             return PhoneAction::menu;
         if (e.pressed && app_ == phoneCameraApp)
             return PhoneAction::camera;
+        if (e.pressed && app_ == phoneHomeApp)
+            return PhoneAction::goHome;
         // MUSIC and GEAR, the apps with screens.
         if (e.pressed)
             screen_ = app_ == 0 ? PhoneScreen::music : PhoneScreen::gear;
@@ -493,7 +506,8 @@ Phone::Use Phone::take(XrFrame& frame, int gearRows) {
     const auto& stick = h[use.stick];
     use.controls = controls_.update(stick.stickX, stick.stickY, a, b, h[0].trigger, h[1].trigger);
     use.action = ui_.update(use.controls, gearRows);
-    if (use.action == PhoneAction::close || use.action == PhoneAction::menu || use.action == PhoneAction::camera)
+    if (use.action == PhoneAction::close || use.action == PhoneAction::menu || use.action == PhoneAction::camera ||
+        use.action == PhoneAction::goHome)
         open_ = live_ = false;
     return use;
 }
