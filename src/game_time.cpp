@@ -43,6 +43,7 @@ uintptr_t imageBase{};
 bool created{};
 std::atomic<bool> hooked{};
 std::atomic<float> wanted{1};
+std::atomic<void (*)()> afterUpdate{};
 // Kept by the game's thread, inside the hook, and by uninstall once no
 // update runs: the game's own values from the last update, what Spidy
 // changed after it, and Havok's step as the game had left it while the game
@@ -145,6 +146,8 @@ void __fastcall update(uintptr_t system) {
         slowedUpdates.fetch_add(1, std::memory_order_relaxed);
     restored.store(!changed, std::memory_order_release);
     updates.fetch_add(1, std::memory_order_release);
+    if (const auto call = afterUpdate.load(std::memory_order_acquire))
+        call();
 }
 } // namespace
 
@@ -169,6 +172,9 @@ uint32_t game_time::install(uintptr_t base) {
         return 9840 + status;
     hooked = true;
     return 0;
+}
+void game_time::onUpdate(void (*call)()) {
+    afterUpdate.store(call, std::memory_order_release);
 }
 void game_time::slow(float scale) {
     wanted.store(std::isfinite(scale) ? std::clamp(scale, .05f, 1.f) : 1.f, std::memory_order_relaxed);

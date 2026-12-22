@@ -60,7 +60,9 @@
 #include "spidy/frame_stats.hpp"
 #include "spidy/seated.hpp"
 #include "spidy/slow_motion.hpp"
+#include "spidy/game_extras.hpp"
 #include "spidy/hang.hpp"
+#include "spidy/unmask.hpp"
 #include "spidy/steady_hud.hpp"
 #include "spidy/throw_aim.hpp"
 #include "spidy/vr_settings.hpp"
@@ -843,6 +845,8 @@ DWORD WINAPI run(void*) {
         uint64_t steamRetryMs{};
         // Slow motion slows the game's own time (game_time).
         const uint32_t timeCode = game_time::install(config.base);
+        if (!timeCode)
+            game_extras::install(config.base);
         if (timeCode) {
             const auto text =
                 "No slow motion: the game's time could not be hooked (" + std::to_string(timeCode) + ")";
@@ -1477,6 +1481,8 @@ DWORD WINAPI run(void*) {
         slowTuning.unlimited = true;
         SlowMotion slowMotion(slowTuning);
         Hang hang; // upside down on a web (hang.hpp)
+        Unmask unmask;
+        game_extras::Done extrasBefore;
         // And the moments it slows by itself (a finisher, a called blow, a
         // thug pulled in the air, a perfect dodge).
         SlowMoments moments;
@@ -2034,6 +2040,34 @@ DWORD WINAPI run(void*) {
                             game_prompts::note("both hands at the chest, both triggers -> the game's L3 + R3 (its suit "
                                                "power)");
                         }
+                    }
+                    // UNMASK: both grips at the face, pulled up: the Empire State
+                    // shirt; down: the suit again. On his feet and out of a fight.
+                    {
+                        const float squeezes[2]{frame.hands[0].squeeze, frame.hands[1].squeeze};
+                        const bool calm = gesturesPlay && !fightLately && !swingState.webs[0].attached &&
+                                          !swingState.webs[1].attached && !grabPhases[0] && !grabPhases[1] &&
+                                          !phone.open();
+                        const auto pulled = unmask.update(calm, frame.head, grips, gripsTracked, squeezes);
+                        for (unsigned i = 0; i < 2; ++i)
+                            if (unmask.hands() & (1u << i))
+                                (values.triggerWebs ? controller.hands[i].trigger : controller.hands[i].squeeze) = 0;
+                        if (pulled == Unmask::Event::taken) {
+                            runtime.haptic(0, .5f, .06f);
+                            runtime.haptic(1, .5f, .06f);
+                        } else if (pulled != Unmask::Event::none) {
+                            const bool asked =
+                                game_extras::wear(player.record, pulled == Unmask::Event::off);
+                            runtime.haptic(0, asked ? 1.f : .2f, .14f);
+                            runtime.haptic(1, asked ? 1.f : .2f, .14f);
+                        }
+                        // The game did it: the outfit on, a weapon out of a hand.
+                        const auto done = game_extras::done();
+                        if (done.outfits != extrasBefore.outfits || done.weapons != extrasBefore.weapons) {
+                            runtime.haptic(0, .8f, .1f);
+                            runtime.haptic(1, .8f, .1f);
+                        }
+                        extrasBefore = done;
                     }
                     // A grip squeezed at a back pocket draws the phone, and shoots
                     // no web until it is let go. Not with the phone out. In the pad
@@ -6507,6 +6541,7 @@ DWORD WINAPI run(void*) {
     // The game's own time back, and no blow still sounding. The ticket's
     // guard stays for as long as the game runs: it is what keeps a quit to
     // the main menu after VR from closing the game.
+    game_extras::uninstall();
     game_time::uninstall();
     PlaySoundW(nullptr, nullptr, 0);
     voice_pool::close();
@@ -6617,6 +6652,7 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyXrStart(void* input) {
         limbs::Calls calls;
         calls.joints = &native_body::limbJoints;
         calls.hold = &native_body::limbHolds;
+        calls.disarm = &game_extras::disarm;
         grabLimbs(&calls);
     }
     sampleTie = reinterpret_cast<BridgeCall>(GetProcAddress(rays, "SpidyTieSample"));

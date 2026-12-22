@@ -1,0 +1,391 @@
+// The hero's outfit and enemies' weapons (game_extras.hpp).
+#include "spidy/game_extras.hpp"
+#include "spidy/game_fp.hpp"
+#include "spidy/game_time.hpp"
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <iterator>
+#include <windows.h>
+using namespace spidy;
+
+namespace {
+struct Check {
+    uintptr_t rva;
+    unsigned char bytes[16];
+};
+constexpr uintptr_t systemRva = 0x7c34d98, configRva = 0x1f5de20, preloadRva = 0x1f5f2f0, giveRva = 0x1f5e2c0,
+                    findInTableRva = 0x16799a0, findInListRva = 0x167ab40, dropRva = 0x5bb3d0, componentRva = 0x16798f0, slotRva = 0x2176d80,
+                    entryRva = 0x2176da0, itemCountRva = 0x1f561c0, inventoryType = 0x7c34b40,
+                    wornVtable = 0x38e5080,
+                    dropHelperType = 0x6d00190;
+const Check outfitChecks[] = {
+    {0x1f5e100, {0x48, 0x8b, 0x05, 0x91, 0x6c, 0xcd, 0x05, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc}},
+    {configRva, {0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0x01, 0x48, 0x8b, 0xda, 0xff, 0x50, 0x78, 0x84}},
+    {preloadRva, {0x40, 0x53, 0x55, 0x57, 0x41, 0x55, 0x48, 0x83, 0xec, 0x28, 0x48, 0x8b, 0xda, 0x48, 0x8b, 0xf9}},
+    {giveRva, {0x48, 0x85, 0xd2, 0x0f, 0x84, 0xec, 0x05, 0x00, 0x00, 0x44, 0x89, 0x4c, 0x24, 0x20, 0x4c, 0x89}},
+};
+// What tells the suit he wears; without them the last one known is gone back to.
+const Check wornChecks[] = {
+    {componentRva, {0x8b, 0x11, 0x8b, 0xca, 0xc1, 0xe9, 0x14, 0x85, 0xc9, 0x74, 0x24, 0x81, 0xe2, 0xff, 0xff, 0x0f}},
+    {slotRva, {0x8b, 0xc2, 0x48, 0x8d, 0x14, 0xc0, 0x48, 0x8b, 0x41, 0x38, 0x48, 0x8d, 0x04, 0xd0, 0xc3, 0xcc}},
+    {entryRva, {0x8b, 0xc2, 0x48, 0x6b, 0xc0, 0x70, 0x48, 0x03, 0x41, 0x38, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc}},
+    {itemCountRva, {0x40, 0x53, 0x55, 0x57, 0x48, 0x83, 0xec, 0x70, 0x48, 0x8b, 0x01, 0x4c, 0x8b, 0xc2, 0x48, 0x8d}},
+    {findInTableRva, {0x44, 0x0f, 0xb7, 0x49, 0x08, 0x4c, 0x8b, 0xc2, 0x4c, 0x8b, 0x11, 0x41, 0xff, 0xc9, 0x49, 0xc1}},
+    {findInListRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xda, 0x48, 0x8b, 0xf9}},
+};
+const Check weaponChecks[] = {
+    {dropRva, {0x40, 0x53, 0x56, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57, 0x48, 0x81, 0xec, 0x80, 0x00, 0x00, 0x00}},
+    {findInTableRva, {0x44, 0x0f, 0xb7, 0x49, 0x08, 0x4c, 0x8b, 0xc2, 0x4c, 0x8b, 0x11, 0x41, 0xff, 0xc9, 0x49, 0xc1}},
+    {findInListRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xda, 0x48, 0x8b, 0xf9}},
+};
+// The suits' loadouts: configs/masteritemloadoutlist/itemloadout_<name>.config.
+const char* const suits[] = {
+    "spiderman_upgraded", "spiderman1", "spiderman_classic", "spiderman_classic_damaged",
+    "spiderman_classic_lightdamaged", "spiderman_2099", "spiderman_2099white", "spiderman_adi", "spiderman_aikman",
+    "spiderman_amazingsuit", "spiderman_antiock", "spiderman_antiock_damaged", "spiderman_arachnidridersuit",
+    "spiderman_bagman", "spiderman_cyborg", "spiderman_electroproof", "spiderman_fearitself", "spiderman_ffhstealth",
+    "spiderman_final", "spiderman_futurefoundation", "spiderman_i20rthirdsuit", "spiderman_ironspider",
+    "spiderman_iw", "spiderman_makeshift", "spiderman_mcu", "spiderman_mk1", "spiderman_mk2", "spiderman_mkiii",
+    "spiderman_mkiv", "spiderman_mystery", "spiderman_negativezone", "spiderman_noir", "spiderman_punk",
+    "spiderman_resilient", "spiderman_scarlet", "spiderman_scarlet2", "spiderman_secretwar", "spiderman_seminude",
+    "spiderman_spiderclan", "spiderman_spidercop", "spiderman_spiderverse", "spiderman_spirit", "spiderman_stealth",
+    "spiderman_suit_nwh", "spiderman_suit_nwhblack", "spiderman_uk", "spiderman_vintage", "spiderman_webbed",
+    "spiderman_wrestler", "spidermanblack",
+};
+constexpr const char* civilianSuit = "spiderman_casual";
+constexpr size_t pathSize = 120;
+using ConfigOf = uintptr_t(__fastcall*)(uintptr_t system, uint64_t id);
+using Preload = void(__fastcall*)(uintptr_t system, const char* path);
+using Give = void(__fastcall*)(uintptr_t system, uint64_t actor, uintptr_t config, uint32_t flags);
+using Component = uintptr_t(__fastcall*)(const uint32_t* handle);
+using Part = uintptr_t(__fastcall*)(uintptr_t of, uint32_t index);
+using Count = int(__fastcall*)(uintptr_t inventory, uint64_t id);
+using Find = uintptr_t(__fastcall*)(uintptr_t list, uintptr_t type);
+using Drop = void(__fastcall*)(uintptr_t helper, const float* velocity, bool notify);
+
+uintptr_t base{};
+std::atomic<bool> outfits{}, weapons{};
+bool wornKnown{};
+std::atomic<uint64_t> hero{};
+std::atomic<uint32_t> weaponsOut{}, outfitsOn{};
+// What is asked: an outfit (1 civilian, 2 the suit), and weapons to drop.
+std::atomic<uint32_t> wanted{};
+SRWLOCK dropLock = SRWLOCK_INIT;
+struct Ask {
+    uint64_t record{};
+    Vec3 velocity{};
+};
+Ask asks[4]{};
+// The main thread's own.
+char suitBefore[64]{}; // the suit to go back to
+struct Change {
+    char path[pathSize]{};
+    char name[64]{};
+    uint64_t id{};
+    uint64_t since{};
+    bool on{};
+} change;
+constexpr uint64_t settleMs = 350, giveUpMs = 6000;
+
+uint64_t idOf(const char* path) {
+    constexpr uint64_t poly = 0xC96C5795D7870F42ull;
+    uint64_t c = poly;
+    for (; *path; ++path) {
+        c ^= static_cast<unsigned char>(*path);
+        for (int k = 0; k < 8; ++k)
+            c = c & 1 ? (c >> 1) ^ poly : c >> 1;
+    }
+    return (c >> 2) | 0x8000000000000000ull;
+}
+void pathOf(const char* name, char (&out)[pathSize]) {
+    std::snprintf(out, sizeof(out), "configs/masteritemloadoutlist/itemloadout_%s.config", name);
+}
+bool same(const Check& c) {
+    __try {
+        return std::memcmp(reinterpret_cast<const void*>(base + c.rva), c.bytes, sizeof(c.bytes)) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+bool read(uintptr_t at, void* out, size_t n) {
+    __try {
+        if (at < 0x10000)
+            return false;
+        std::memcpy(out, reinterpret_cast<const void*>(at), n);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+uintptr_t loadoutSystem() {
+    uintptr_t system{}, table{}, give{};
+    return read(base + systemRva, &system, sizeof(system)) && system && read(system, &table, sizeof(table)) &&
+                   read(table + 0x88, &give, sizeof(give)) && give == base + giveRva
+               ? system
+               : 0;
+}
+uintptr_t configOf(uintptr_t system, uint64_t id) {
+    __try {
+        return reinterpret_cast<ConfigOf>(base + configRva)(system, id);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+bool preload(uintptr_t system, const char* path) {
+    __try {
+        reinterpret_cast<Preload>(base + preloadRva)(system, path);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+bool give(uintptr_t system, uint64_t actor, uintptr_t config) {
+    __try {
+        reinterpret_cast<Give>(base + giveRva)(system, actor, config, 0);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+uintptr_t componentOf(uint64_t record, uintptr_t type) {
+    uint16_t tabled{};
+    std::memcpy(&tabled, reinterpret_cast<const void*>(record + 0x88), sizeof(tabled));
+    return tabled ? reinterpret_cast<Find>(base + findInTableRva)(record + 0x80, base + type)
+                  : reinterpret_cast<Find>(base + findInListRva)(record + 0x58, base + type);
+}
+// The hero's worn vanity items (SunsetVanityEquippedInventory): one of the
+// nine inventories his ItemInventoryManager has the handles of (1f5c1d0).
+uintptr_t wornInventory(uint64_t record) {
+    __try {
+        const auto manager = componentOf(record, inventoryType);
+        for (uint32_t i = 0; manager && i < 9; ++i) {
+            const auto found =
+                reinterpret_cast<Component>(base + componentRva)(reinterpret_cast<const uint32_t*>(manager + 0x108) + i);
+            uintptr_t table{};
+            if (found && read(found, &table, sizeof(table)) && table == base + wornVtable)
+                return found;
+        }
+        return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+// How well what he wears fits a loadout: its items he wears count, then the
+// ones he does not count against it. 0: he wears none of it.
+int fits(uintptr_t worn, uintptr_t config) {
+    __try {
+        int n = 0, missing = 0;
+        uint32_t parts{};
+        std::memcpy(&parts, reinterpret_cast<const void*>(config + 0x40), sizeof(parts));
+        for (uint32_t i = 0; i < parts && i < 32; ++i) {
+            const auto part = reinterpret_cast<Part>(base + slotRva)(config, i);
+            uint32_t entries{};
+            std::memcpy(&entries, reinterpret_cast<const void*>(part + 0x40), sizeof(entries));
+            for (uint32_t k = 0; k < entries && k < 32; ++k) {
+                const auto entry = reinterpret_cast<Part>(base + entryRva)(part, k);
+                uint64_t id{};
+                std::memcpy(&id, reinterpret_cast<const void*>(entry + 0x2c), sizeof(id));
+                if (!id)
+                    continue;
+                if (reinterpret_cast<Count>(base + itemCountRva)(worn, id) <= 0)
+                    ++missing;
+                else
+                    ++n;
+            }
+        }
+        return n ? std::max(n * 100 - missing, 1) : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+// The loadout he wears, by its fit; null when he wears nothing of any.
+const char* wearing(uintptr_t system, uint64_t record) {
+    if (!wornKnown)
+        return nullptr;
+    const auto worn = wornInventory(record);
+    const char* best{};
+    int most{}, loaded{};
+    const auto look = [&](const char* name) {
+        char path[pathSize];
+        pathOf(name, path);
+        const auto config = configOf(system, idOf(path));
+        loaded += config != 0;
+        const int n = worn && config ? fits(worn, config) : 0;
+        if (n > most) {
+            most = n;
+            best = name;
+        }
+    };
+    for (const char* name : suits)
+        look(name);
+    look(civilianSuit); // last: a tie is a suit's
+    char line[160];
+    std::snprintf(line, sizeof(line), "outfit: he wears %s (fit %d; %d loadouts there, worn items %s)",
+                  best ? best : "none known", most, loaded, worn ? "found" : "not found");
+    game_fp::note(line);
+    return best;
+}
+// The suit to go back to is kept beside Spidy's own settings, for a game
+// saved and left in the shirt.
+void keepSuit(bool save) {
+    char folder[MAX_PATH]{};
+    const DWORD n = GetEnvironmentVariableA("APPDATA", folder, MAX_PATH);
+    if (!n || n >= MAX_PATH)
+        return;
+    char path[MAX_PATH + 32];
+    std::snprintf(path, sizeof(path), "%s\\Spidy\\suit_before.txt", folder);
+    const HANDLE file = CreateFileA(path, save ? GENERIC_WRITE : GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                    save ? CREATE_ALWAYS : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return;
+    DWORD size{};
+    if (save) {
+        WriteFile(file, suitBefore, static_cast<DWORD>(std::strlen(suitBefore)), &size, nullptr);
+    } else {
+        char text[sizeof(suitBefore)]{};
+        ReadFile(file, text, sizeof(text) - 1, &size, nullptr);
+        // Only a name this module knows.
+        for (const char* name : suits)
+            if (!std::strcmp(name, text))
+                std::snprintf(suitBefore, sizeof(suitBefore), "%s", name);
+    }
+    CloseHandle(file);
+}
+void stepOutfit() {
+    char line[160];
+    if (const uint32_t ask = wanted.exchange(0); ask && !change.on) {
+        const auto system = loadoutSystem();
+        const auto record = hero.load(std::memory_order_relaxed);
+        const bool civilian = ask == 1;
+        const char* now = system && record ? wearing(system, record) : nullptr;
+        const bool inShirt = now && !std::strcmp(now, civilianSuit);
+        // Already so: down with the suit on, or up in the shirt.
+        if (system && !(now && inShirt == civilian)) {
+            if (civilian && now) {
+                std::snprintf(suitBefore, sizeof(suitBefore), "%s", now);
+                keepSuit(true);
+            }
+            if (!civilian && !suitBefore[0])
+                keepSuit(false);
+            change = {};
+            std::snprintf(change.name, sizeof(change.name), "%s",
+                          civilian        ? civilianSuit
+                          : suitBefore[0] ? suitBefore
+                                          : suits[0]);
+            pathOf(change.name, change.path);
+            change.id = idOf(change.path);
+            change.since = GetTickCount64();
+            change.on = preload(system, change.path);
+        }
+        if (!system)
+            game_fp::note("outfit: the game's loadouts could not be asked");
+    }
+    if (!change.on)
+        return;
+    const auto now = GetTickCount64();
+    if (now - change.since < settleMs)
+        return;
+    const auto system = loadoutSystem();
+    const auto actor = hero.load(std::memory_order_relaxed);
+    const auto config = system ? configOf(system, change.id) : 0;
+    if (!config || !actor) {
+        if (now - change.since > giveUpMs) {
+            change.on = false;
+            std::snprintf(line, sizeof(line), "outfit: %s never loaded", change.name);
+            game_fp::note(line);
+        }
+        return;
+    }
+    change.on = false;
+    const bool worn = give(system, actor, config);
+    if (worn)
+        outfitsOn.fetch_add(1);
+    else
+        outfits = false; // not again this session
+    std::snprintf(line, sizeof(line), "outfit: %s %s", change.name, worn ? "put on" : "failed; off for this session");
+    game_fp::note(line);
+}
+// 1 a weapon came out, 0 he holds none, -1 it failed.
+int dropOf(uint64_t record, const float* velocity) {
+    __try {
+        const auto helper = componentOf(record, dropHelperType);
+        if (!helper)
+            return 0;
+        uint32_t weapon{};
+        std::memcpy(&weapon, reinterpret_cast<const void*>(helper + 0x48), sizeof(weapon));
+        // Its flag at +0x4d: dropped already.
+        if (!weapon || *reinterpret_cast<const uint8_t*>(helper + 0x4d))
+            return 0;
+        reinterpret_cast<Drop>(base + dropRva)(helper, velocity, false);
+        return *reinterpret_cast<const uint8_t*>(helper + 0x4d) != 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+void stepWeapons() {
+    Ask mine[std::size(asks)]{};
+    AcquireSRWLockExclusive(&dropLock);
+    std::copy(std::begin(asks), std::end(asks), std::begin(mine));
+    for (auto& a : asks)
+        a = {};
+    ReleaseSRWLockExclusive(&dropLock);
+    for (const auto& a : mine) {
+        if (!a.record)
+            continue;
+        const float velocity[4]{a.velocity.x, a.velocity.y, a.velocity.z, 0};
+        const int out = dropOf(a.record, velocity);
+        if (out > 0)
+            weaponsOut.fetch_add(1);
+        if (out < 0)
+            weapons = false; // not again this session
+        game_fp::note(out > 0   ? "weapon: pulled out of an enemy's hand"
+                      : out < 0 ? "weapon: the game's drop failed; off for this session"
+                                : "weapon: that enemy held none the game drops");
+    }
+}
+void onUpdate() {
+    if (outfits.load(std::memory_order_relaxed))
+        stepOutfit();
+    if (weapons.load(std::memory_order_relaxed))
+        stepWeapons();
+}
+} // namespace
+
+void game_extras::install(uintptr_t gameBase) {
+    base = gameBase;
+    outfits = std::all_of(std::begin(outfitChecks), std::end(outfitChecks), same);
+    weapons = std::all_of(std::begin(weaponChecks), std::end(weaponChecks), same);
+    wornKnown = std::all_of(std::begin(wornChecks), std::end(wornChecks), same);
+    game_time::onUpdate(&onUpdate);
+    char line[120];
+    std::snprintf(line, sizeof(line), "extras: outfits %s, weapons %s", outfits ? "ready" : "not this game version",
+                  weapons ? "ready" : "not this game version");
+    game_fp::note(line);
+}
+void game_extras::uninstall() {
+    game_time::onUpdate(nullptr);
+    outfits = weapons = false;
+}
+bool game_extras::wear(uint64_t heroRecord, bool civilian) {
+    if (!outfits || !heroRecord)
+        return false;
+    hero = heroRecord;
+    wanted = civilian ? 1u : 2u;
+    return true;
+}
+void game_extras::disarm(uint64_t record, Vec3 velocity) {
+    if (!weapons || !record || !finite(velocity))
+        return;
+    AcquireSRWLockExclusive(&dropLock);
+    for (auto& a : asks)
+        if (!a.record || a.record == record) {
+            a = {record, limited(velocity, 8)};
+            break;
+        }
+    ReleaseSRWLockExclusive(&dropLock);
+}
+game_extras::Done game_extras::done() {
+    return {weaponsOut.load(), outfitsOn.load()};
+}

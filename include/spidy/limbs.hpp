@@ -287,6 +287,35 @@ struct Calls {
     bool (*joints)(std::uint64_t address, Joints* out){};
     // Every enemy held or thrown now, up to `most`; again each step, or they let go.
     void (*hold)(const Hold* holds, std::uint32_t count){};
+    // The weapon out of his hands, flying at `velocity` (game_extras).
+    void (*disarm)(std::uint64_t record, Vec3 velocity){};
 };
 constexpr std::uint32_t most = 4;
+// A weapon comes out of the hand of an arm the player pulls: this far from
+// where he took hold of it, at this speed.
+class Wrench {
+  public:
+    static constexpr float distance = .18f, speed = 1.1f;
+    // Each step: whether that hand has an arm, and where it is from the
+    // player's body and how fast. True once a hold.
+    bool update(bool arm, Vec3 hand, Vec3 velocity) {
+        if (!arm || !finite(hand)) {
+            armed_ = false;
+            return false;
+        }
+        if (!armed_) {
+            armed_ = ready_ = true;
+            from_ = hand;
+            return false;
+        }
+        if (!ready_ || length(hand - from_) < distance || length(velocity) < speed)
+            return false;
+        ready_ = false;
+        return true;
+    }
+
+  private:
+    bool armed_{}, ready_{};
+    Vec3 from_{};
+};
 } // namespace spidy::limbs

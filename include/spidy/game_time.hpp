@@ -28,6 +28,8 @@ uint32_t install(uintptr_t base);
 // Spidy's time scale from the next update on: 0.05-1 of real time, 1 the
 // game's own.
 void slow(float scale);
+// Called on the game's main thread after each update of its time; none: null.
+void onUpdate(void (*call)());
 // Puts the game's own time back and unhooks. An update puts it back within
 // `waitMs`; without one (a paused game runs none) this does it itself.
 void uninstall(unsigned waitMs = 250);

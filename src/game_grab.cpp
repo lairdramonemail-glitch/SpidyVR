@@ -276,6 +276,8 @@ const Candidate* nearest(Vec3 origin, Vec3 direction, float distance, float cone
 // The skeletons, from the module that poses them (game_grab::limbs); none
 // before it says: enemies are held whole then.
 limbs::Calls limbCalls{};
+limbs::Wrench wrenches[2];
+Vec3 wristBefore[2]{};
 struct Bones {
     limbs::Joints joints;
     limbs::Place place;
@@ -1744,6 +1746,16 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
                 holds[n++] = h;
         }
         limbCalls.hold(holds, n);
+    }
+    // An arm wrenched: what its hand holds comes out, the way it was pulled.
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto& g = core.grabs()[i];
+        const bool arm = g.phase != GrabPhase::None && g.byHand && (g.limb == limbs::leftArm || g.limb == limbs::rightArm);
+        const Vec3 hand = g.wrist - heroBody.position;
+        const Vec3 moving = arm ? (hand - wristBefore[i]) / dt : Vec3{};
+        wristBefore[i] = hand;
+        if (wrenches[i].update(arm, hand, moving) && limbCalls.disarm)
+            limbCalls.disarm(g.target, moving * .8f + Vec3{0, 1, 0});
     }
     // Forget targets nothing acts on any longer, nor a web trails, nor flies
     // where it may strike something.

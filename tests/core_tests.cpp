@@ -83,6 +83,7 @@
 #include "spidy/diag_log.hpp"
 #include "spidy/hang.hpp"
 #include "spidy/limbs.hpp"
+#include "spidy/unmask.hpp"
 #include "spidy/ground_state.hpp"
 // Stand-ins for the game's classes, by the names the target scan's rules look
 // for: MSVC lays out their type information as it did the game's.
@@ -14727,6 +14728,26 @@ int main() {
         for(int i=0;i<900;++i)settle(g,t,world,player,in,dt,90);
         const float span=length(t.items[0].position+Vec3{0,.5f,0}-g.grabs()[0].limbAt);
         check(g.grabs()[0].byHand&&span>.5f&&span<.6f,"he does not hang at arm's length");
+    });
+    test("unmask: both grips at the face, up takes it off, down puts it on, once a hold", [] {
+        Unmask u;Pose head{{0,1.7f,0},{}};Pose g[2]{{{-.08f,1.62f,-.08f},{}},{{.08f,1.62f,-.08f},{}}};bool t[2]{true,true};float s[2]{};
+        using E=Unmask::Event;const auto up=[&](float dy){g[0].position.y+=dy;g[1].position.y+=dy;return u.update(true,head,g,t,s);};
+        check(up(0)==E::none&&!u.hands(),"open hands took hold");
+        s[0]=1;up(0);s[1]=1;check(up(0)==E::taken&&u.hands()==3,"the mask was not taken");
+        E last=E::none;for(int i=0;i<20;++i)if(const auto e=up(.01f);e!=E::none){check(last==E::none,"twice");last=e;}
+        check(last==E::off&&u.hands()==3,"up did not take it off, or freed the grips early");
+        for(int i=0;i<40;++i)check(up(-.01f)==E::none,"one hold did it twice");
+        s[0]=s[1]=0;up(.2f);check(!u.hands(),"the grips were kept");
+        g[0].position.y=g[1].position.y=1.62f;s[0]=s[1]=1;check(up(0)==E::taken,"not taken again");
+        last=E::none;for(int i=0;i<20;++i)if(const auto e=up(-.01f);e!=E::none)last=e;check(last==E::on,"down did not put it on");
+        s[0]=s[1]=0;up(0);g[0].position={-.4f,1.2f,-.4f};g[1].position={.4f,1.2f,-.4f};s[0]=s[1]=1;
+        check(up(0)==E::none&&!u.hands(),"hands away from the face lost their webs");
+    });
+    test("a weapon is wrenched out by a pull, not by a still hand, once a hold", [] {
+        limbs::Wrench w;check(!w.update(true,{0,0,0},{9,0,0}),"on taking hold");
+        check(!w.update(true,{.3f,0,0},{.2f,0,0}),"a slow hand");check(!w.update(true,{.05f,0,0},{3,0,0}),"too near");
+        check(w.update(true,{.25f,0,0},{2,0,0})&&!w.update(true,{.4f,0,0},{2,0,0}),"not once");
+        w.update(false,{},{});w.update(true,{1,0,0},{});check(w.update(true,{1.3f,0,0},{2,0,0}),"not again on a new hold");
     });
     test("hang: B taps over and back, held it stays upright, and it ends with the web", [] {
         Hang h;HangInput in;in.seconds=1.f/90;in.playing=in.web=true;in.anchor={0,20,0};in.body={1,5,0};
