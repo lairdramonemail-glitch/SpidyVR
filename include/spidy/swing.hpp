@@ -285,6 +285,13 @@ struct Input {
     // Peter, out of the suit: no web comes of a grip, to swing from or to pull
     // with; hands still climb and grab.
     bool civilian{};
+    // LOCK (the player, December 22: "press b to basically let that hand that
+    // has the enemy or ped lock him in place so that I can swing with the
+    // person without having to hold grab the whole time"): B, while held.
+    bool lock{};
+    // PIN (the player, December 22: "short tap X to lock to target, once
+    // locked you can lunge from a distance"): X was tapped.
+    bool pin{};
     int climb{};
 };
 // The tracking space's orientation in the world (Rig::orientation): hand

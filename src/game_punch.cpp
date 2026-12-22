@@ -73,6 +73,7 @@ Vec3 headAt{};
 // The enemy his next punch goes to: the one a blow locked him onto, else the
 // one he looks at within a strike's reach (web_strike.hpp's Lock).
 Lock lock{LockConfig{}};
+Pin pin;
 // The enemies his blows landed on lately, each with where his chest was: one
 // of them out of hit points is a knockout, and the player's.
 struct Struck {
@@ -180,7 +181,7 @@ void publishStrikes(uint32_t status) {
     for (const auto& e : enemies)
         if (lock.target() && e.id == lock.target()) {
             tally.cueTarget = e.id;
-            tally.cueLocked = lock.locked();
+            tally.cueLocked = pin.target() == e.id ? 2u : lock.locked() ? 1u : 0u; // 2: by X
             tally.cuePoint = e.feet + Vec3{0, e.height * .72f, 0};
             tally.cueWay = static_cast<uint32_t>(cues.cue().way);
             tally.cueFinisher = cues.cue().finisher;
@@ -200,6 +201,7 @@ void resetFight() {
     flow.reset();
     cues.clear();
     lock.clear();
+    pin.clear();
     struckLately.clear();
     touched.clear();
     retaliations.clear();
@@ -832,7 +834,7 @@ Opened game_punch::update(float seconds, const Input& in, const Player& player, 
     enemies.clear();
     nearby.clear();
     const Vec3 chest = player.feet + Vec3{0, strike.config().chest, 0};
-    const float striking = strike.config().maxDistance + beyondReach;
+    const float striking = std::max(strike.config().maxDistance, in.pin || pin.target() ? Pin::reach : 0.f) + beyondReach;
     for (const auto& b : bots) {
         Vec3 feet{};
         // Nor a thug of a later wave, waiting unseen where he will appear,
@@ -868,6 +870,9 @@ Opened game_punch::update(float seconds, const Input& in, const Player& player, 
     for (const uint64_t held : player.holds)
         lock.take(held);
     lock.update(seconds, head, in.look, enemies);
+    const bool lunge = pin.update(seconds, in.pin, head, in.look, enemies);
+    if (pin.target())
+        lock.take(pin.target());
     knockouts(seconds);
     events.clear();
     punches.update(seconds, hands, inReach, events);
@@ -919,14 +924,25 @@ Opened game_punch::update(float seconds, const Input& in, const Player& player, 
     // With a look to mark by, a strike needs its mark: nobody marked, nobody
     // to fly to. (Without one, from an older headset module, the fist picks.)
     const bool looking = finite(in.look) && length(in.look) > .5f;
+    // PIN: he alone is flown at, from further off; by a punch, or by X.
+    const FightTarget* pinned{};
+    for (const auto& e : enemies)
+        if (pin.target() && e.id == pin.target())
+            pinned = &e;
+    if (pinned && wish.target == pinned->id)
+        wish.reach = Pin::reach;
     const std::span<const FightTarget> strikeable =
+        pinned ? std::span<const FightTarget>{pinned, 1} :
         !autoLunge || (looking && !wish.target) ? std::span<const FightTarget>{} : std::span<const FightTarget>{enemies};
     // Nor does the player's own flight become a dive at anyone while a hand
     // holds an enemy: he moves with the one he carries.
     const bool carrying = player.holds[0] || player.holds[1];
     const std::span<const FightTarget> diveable =
         carrying ? std::span<const FightTarget>{} : std::span<const FightTarget>{enemies};
-    if (const auto strikeOpened = strike.open(seconds, fists, head, player.feet, strikeable, world, wish)) {
+    auto strikeOpened = strike.open(seconds, fists, head, player.feet, strikeable, world, wish);
+    if (!strikeOpened && lunge && pinned)
+        strikeOpened = strike.launch(player.holds[1] ? 0 : 1, *pinned, head, player.feet, Pin::reach, world);
+    if (strikeOpened) {
         // The blow lands as the player arrives: not on the way, off a fist
         // the flight carries through him.
         punches.spend(strikeOpened->hand);

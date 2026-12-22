@@ -46,6 +46,7 @@
 #include "spidy/hand_pose.hpp"
 #include "spidy/impact_sound.hpp"
 #include "spidy/voice_pool.hpp"
+#include "spidy/auto_dodge.hpp"
 #include "spidy/game_allies.hpp"
 #include "spidy/native_eye_frame.hpp"
 #include "spidy/native_eye_gpu.hpp"
@@ -1230,6 +1231,10 @@ DWORD WINAPI run(void*) {
         // What each hand's web holds, when it caught a thug instead of a wall.
         game_grab::Data grabState;
         uint32_t grabPhases[2]{};
+        bool lockKey{}, lockTakes{}, cuePinned{};
+        float pinAsk{}; // PIN: X was tapped, told the swing for a moment
+        AutoDodge autoDodge;
+        bool autoDodgeSaid{};
         // The web tie: its webs, and the gesture's state and ties made before
         // this frame (a tick in both hands when it is ready, a pulse on a tie).
         game_grab::TieData tieState;
@@ -2442,12 +2447,30 @@ DWORD WINAPI run(void*) {
                     tumbleStepped = false;
                     rig.viewTurn(dodgeTumble.turn());
                     {
+                        // LOCK: B with somebody in a hand, or near on its web, is that
+                        // hand's: he stays in it with the grip let go of, or drops.
+                        const bool key = (frame.buttons & buttonB) != 0;
+                        if (key && !lockKey) {
+                            lockTakes = false;
+                            for (unsigned i = 0; i < 2; ++i)
+                                lockTakes = lockTakes ||
+                                            (grabPhases[i] &&
+                                             (grabState.hands[i].byHand ||
+                                              length(grabState.hands[i].end - motion.swing.hands[i].aim.position) < 2.6f));
+                            if (lockTakes) {
+                                runtime.haptic(0, .7f, .06f);
+                                runtime.haptic(1, .7f, .06f);
+                                game_fp::note("lock: B with somebody in hand");
+                            }
+                        }
+                        lockTakes = lockTakes && key;
+                        lockKey = key;
                         // HANG: B on a web that holds the player from overhead.
                         HangInput hanging;
                         hanging.seconds = frame.seconds;
                         hanging.playing = motion.active && !flatScreen && swingFresh && !padLayer.latched() &&
                                           !phone.open() && !gadgetWheel.open() && flipAir;
-                        hanging.button = (frame.buttons & buttonB) != 0;
+                        hanging.button = key && !lockTakes;
                         hanging.jump = frame.jump;
                         hanging.stickY = frame.hands[0].valid ? frame.hands[0].stickY : 0.f;
                         hanging.body = swingState.position;
@@ -2471,7 +2494,7 @@ DWORD WINAPI run(void*) {
                         offWall = wall ? 0.f : offWall + std::clamp(frame.seconds, 0.f, .1f);
                         if (offWall > .5f)
                             wallStand = false;
-                        const bool b = (frame.buttons & buttonB) != 0;
+                        const bool b = key && !lockTakes;
                         if (b && !wallStandKey && wall && !hang.on() && !phone.open() && !padLayer.latched()) {
                             wallStand = !wallStand;
                             runtime.haptic(0, .5f, .05f);
@@ -3065,7 +3088,13 @@ DWORD WINAPI run(void*) {
                             input.move = {};
                             input.jump = false;
                         }
-                        if (values.webLines && input.focused && (frame.buttons & buttonB) &&
+                        if (input.focused && pinAsk > 0) {
+                            input.asks |= 8192u;
+                            pinAsk -= std::clamp(frame.seconds, .001f, .1f);
+                        }
+                        if (input.focused && lockTakes)
+                            input.asks |= 4096u;
+                        if (values.webLines && input.focused && !lockTakes && (frame.buttons & buttonB) &&
                             !padLayer.latched() && !calibrationInput)
                             input.asks |= 32u;
                         // The click of the web tie and the web lines (WEB TIE, WEB LINES):
@@ -3374,9 +3403,8 @@ DWORD WINAPI run(void*) {
                             const int64_t displayAt = frame.predictedDisplayTime;
                             if (grabbing) {
                                 // Held in the hand itself (HAND GRAB) there is no web.
-                                if (held.byHand)
-                                    swingState.webs[i] = {};
-                                else
+                                // LOCK: with the grip free again its web is the swing's.
+                                if (!held.byHand)
                                     swingState.webs[i] = {1, 0, held.end, held.length, held.taut ? 1.f : 0.f};
                                 // Caught, yanked, at the hand: each its own pulse.
                                 const auto phase = static_cast<GrabPhase>(held.phase);
@@ -3770,6 +3798,12 @@ DWORD WINAPI run(void*) {
                             if (strikes.cueTarget != cueTarget || strikes.cueWay != cueWay || locked != cueLocked)
                                 cueSince = frame.predictedDisplayTime;
                             cueLocked = locked;
+                            if ((strikes.cueLocked == 2) != cuePinned) {
+                                cuePinned = strikes.cueLocked == 2;
+                                runtime.haptic(0, cuePinned ? .7f : .3f, .05f);
+                                runtime.haptic(1, cuePinned ? .7f : .3f, .05f);
+                                game_fp::note(cuePinned ? "pin: X has one" : "pin: off");
+                            }
                             if (strikes.cueWay && strikes.cueWay != cueWay) {
                                 runtime.haptic(0, .12f);
                                 runtime.haptic(1, .12f);
@@ -3782,7 +3816,7 @@ DWORD WINAPI run(void*) {
                             cue = {};
                             cueTarget = 0;
                             cueWay = 0;
-                            cueLocked = false;
+                            cueLocked = cuePinned = false;
                         }
                         // Spider-Sense (spider_sense.hpp): a mark for each attacker the
                         // game warned the player of, from the display time it showed.
@@ -4350,7 +4384,7 @@ DWORD WINAPI run(void*) {
                             // B is its B: the dodge, the way the stick points. Not
                             // while a web carries the player, nor while B skips the
                             // calibration.
-                            walk.dodge = (origins.play() & buttonB) && !calibrationInput &&
+                            walk.dodge = (origins.play() & buttonB) && !lockTakes && !calibrationInput &&
                                          !(values.handClimb && offWall < .5f); // there it turns him
                         } else if (steering && !layerOn && !calibrationInput && swingFresh &&
                                    swingState.owned &&
@@ -4849,6 +4883,29 @@ DWORD WINAPI run(void*) {
                                 walk.forward = dot(way, motion.walkForwardAxis);
                             }
                         }
+                        // AUTO DODGE: almost dead, he dodges a warned blow by himself.
+                        {
+                            std::array<NearBlow, 6> blows{};
+                            size_t count{};
+                            for (const auto& m : senseMarks)
+                                if (m.attacker && m.live && !m.brokenAt && count < blows.size())
+                                    blows[count++] = {m.head, m.left,
+                                                      static_cast<float>(static_cast<double>(frame.predictedDisplayTime - m.since) * 1e-9),
+                                                      m.timed};
+                            const auto before = autoDodge.dodges();
+                            if (autoDodge.update(frame.seconds, playing && !calibrationInput && !peter && !walk.dodge,
+                                                 heroHealth.fraction(), motion.headPose.position, {blows.data(), count})) {
+                                walk.dodge = true;
+                                walk.right = dot(autoDodge.way(), motion.walkRightAxis);
+                                walk.forward = dot(autoDodge.way(), motion.walkForwardAxis);
+                            }
+                            if (autoDodge.dodges() != before)
+                                game_fp::note("auto dodge: out of a blow's way");
+                            if (autoDodge.on() != autoDodgeSaid) {
+                                autoDodgeSaid = autoDodge.on();
+                                game_fp::note(autoDodgeSaid ? "auto dodge: on, he is almost dead" : "auto dodge: off");
+                            }
+                        }
                         // A perfect dodge: the game slows its own time within a
                         // moment of a B that went down with it at full speed.
                         if (walk.dodge && !dodging) {
@@ -4908,6 +4965,10 @@ DWORD WINAPI run(void*) {
                             const auto chosen =
                                 gadgetWheel.update(frame.seconds, x, offered && steering && !calibrationInput && !peter,
                                                    frame.hands[hand].grip.position, frame.head.position, places);
+                            if (chosen.tap && !peter) {
+                                pinAsk = .07f;
+                                runtime.haptic(hand, .2f);
+                            }
                             if (chosen.opened) {
                                 runtime.haptic(hand, .3f);
                                 feel(body_haptics::Kind::gadget, static_cast<int>(hand), .3f);
@@ -6417,7 +6478,7 @@ DWORD WINAPI run(void*) {
                                 appendBlock(translucent, view, viewer, pixelAngle, saved->uiStyle);
                             }
                         // The called blow's arrow, over its thug.
-                        if (combatVisuals && cue.left > 0) {
+                        if ((combatVisuals || (cuePinned && !bare)) && cue.left > 0) {
                             auto view = cue;
                             view.age = static_cast<float>(static_cast<double>(shown - cueSince) * 1e-9);
                             if (view.age >= 0)

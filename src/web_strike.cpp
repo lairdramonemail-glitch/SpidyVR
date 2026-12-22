@@ -171,7 +171,7 @@ std::optional<WebStrike::Opening> WebStrike::open(float seconds, const std::arra
                 continue;
             const Vec3 middle = t.middle();
             const float distance = length(middle - chest);
-            if (!(distance >= config_.minDistance && distance <= config_.maxDistance))
+            if (!(distance >= config_.minDistance && distance <= std::max(config_.maxDistance, t.id == wish.target ? wish.reach : 0.f)))
                 continue;
             const float pointing = dot(way, normalized(middle - f.position));
             // The marked enemy takes a fist thrown his way, or one swung the
@@ -214,6 +214,59 @@ std::optional<WebStrike::Opening> WebStrike::open(float seconds, const std::arra
     destination_ = stop(feet, *best->target);
     duration_ = std::max(config_.minSeconds, length(destination_ - feet) / config_.speed);
     return Opening{hand_, target_, best->distance, best->held, best->called};
+}
+std::optional<WebStrike::Opening> WebStrike::launch(int hand, const FightTarget& target, Vec3 head, Vec3 feet,
+                                                    float reach, const WorldQueries& world) {
+    if (hand < 0 || hand > 1 || phase_ == Phase::Flying || !finite(head) || !finite(feet) || !finite(target.feet))
+        return std::nullopt;
+    const Vec3 middle = target.middle(), chest = feet + Vec3{0, config_.chest, 0};
+    const float distance = length(middle - chest);
+    if (!(distance >= config_.minDistance && distance <= std::max(reach, config_.maxDistance)) ||
+        !inSight(world, head, middle))
+        return std::nullopt;
+    phase_ = Phase::Flying;
+    hand_ = hand;
+    target_ = target.id;
+    armed_[static_cast<size_t>(hand)] = false;
+    direction_ = normalized(middle - chest);
+    fistSpeed_ = config_.minSpeed;
+    elapsed_ = sinceStep_ = waited_ = 0;
+    destination_ = stop(feet, target);
+    duration_ = std::max(config_.minSeconds, length(destination_ - feet) / config_.speed);
+    return Opening{hand_, target_, distance, false, false};
+}
+bool Pin::update(float seconds, bool key, Vec3 head, Vec3 look, std::span<const FightTarget> enemies) {
+    const bool press = key && !key_;
+    key_ = key;
+    const bool sees = finite(head) && finite(look) && length(look) > .5f;
+    const Vec3 line = sees ? normalized(look) : Vec3{};
+    bool present{};
+    std::uint64_t best{};
+    float bestScore = -2;
+    for (const auto& e : enemies) {
+        const Vec3 to = e.middle() - head;
+        const float distance = length(to);
+        if (!(distance <= reach + 4))
+            continue;
+        present |= target_ && e.id == target_;
+        const float along = distance > .05f ? dot(to / distance, line) : 1.f;
+        // He has it on a near thing: a tap meant for him is his.
+        const float score = along - distance * .002f + (e.id == target_ ? .03f : 0.f);
+        if (sees && distance <= reach && along >= cone && score > bestScore) {
+            bestScore = score;
+            best = e.id;
+        }
+    }
+    gone_ = present ? 0 : gone_ + real(seconds);
+    if (target_ && gone_ > grace)
+        target_ = 0;
+    if (!press)
+        return false;
+    if (best && best == target_)
+        return true;
+    target_ = best;
+    gone_ = 0;
+    return false;
 }
 WebStrike::Step WebStrike::step(float seconds, Vec3 feet, bool grounded, const FightTarget* target) {
     const float dt = real(seconds);

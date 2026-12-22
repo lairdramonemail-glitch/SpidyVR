@@ -18,6 +18,7 @@
 #include "spidy/gadget_wheel.hpp"
 #include "spidy/allies.hpp"
 #include "spidy/home_decor.hpp"
+#include "spidy/auto_dodge.hpp"
 #include "spidy/home_spots.hpp"
 #include "spidy/phone.hpp"
 #include "spidy/reel_haptics.hpp"
@@ -14888,6 +14889,52 @@ int main() {
          std::vector<TargetCommand> out;
          for(int i=0;i<60;++i){in.hands[0].aim.position.y+=.05f;g.claim(1.f/90,in,world,t,player);g.step(1.f/90,world,t,out);}
          check(g.grabs()[0].phase==GrabPhase::None,"a jammed prop never slipped out");}
+    });
+    test("AUTO DODGE: only almost dead, only at a blow about to land, across its line, once each; PIN: X marks, lunges, moves on, lets go", [] {
+        AutoDodge d;NearBlow b{{0,1.6f,-2},.9f,.1f,true};const float dt=1.f/90;const Vec3 head{0,1.6f,0};
+        const auto run=[&](float hp,bool allowed,int n){int k=0;for(int i=0;i<n;++i)k+=d.update(dt,allowed,hp,head,{&b,1});return k;};
+        check(run(.2f,true,60)==0,"long before it lands");b.left=.3f;check(run(.6f,true,60)==0&&run(.2f,false,60)==0,"in good health, or where he may not");
+        check(run(.2f,true,60)>8&&d.dodges()==1&&std::abs(d.way().x)>.8f&&d.way().z>0,"no dodge, or into him");
+        check(run(.33f,true,60)>0&&d.on(),"off at the edge");check(run(.5f,true,60)==0&&!d.on()&&run(0,true,60)==0,"on for ever, or dead");
+        NearBlow none;(void)none;check(!d.update(dt,true,.1f,head,{}),"at nothing");
+        Pin p;std::vector<FightTarget> e{{1,{0,0,-15},1.8f,.4f},{2,{12,0,-9},1.8f,.4f}};const Vec3 ahead{0,0,-1},aside=normalized(Vec3{12,0,-9});
+        const auto tap=[&](Vec3 look){const bool l=p.update(dt,true,head,look,e);p.update(dt,true,head,look,e);p.update(dt,false,head,look,e);return l;};
+        check(!tap(ahead)&&p.target()==1,"not marked");for(int i=0;i<900;++i)p.update(dt,false,head,aside,e);check(p.target()==1,"lost by looking away");
+        check(tap(ahead)&&p.target()==1,"no lunge");check(!tap(aside)&&p.target()==2,"not moved on");check(!tap({0,0,1})&&!p.target(),"not let go");
+        tap(ahead);e.erase(e.begin());for(int i=0;i<200;++i)p.update(dt,false,head,ahead,e);check(!p.target(),"held on to one who is down");
+        TestWorld open;open.anchor={0,60,40};WebStrike s;const FightTarget far{1,{0,0,-15},1.8f,.4f};
+        const auto o=s.launch(1,far,head,{0,0,0},Pin::reach,open);check(o&&o->target==1&&s.phase()==WebStrike::Phase::Flying,"he does not fly");
+        Vec3 feet{};bool landed=false;for(int i=0;i<200&&!landed;++i){const auto st=s.step(dt,feet,false,&far);feet+=st.velocity*dt;landed=st.landed;}
+        check(landed&&length(feet-far.feet)<1.8f,"he does not arrive");
+        WebStrike t;check(!t.launch(1,{1,{0,0,-40},1.8f,.4f},head,{0,0,0},Pin::reach,open),"from anywhere");
+    });
+    test("LOCK: B keeps an enemy in the hand with the grip let go of, whose web is the swing's again; B lets him go", [] {
+        TestWorld world;world.anchor={0,20,-30};Body player{{0,1,0},{},true};GrabConfig on;on.handGrab=on.handGrabCharacters=true;
+        const float dt=1.f/90;std::vector<TargetCommand> out;
+        const auto run=[&](WebGrab& g,GrabTargets& t,Input& in,int n){Input seen;for(int i=0;i<n;++i){for(auto& h:in.hands)h.aim.position+=player.velocity*dt;player.position+=player.velocity*dt;
+            seen=g.claim(dt,in,world,t,player);out.clear();g.step(dt,world,t,out);t.apply(dt,out);}return seen;};
+        {GrabTargets t;t.add(7,{0,.95f,-.45f},80,.45f,TargetKind::Character);WebGrab g(on);auto in=forward();in.hands[0].aim.position={0,1.5f,-.4f};
+         run(g,t,in,5);check(g.grabs()[0].byHand,"not taken");
+         in.lock=true;run(g,t,in,4);in.lock=false;run(g,t,in,4);in.hands[0].grip=0;auto seen=run(g,t,in,30);
+         check(g.grabs()[0].byHand,"he fell with the grip let go of");
+         // Swinging along at 25 m/s, that hand's grip a web's again.
+         player.velocity={0,0,-25};in.hands[0].grip=1;seen=run(g,t,in,180);
+         check(g.grabs()[0].byHand&&seen.hands[0].grip==1&&length(t.items[0].position-in.hands[0].aim.position)<1.6f,"lost on the swing, or the grip is not free");
+         // Out of the headset's sight for a third of a second.
+         in.hands[0].tracked=false;run(g,t,in,30);in.hands[0].tracked=true;run(g,t,in,5);check(g.grabs()[0].byHand,"dropped behind the back");
+         in.lock=true;seen=run(g,t,in,1);check(g.grabs()[0].phase==GrabPhase::None&&seen.hands[0].grip==1,"B did not let go, or cut the web");
+         in.lock=false;seen=run(g,t,in,5);check(g.grabs()[0].phase==GrabPhase::None&&seen.hands[0].grip==1,"the grip took him again");player={{0,1,0},{},true};}
+        // Locked and unlocked with the grip held all along: as if never locked.
+        {GrabTargets t;t.add(7,{0,.95f,-.45f},80,.45f,TargetKind::Character);WebGrab g(on);auto in=forward();in.hands[0].aim.position={0,1.5f,-.4f};run(g,t,in,5);
+         for(int k=0;k<2;++k){in.lock=true;run(g,t,in,3);in.lock=false;run(g,t,in,3);}check(g.grabs()[0].byHand,"dropped from a closed hand");
+         in.hands[0].grip=0;run(g,t,in,2);check(g.grabs()[0].phase==GrabPhase::None,"still locked");}
+        // On a web near by he comes into the hand; far off he does not.
+        for(const float far:{2.f,9.f}){GrabTargets t;t.add(7,{0,1.5f,-far},80,.45f,TargetKind::Character);WebGrab g(on);auto in=forward();in.hands[0].aim.position={0,1.5f,0};run(g,t,in,3);
+            check(g.grabs()[0].phase==GrabPhase::Tethered,"no web on him");in.lock=true;run(g,t,in,3);in.lock=false;in.hands[0].grip=0;run(g,t,in,90);
+            check((g.grabs()[0].phase!=GrabPhase::None)==(far<3),"near or far");if(far<3)check(length(t.items[0].position-in.hands[0].aim.position)<1.2f,"at arm's length still");}
+        // He is gone: the hand is an ordinary one.
+        {GrabTargets t;t.add(7,{0,.95f,-.45f},80,.45f,TargetKind::Character);WebGrab g(on);auto in=forward();in.hands[0].aim.position={0,1.5f,-.4f};run(g,t,in,5);in.lock=true;run(g,t,in,3);in.lock=false;in.hands[0].grip=0;run(g,t,in,3);
+         t.items.clear();run(g,t,in,3);in.hands[0].grip=1;check(g.grabs()[0].phase==GrabPhase::None&&run(g,t,in,2).hands[0].grip==1,"the hand stayed locked");}
     });
     test("an enemy in the hand stays on his feet, is lifted, held for minutes and thrown", [] {
         TestWorld world;world.anchor={0,20,-30};Body player{{0,1,0},{},true};

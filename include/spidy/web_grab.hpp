@@ -141,6 +141,7 @@ struct GrabConfig {
     // into it, over seatSeconds at the most. One whose surface no ray finds
     // comes to seatBlind metres from its centre.
     float seatDig = .015f, seatSeconds = .8f, seatFirst = .12f, seatBlind = .2f;
+    float lockReach = 2.4f; // LOCK: how near one on a web is to come into the hand
     float handReach = .22f, handResponse = 30, handSlip = 1.2f, handSpin = 250;
     float gravity = 9.81f, fixedStep = 1.0f / 120.0f;
 };
@@ -283,11 +284,17 @@ class WebGrab {
         // The palm, what is held is held in it, and its velocity.
         Vec3 palm{}, palmVelocity{};
         Vec3 offset{};   // the held object's centre from the palm, in the hand's axes
+        // LOCK: what this hand has stays in it with the grip let go of (freed),
+        // and the grip is the swing's again.
+        bool locked{}, freed{};
         bool reaching{}; // squeezed near something: takes what it comes to
         // How long a thing taken has been coming into the palm; below 0: it is there.
         float seating = -1;
     };
     void end(int hand, GrabEventKind reason, Vec3 velocity = {});
+    // LOCK: holds what `hand` has; one on its web near by comes into the hand.
+    void lock(int hand, const TargetQueries&);
+    bool lockKey_{};
     void letGo(int hand, const TargetQueries&, const Body& player, bool otherReleasing);
     float holdLength(int hand) const;
     // The object within handReach of `hand`, if any: the nearest.

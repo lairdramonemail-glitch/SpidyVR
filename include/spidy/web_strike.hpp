@@ -75,6 +75,8 @@ struct StrikeWish {
     Vec3 called{};
     // With combat visuals off, an upward/downward swing needs no cue.
     bool freeDirections{};
+    // How far he may be when it is more than the strike's own (Pin).
+    float reach{};
 };
 struct WebStrikeConfig {
     // A strike opens with a fist at least this fast relative to the player
@@ -168,6 +170,9 @@ class WebStrike {
     std::optional<Opening> open(float seconds, const std::array<FightFist, 2>& fists, Vec3 head, Vec3 feet,
                                 std::span<const FightTarget> targets, const WorldQueries& world,
                                 const StrikeWish& wish = {});
+    // The same with no fist thrown: at this one, by `hand`.
+    std::optional<Opening> launch(int hand, const FightTarget& target, Vec3 head, Vec3 feet, float reach,
+                                  const WorldQueries& world);
     // Swings that would have opened a strike at another enemy than the
     // marked one, and opened none.
     std::uint64_t passedOver() const {
@@ -298,6 +303,27 @@ class Lock {
     std::uint64_t target_{};
     bool locked_{};
     float since_{}, away_{};
+};
+
+// PIN: the enemy X was tapped at stays the one, wherever the player looks,
+// until he is down or far off; X again at him is a lunge, at another moves
+// the pin, at nobody takes it off.
+class Pin {
+  public:
+    static constexpr float reach = 22, cone = .82f, grace = 1.2f;
+    // True: lunge at him now.
+    bool update(float seconds, bool key, Vec3 head, Vec3 look, std::span<const FightTarget> enemies);
+    std::uint64_t target() const {
+        return target_;
+    }
+    void clear() {
+        target_ = 0;
+    }
+
+  private:
+    std::uint64_t target_{};
+    float gone_{};
+    bool key_{};
 };
 
 struct FlowConfig {

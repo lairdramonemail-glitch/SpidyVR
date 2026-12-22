@@ -234,6 +234,27 @@ void WebGrab::end(int i, GrabEventKind reason, Vec3 velocity) {
     h.pullDistance = h.pullTime = h.obstructed = h.flight = h.stalled = 0;
     h.closest = std::numeric_limits<float>::infinity();
 }
+void WebGrab::lock(int i, const TargetQueries& targets) {
+    auto& g = grabs_[i];
+    auto& h = hands_[i];
+    if (!g.byHand) {
+        const auto target = targets.find(g.target);
+        if (!target || !finite(target->position) || length(target->position - h.palm) > config_.lockReach)
+            return;
+        // From its web into the hand, held whole: drawn in close by the steps.
+        g.phase = GrabPhase::Held;
+        g.byHand = true;
+        g.limb = 0;
+        g.end = target->position;
+        g.length = length(target->position - h.wrist);
+        anchorHand(i, target->position);
+        h.seating = g.kind == TargetKind::Character ? -1.f : 0.f;
+        h.reeling = h.yankUsed = h.launched = false;
+    }
+    h.locked = true;
+    h.freed = false;
+    h.owned = true;
+}
 void WebGrab::letGo(int i, const TargetQueries& targets, const Body& player, bool otherReleasing) {
     const auto& g = grabs_[i];
     const auto target = targets.find(g.target);
@@ -310,6 +331,7 @@ void WebGrab::releaseAll() {
         end(i, GrabEventKind::Lost);
         auto& h = hands_[i];
         h.sample = false;
+        h.locked = false;
         h.held = h.owned = true; // a grip already held is not a new shot
     }
 }
@@ -331,8 +353,23 @@ Input WebGrab::claim(float seconds, const Input& in, const WorldQueries& world, 
     // go of one target together throw it.
     std::array<bool, 2> releasing{};
     for (int i = 0; i < 2; ++i)
-        releasing[i] = seconds > 0 && grabs_[i].phase != GrabPhase::None && in.hands[i].tracked &&
+        releasing[i] = seconds > 0 && !hands_[i].locked && grabs_[i].phase != GrabPhase::None && in.hands[i].tracked &&
                        !(in.hands[i].grip > .35f);
+    // LOCK: B locks what a hand has; with all of it locked, lets it go.
+    const bool press = seconds > 0 && in.lock && !lockKey_;
+    if (seconds > 0)
+        lockKey_ = in.lock;
+    bool toLock = false;
+    for (int i = 0; i < 2 && seconds > 0; ++i) {
+        auto& h = hands_[i];
+        if (h.locked && grabs_[i].phase == GrabPhase::None) {
+            // It is gone: the grip is as it is.
+            h.locked = false;
+            h.owned = !h.freed;
+            h.held = in.hands[i].grip > .35f;
+        }
+        toLock = toLock || (press && grabs_[i].phase != GrabPhase::None && !h.locked);
+    }
     for (int i = 0; i < 2; ++i) {
         const auto& hand = in.hands[i];
         auto& h = hands_[i];
@@ -343,7 +380,12 @@ Input WebGrab::claim(float seconds, const Input& in, const WorldQueries& world, 
                                std::isfinite(in.trackingYaw) && std::isfinite(hand.trigger) &&
                                std::isfinite(hand.grip) && finite(forward) &&
                                std::abs(length(forward) - 1) < .1f;
-            if (!valid) {
+            if (!valid && h.locked) {
+                // Out of the headset's sight for a moment: along with the player.
+                h.palm += playerVelocity_ * seconds;
+                h.wrist += playerVelocity_ * seconds;
+                h.sample = false;
+            } else if (!valid) {
                 end(i, GrabEventKind::Lost);
                 h.sample = false;
                 h.held = h.owned = true; // require a full release before the next shot
@@ -364,6 +406,21 @@ Input WebGrab::claim(float seconds, const Input& in, const WorldQueries& world, 
                                      : Vec3{};
                 h.turn = palm.orientation;
                 h.heading = Quat::yaw(in.trackingYaw);
+                if (h.locked) {
+                    if (!(hand.grip > .35f))
+                        h.freed = true;
+                    if (press && !toLock) {
+                        h.locked = false;
+                        if (h.freed) {
+                            h.held = hand.grip > .35f; // a web of the swing's stays
+                            h.owned = false;
+                            letGo(i, targets, player, false);
+                        } // else the grip still has it
+                    }
+                    h.previous = hand.gripRelativeToHead;
+                    h.sample = true;
+                    continue;
+                }
                 const bool held = h.held ? hand.grip > .35f : hand.grip > .65f;
                 const bool shoot = held && !h.held;
                 h.held = held;
@@ -418,7 +475,9 @@ Input WebGrab::claim(float seconds, const Input& in, const WorldQueries& world, 
                         events_.push_back({GrabEventKind::Grab, i, target->id, .55f, {}});
                     }
                 }
-                if (g.phase != GrabPhase::None) {
+                if (press && g.phase != GrabPhase::None)
+                    lock(i, targets);
+                if (g.phase != GrabPhase::None && !h.locked) {
                     if (hand.trigger < .35f)
                         h.triggerReleased = true;
                     h.reeling = g.phase == GrabPhase::Tethered && h.triggerReleased && hand.trigger > .65f;
@@ -467,7 +526,8 @@ Input WebGrab::claim(float seconds, const Input& in, const WorldQueries& world, 
 Input WebGrab::forSwing(const Input& input) const {
     Input swing = input;
     for (int i = 0; i < 2; ++i)
-        if (hands_[i].owned || grabs_[i].phase != GrabPhase::None)
+        if (!(hands_[i].locked && hands_[i].freed) &&
+            (hands_[i].owned || grabs_[i].phase != GrabPhase::None))
             swing.hands[i].grip = swing.hands[i].trigger = 0;
     return swing;
 }
@@ -544,7 +604,8 @@ void WebGrab::step(float dt, const WorldQueries& world, const TargetQueries& tar
             // In the hand: it follows the place the hand holds it by, turning
             // with the wrist. The brake law, with gravity (which every law
             // adds) carried by the hand.
-            const float strength = config_.webForce / std::max(target->mass, 1.f);
+            const float strength =
+                config_.webForce / std::max(target->mass, 1.f) * (h.locked ? 3.f : 1.f); // LOCK: with him through a swing
             if (g.limb) {
                 Vec3 root{};
                 float reach{};
@@ -553,7 +614,7 @@ void WebGrab::step(float dt, const WorldQueries& world, const TargetQueries& tar
                     const Vec3 tip = h.palm + h.turn.rotate(h.offset);
                     g.limbAt = tip;
                     const float span = length(tip - root);
-                    if (span > reach + config_.characterSlip) {
+                    if (span > reach + config_.characterSlip * (h.locked ? 4.f : 1.f)) {
                         WebGrab::end(i, GrabEventKind::Lost);
                         continue;
                     }
@@ -590,9 +651,12 @@ void WebGrab::step(float dt, const WorldQueries& world, const TargetQueries& tar
             const bool character = g.kind == TargetKind::Character;
             if (h.seating >= 0)
                 seat(i, dt, p, world, targets);
+            // Locked from a web he comes in close, not at the length it had.
+            if (const float off = length(h.offset); h.locked && character && off > .8f)
+                h.offset = h.offset * std::max(.8f / off, 1 - 4 * dt);
             const Vec3 arm = holdFrame(i).rotate(h.offset);
             const Vec3 miss = h.palm + arm - p;
-            if (length(miss) > (character ? config_.characterSlip : config_.handSlip)) {
+            if (length(miss) > (character ? config_.characterSlip : config_.handSlip) * (h.locked ? 4.f : 1.f)) {
                 end(i, GrabEventKind::Lost);
                 continue;
             }
