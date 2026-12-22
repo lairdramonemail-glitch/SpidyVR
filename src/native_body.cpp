@@ -671,6 +671,115 @@ void guardPoseJob(float* out, uintptr_t job) {
         return; // a job is one skeleton
     }
 }
+// ---- enemies' limbs in the player's hands (limbs.hpp)
+// Which rig wrote the joints at an address lately: every pose job notes its
+// own, one slot by the address, and the grab asks only as a hand closes.
+struct PoseNote {
+    std::atomic<uintptr_t> out{}, rig{};
+};
+std::array<PoseNote, 1024> poseNotes;
+size_t noteOf(uintptr_t out) {
+    return (out >> 6 ^ out >> 14 ^ out >> 22) & 1023;
+}
+SRWLOCK limbLock = SRWLOCK_INIT;
+struct LimbRig {
+    uintptr_t rig{}, table{}, restTable{};
+    uint32_t count{};
+    uint64_t used{};
+    std::shared_ptr<const limbs::Rig> data;
+};
+std::array<LimbRig, 12> limbRigs; // under limbLock
+uint64_t limbRigUses{};
+struct LimbSlot {
+    limbs::Hold hold;
+    limbs::State state;
+    double held = -1e9, posed = -1e9; // when he was last held, and last posed
+};
+std::array<LimbSlot, limbs::most * 2> limbSlots; // under limbLock
+std::atomic<uint32_t> limbLive{};
+constexpr double limbLease = .2, limbFade = .6;
+std::shared_ptr<const limbs::Rig> limbRigOf(uintptr_t rig) {
+    uint16_t count{};
+    read(rig + 2, &count, sizeof(count));
+    const uintptr_t table = pointer(rig + 8), restTable = pointer(rig + 0x18);
+    AcquireSRWLockExclusive(&limbLock);
+    for (auto& g : limbRigs)
+        if (g.rig == rig && g.table == table && g.restTable == restTable && g.count == count) {
+            g.used = ++limbRigUses;
+            auto found = g.data;
+            ReleaseSRWLockExclusive(&limbLock);
+            return found;
+        }
+    ReleaseSRWLockExclusive(&limbLock);
+    RigData data;
+    std::shared_ptr<const limbs::Rig> made;
+    auto why = guard_pose::Why::shape;
+    bool legs{};
+    if (readRig(rig, data, 1024)) {
+        auto fresh = std::make_shared<limbs::Rig>();
+        why = limbs::prepare(*fresh, data.parent, data.hash, data.rest);
+        if (why == guard_pose::Why::ok) {
+            legs = fresh->hasLegs;
+            made = fresh;
+        }
+    }
+    char line[160];
+    std::snprintf(line, sizeof(line), "limbs: a rig of %u joints %s", static_cast<unsigned>(count),
+                  !made ? guard_pose::whyName(why) : legs ? "has arms and legs" : "has arms, no legs found");
+    game_fp::note(line);
+    AcquireSRWLockExclusive(&limbLock);
+    LimbRig* slot = &limbRigs[0];
+    for (auto& g : limbRigs)
+        if (g.used < slot->used)
+            slot = &g;
+    *slot = {rig, table, restTable, count, ++limbRigUses, made};
+    ReleaseSRWLockExclusive(&limbLock);
+    return made;
+}
+bool poseLimbs(float* joints, const limbs::Rig* rig, const limbs::Hold* hold, const limbs::Place& place, float dt,
+               limbs::State& state) {
+    __try {
+        return limbs::pose(joints, *rig, hold, place, dt, state);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+void limbPoseJob(float* out, uintptr_t rigAt) {
+    const auto address = reinterpret_cast<uintptr_t>(out);
+    if (rigAt) {
+        auto& note = poseNotes[noteOf(address)];
+        note.rig.store(rigAt, std::memory_order_relaxed);
+        note.out.store(address, std::memory_order_release);
+    }
+    if (!rigAt || !limbLive.load(std::memory_order_relaxed))
+        return;
+    const double now = secondsNow();
+    uint64_t records[limbs::most * 2]{};
+    AcquireSRWLockShared(&limbLock);
+    for (size_t i = 0; i < limbSlots.size(); ++i)
+        records[i] = limbSlots[i].hold.record;
+    ReleaseSRWLockShared(&limbLock);
+    for (size_t i = 0; i < limbSlots.size(); ++i) {
+        const uintptr_t entity = records[i] ? pointer(records[i]) : 0;
+        float m[16]{};
+        if (!entity || pointer(entity + 0xd8) != address || !read(entity, m, sizeof(m)))
+            continue;
+        const auto rig = limbRigOf(rigAt);
+        if (!rig)
+            return;
+        // One job is one skeleton, and only its own thread poses it.
+        AcquireSRWLockExclusive(&limbLock);
+        auto& slot = limbSlots[i];
+        if (slot.hold.record == records[i]) {
+            const float dt = static_cast<float>(std::clamp(now - slot.posed, 0., .05));
+            slot.posed = now;
+            const bool held = now - slot.held < limbLease;
+            poseLimbs(out, rig.get(), held ? &slot.hold : nullptr, limbs::Place::of(m), dt, slot.state);
+        }
+        ReleaseSRWLockExclusive(&limbLock);
+        return;
+    }
+}
 float writer(float* out, void* job) {
     const float moved = originalWriter(out, job);
     if (!enabled.load(std::memory_order_relaxed))
@@ -684,6 +793,8 @@ float writer(float* out, void* job) {
     game_fp::shrinkHead(out, pointer(reinterpret_cast<uintptr_t>(job) + 0x28));
     // An enemy with a cue (a guard, a counter) is posed.
     guardPoseJob(out, reinterpret_cast<uintptr_t>(job));
+    // An enemy in the player's hand, or thrown from it.
+    limbPoseJob(out, pointer(reinterpret_cast<uintptr_t>(job) + 0x28));
     return moved;
 }
 } // namespace
@@ -763,6 +874,47 @@ void native_body::guardPose(uint64_t enemyRecord, uint32_t move, float strength)
     if (posts >= 4 && !guardMatched.load(std::memory_order_relaxed) && !guardWarned.exchange(1))
         game_fp::note("guard pose: four cues and no pose job has had an enemy's joints (the body hook may be "
                       "off, or an enemy's joints are not where a pose job has them)");
+}
+bool native_body::limbJoints(uint64_t address, limbs::Joints* out) {
+    if (!enabled.load(std::memory_order_relaxed) || !address || !out)
+        return false;
+    const auto& note = poseNotes[noteOf(static_cast<uintptr_t>(address))];
+    if (note.out.load(std::memory_order_acquire) != address)
+        return false; // another character's since: held whole this once
+    const auto rig = limbRigOf(note.rig.load(std::memory_order_relaxed));
+    if (!rig)
+        return false;
+    *out = rig->joints;
+    return true;
+}
+void native_body::limbHolds(const limbs::Hold* holds, uint32_t count) {
+    const double now = secondsNow();
+    if (!count && !limbLive.load(std::memory_order_relaxed))
+        return;
+    AcquireSRWLockExclusive(&limbLock);
+    for (uint32_t i = 0; holds && i < std::min(count, limbs::most); ++i) {
+        LimbSlot* slot{};
+        for (auto& s : limbSlots)
+            if (s.hold.record == holds[i].record)
+                slot = &s;
+        for (auto& s : limbSlots)
+            if (!slot && !s.hold.record)
+                slot = &s;
+        if (!slot)
+            continue;
+        if (slot->hold.record != holds[i].record)
+            *slot = {};
+        slot->hold = holds[i];
+        slot->held = now;
+    }
+    uint32_t live{};
+    for (auto& s : limbSlots) {
+        if (s.hold.record && now - s.held > limbLease + limbFade)
+            s = {};
+        live += s.hold.record != 0;
+    }
+    limbLive = live;
+    ReleaseSRWLockExclusive(&limbLock);
 }
 void native_body::submit(const Command& next) {
     AcquireSRWLockExclusive(&commandLock);

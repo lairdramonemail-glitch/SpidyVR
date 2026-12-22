@@ -13,6 +13,10 @@ struct GrabTarget {
     TargetKind kind = TargetKind::Object;
     Vec3 position{}, velocity{}; // centre, world metres and metres per second
     float mass = 20, radius = .4f;
+    // touching(): the arm or leg the hand is at (limbs::Limb; 0: his trunk, or
+    // a thing), and where that limb's end is, its wrist or ankle.
+    std::uint32_t limb{};
+    Vec3 limbEnd{};
 };
 class TargetQueries {
   public:
@@ -25,6 +29,11 @@ class TargetQueries {
     // `reach`: what the hand itself can take.
     virtual std::optional<GrabTarget> touching(Vec3 /*hand*/, float /*reach*/) const {
         return {};
+    }
+    // Where that limb of his hangs from now (the shoulder, the hip), and how
+    // far it reaches. False when it cannot be told: he is held whole then.
+    virtual bool limbRoot(std::uint64_t /*id*/, std::uint32_t /*limb*/, Vec3& /*root*/, float& /*reach*/) const {
+        return false;
     }
     // A target as it is now; nothing once it is gone.
     virtual std::optional<GrabTarget> find(std::uint64_t id) const = 0;
@@ -138,6 +147,10 @@ struct Grab {
     // too heavy to lift 1. A yank's jerk is 1.
     float tension{};
     bool byHand{}; // held in the hand itself: there is no web to draw
+    // By this limb (limbs::Limb), whose end the hand has at limbAt: it bends
+    // to the hand, and pulls him only once it is out straight.
+    std::uint32_t limb{};
+    Vec3 limbAt{};
 };
 enum class GrabEventKind { Grab, Yank, Catch, Throw, Release, Lost };
 struct GrabEvent {
@@ -172,7 +185,8 @@ struct TargetCommand {
     bool thrown{}; // the web let go: the last command for this target
     // In the hand itself, not on a web; and a character the hand lifts or
     // drags off his feet, rather than one it only holds on to.
-    bool byHand{}, lifts{};
+    // slack: only by a limb that is not out straight - nothing pulls him.
+    bool byHand{}, lifts{}, slack{};
     // Rope: a taut web takes up its stretch at `response` per second, and
     // the target's swing across it, relative to the hand, slows at `damping`
     // per second.

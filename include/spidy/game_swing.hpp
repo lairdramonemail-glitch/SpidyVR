@@ -153,6 +153,8 @@ struct Command {
     // button (B) held: on a web line, a dash along it. Bits 2 and 3 in pull
     // request #79, after #77's since; an older swing module refuses either
     // (asks > 15).
+    // Bit 6 (HANG, hang.hpp): the player hangs from his web; bits 7 and 8: he
+    // goes up it, or down it (Input::hanging, climb).
     uint32_t asks{};
     uint64_t sampleTimeNs = 1;
     // Version 3: a flip's tilt of the tracking space (Input::tilt). Version 2
@@ -641,7 +643,7 @@ inline bool valid(const Command& c) {
           (c.version == 6 && c.bytes == sizeof(c))) ||
         !std::isfinite(c.leap) || c.leap < 0 || c.leap > 1 || !finite(c.look) || length(c.look) > 1.01f ||
         !c.serial || c.focused > 1 || c.jump > 1 || c.leaseMs > 250 || (c.focused && !c.leaseMs) ||
-        !finite(c.move) || length(c.move) > 1.001f || !std::isfinite(c.trackingYaw) || c.asks > 63 ||
+        !finite(c.move) || length(c.move) > 1.001f || !std::isfinite(c.trackingYaw) || c.asks > 511 ||
         !std::isfinite(c.sampleSeconds) || c.sampleSeconds <= 0 || c.sampleSeconds > .1f ||
         (c.focused && !c.sampleTimeNs) || !std::isfinite(tilt) || tilt < .99f || tilt > 1.01f)
         return false;
@@ -813,6 +815,8 @@ inline Input input(const Command& c) {
     out.fighting = (c.asks & 4u) != 0;
     // Bit 3 (SPIDY RUN JUMP): A out of the swing's run is its own jump.
     out.runJump = (c.asks & 8u) != 0;
+    out.hanging = (c.asks & 64u) != 0;
+    out.climb = (c.asks & 128u) ? 1 : (c.asks & 256u) ? -1 : 0;
     out.move = c.move;
     out.trackingYaw = c.trackingYaw;
     const float n =

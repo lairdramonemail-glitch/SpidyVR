@@ -6,6 +6,7 @@
 // would not fling, is steered through his mover, the game's rays keeping him
 // out of walls and the ground.
 #include "spidy/game_grab.hpp"
+#include "spidy/limbs.hpp"
 #include "spidy/game_focus.hpp"
 #include "spidy/game_guard.hpp"
 #include "spidy/game_punch.hpp"
@@ -272,6 +273,29 @@ const Candidate* nearest(Vec3 origin, Vec3 direction, float distance, float cone
     }
     return best && game_targets::live(base, *best) ? best : nullptr;
 }
+// The skeletons, from the module that poses them (game_grab::limbs); none
+// before it says: enemies are held whole then.
+limbs::Calls limbCalls{};
+struct Bones {
+    limbs::Joints joints;
+    limbs::Place place;
+    uintptr_t data{};
+    Vec3 at(int joint) const {
+        Vec3 p{};
+        return read(data + static_cast<uintptr_t>(joint) * 64 + 48, &p, sizeof(p))
+                   ? place.toWorld(p)
+                   : Vec3{std::numeric_limits<float>::quiet_NaN(), 0, 0};
+    }
+};
+bool bones(const Candidate& c, Bones& out) {
+    float m[16]{};
+    const auto entity = pointer(c.record);
+    out.data = entity ? pointer(entity + 0xd8) : 0;
+    if (!limbCalls.joints || !out.data || !read(entity, m, sizeof(m)))
+        return false;
+    out.place = limbs::Place::of(m);
+    return out.place.ok() && limbCalls.joints(out.data, &out.joints);
+}
 GrabTarget described(const Candidate& c, Vec3 centre, Vec3 velocity) {
     const auto s = shape(c);
     return GrabTarget{c.record, s.core, centre, velocity, s.mass, s.radius};
@@ -300,6 +324,7 @@ class Targets final : public TargetQueries {
         const Candidate* best{};
         Vec3 centre{};
         float nearestGap = reach;
+        limbs::Touch part;
         for (const auto& c : candidates) {
             const auto s = shape(c);
             if (!takes(c) || !movable(c))
@@ -317,9 +342,23 @@ class Targets final : public TargetQueries {
             const float half = s.core == TargetKind::Character ? std::max(s.lift - s.radius * .6f, 0.f) : 0.f;
             const float radius = s.core == TargetKind::Character ? s.radius * .6f : s.radius;
             const Vec3 axis = at + Vec3{0, std::clamp(hand.y - at.y, -half, half), 0};
-            const float gap = length(axis - hand) - radius;
+            float gap = length(axis - hand) - radius;
+            limbs::Touch touched;
+            // By his real arms and legs, where they are: from near enough that
+            // one stretched out could be in the hand.
+            if (s.core == TargetKind::Character && gap < reach + 1) {
+                Bones b;
+                if (bones(c, b)) {
+                    const auto t = limbs::touch(b.joints, hand, [&](int joint) { return b.at(joint); });
+                    if (std::isfinite(t.gap) && t.gap < 1e3f) {
+                        touched = t;
+                        gap = t.gap;
+                    }
+                }
+            }
             if (!(gap <= nearestGap))
                 continue;
+            part = touched;
             best = &c;
             centre = at;
             nearestGap = gap;
@@ -327,7 +366,25 @@ class Targets final : public TargetQueries {
         if (!best || !game_targets::live(base, *best))
             return {};
         const auto* t = follow(*best, centre);
-        return described(*best, t->position, t->velocity);
+        auto out = described(*best, t->position, t->velocity);
+        if (part.limb && finite(part.end)) {
+            out.limb = part.limb;
+            out.limbEnd = part.end;
+        }
+        return out;
+    }
+    bool limbRoot(std::uint64_t id, std::uint32_t limb, Vec3& root, float& reach) const override {
+        const auto* t = track(id);
+        Bones b;
+        if (!t || t->gone || limb < 1 || limb > limbs::limbCount || !bones(t->who, b))
+            return false;
+        const auto& chain = b.joints.limb[limb - 1];
+        if (chain.root < 0 || chain.mid < 0 || chain.end < 0)
+            return false;
+        root = b.at(chain.root);
+        const Vec3 mid = b.at(chain.mid);
+        reach = length(mid - root) + length(b.at(chain.end) - mid);
+        return finite(root) && std::isfinite(reach) && reach < 3;
     }
     std::optional<GrabTarget> find(std::uint64_t id) const override {
         const auto* t = track(id);
@@ -952,18 +1009,40 @@ void grip(Tracked& t, const TargetCommand& c, float dt, const WorldQueries& worl
         return;
     if (c.lifts && t.handMisses < handTries && (t.knocked < 0 || t.knocked > handRegrip)) {
         ++t.handMisses;
-        launchInto(t, limited(c.velocity, maxDriveSpeed), t.flew || t.knocked >= 0 ? handKnock : knockDamage);
+        Vec3 start = c.velocity;
+        if (c.mode == TargetCommand::Mode::Rope) {
+            // By a limb: the way it pulls him.
+            const Vec3 line = c.ropes[0].anchor - t.position;
+            const float span = length(line);
+            if (span > 1e-3f)
+                start = c.ropes[0].anchorVelocity +
+                        line * (std::clamp((span - c.ropes[0].length) * 8 + 1.5f, 1.5f, 6.f) / span);
+        }
+        launchInto(t, limited(start, maxDriveSpeed), t.flew || t.knocked >= 0 ? handKnock : knockDamage);
         return;
     }
     if (t.launching && !t.flingAsked) {
         native_bodies::fling(t.who.machine, t.who.record, t.launch);
         t.flingAsked = true;
     }
+    // Only by a limb with slack in it: he does as he likes.
+    if (c.slack) {
+        if (t.steering) {
+            steer(t, false, {});
+            t.steering = false;
+        }
+        return;
+    }
     // Down from a flight: he lies until the next lift.
     if (t.flew && t.knocked <= handRegrip)
         return;
     Vec3 v = advance(c, t.position, t.velocity, dt, gravity);
     v = limited(v, maxDriveSpeed);
+    // His mover keeps him standing: it does not carry him up, however slowly
+    // the hand rises, so that the hand soon lifts him (lifts) instead. One no
+    // blow flings goes up on it all the same.
+    if (t.handMisses < handTries)
+        v.y = std::min(v.y, 0.f);
     t.grounded = guard(t, v, dt, world);
     steer(t, true, v);
     t.steering = true;
@@ -1642,6 +1721,30 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
         if (!flung)
             t.flingAsked = false;
     }
+    // The skeletons' side: whose arm or leg each hand has and where, and who is
+    // off his feet, in a hand or thrown from one.
+    if (limbCalls.hold) {
+        limbs::Hold holds[limbs::most]{};
+        uint32_t n{};
+        for (const auto& t : tracked) {
+            if (t.gone || t.who.kind != Kind::bot || n >= limbs::most || ties.tied(t.who.record))
+                continue;
+            limbs::Hold h{t.who.record};
+            bool mine{};
+            for (unsigned i = 0; i < 2; ++i) {
+                const auto& g = core.grabs()[i];
+                if (g.phase == GrabPhase::None || !g.byHand || g.target != t.who.record)
+                    continue;
+                mine = true;
+                h.limb[i] = g.limb;
+                h.at[i] = g.limbAt;
+            }
+            h.limp = (mine && t.flying) || (!mine && t.free >= 0 && t.free < freeFlightSeconds);
+            if (mine || h.limp)
+                holds[n++] = h;
+        }
+        limbCalls.hold(holds, n);
+    }
     // Forget targets nothing acts on any longer, nor a web trails, nor flies
     // where it may strike something.
     tracked.erase(std::remove_if(tracked.begin(), tracked.end(),
@@ -1828,6 +1931,15 @@ bool game_grab::cocooned(uint64_t record) {
     }
     return false;
 }
+void game_grab::limbs(const spidy::limbs::Calls& calls) {
+    limbCalls = calls;
+}
+bool game_grab::inHand(unsigned hand) {
+    if (!offered || !allowed || hand > 1)
+        return false;
+    const auto& g = core.grabs()[hand];
+    return g.phase != GrabPhase::None && g.byHand && g.kind == TargetKind::Character;
+}
 uint64_t game_grab::heldLately(unsigned hand) {
     if (!offered || !allowed || hand > 1)
         return 0;
@@ -1837,7 +1949,7 @@ uint64_t game_grab::heldLately(unsigned hand) {
     return lately[hand].since <= heldGrace ? lately[hand].target : 0;
 }
 bool game_grab::tie(unsigned hand, Vec3 anchor, Vec3 normal, uint32_t lineSurface, Vec3 lineAlong,
-                    uint32_t line) {
+                    uint32_t line, bool always) {
     const bool onLine = line != 0;
     // Under a web line: carried to his hang, lineHang under it - the tie's
     // place, its normal down, overheadReach + gap under its anchor. Clear of
@@ -1869,7 +1981,7 @@ bool game_grab::tie(unsigned hand, Vec3 anchor, Vec3 normal, uint32_t lineSurfac
         anchor = linePoint - Vec3{0, lineHang - config.overheadReach - config.gap, 0};
         normal = {0, -1, 0};
     }
-    if (!offered || !allowed || !tiesAllowed || hand > 1 || !finite(anchor))
+    if (!offered || !allowed || (!tiesAllowed && !always) || hand > 1 || !finite(anchor))
         return false;
     // Its web's target now, or the one it held lately (a yanked thug at the hand).
     const auto record = heldLately(hand);

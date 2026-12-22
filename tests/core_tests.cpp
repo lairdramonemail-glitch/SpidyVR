@@ -81,6 +81,8 @@
 #ifdef _WIN32
 #include "spidy/game_targets.hpp"
 #include "spidy/diag_log.hpp"
+#include "spidy/hang.hpp"
+#include "spidy/limbs.hpp"
 #include "spidy/ground_state.hpp"
 // Stand-ins for the game's classes, by the names the target scan's rules look
 // for: MSVC lays out their type information as it did the game's.
@@ -10040,7 +10042,7 @@ int main() {
         check(game_swing::valid(c) && !game_swing::input(c).fighting, "the web tie's click (bit 1) taken for a fight");
         c.asks = 7;
         check(game_swing::valid(c), "asks 7 refused");
-        c.asks = 64;
+        c.asks = 512;
         check(!game_swing::valid(c), "an unknown asks bit accepted");
         c.asks = 1;
         check(!game_swing::input(c).fighting, "bit 0 read as a fight");
@@ -10124,7 +10126,7 @@ int main() {
         c.asks = 8;
         check(game_swing::valid(c) && game_swing::input(c).runJump && !game_swing::input(c).fighting,
               "asks bit 3 refused or lost");
-        c.asks = 64;
+        c.asks = 512;
         check(!game_swing::valid(c), "an unknown asks bit accepted");
         vr_settings::Values values;
         check(values.spidyRunJump && vr_settings::defaultChoice(vr_settings::Item::spidyRunJump) == 1 &&
@@ -14652,6 +14654,103 @@ int main() {
         for(int i=0;i<14;++i){in.hands[0].aim.position+=Vec3{5,0,0}*dt;settle(g,t,world,player,in,dt,90);}
         in.hands[0].grip=0;settle(g,t,world,player,in,dt,90);
         check(events(g,GrabEventKind::Throw)==1&&t.items[0].velocity.x>4,"letting go did not throw him");
+    });
+    // A man in the game's joint names: the rest pose, model space, arms out to the sides.
+    struct Man {
+        std::vector<std::int16_t> parent;std::vector<std::uint32_t> hash;std::vector<float> rest;limbs::Rig rig;
+        Man() {
+            struct J {const char* name;int parent;Vec3 p;};
+            const J js[]={{"root",-1,{0,0,0}},{"a_body",0,{0,1,0}},{"pelvis",1,{0,.95f,0}},{"spine",1,{0,1.1f,0}},{"chest",3,{0,1.35f,0}},
+                {"head",4,{0,1.62f,0}},{"LF_uparm",4,{.18f,1.45f,0}},{"LF_loarm",6,{.46f,1.45f,0}},{"LF_wrist",7,{.74f,1.45f,0}},
+                {"RT_uparm",4,{-.18f,1.45f,0}},{"RT_loarm",9,{-.46f,1.45f,0}},{"RT_wrist",10,{-.74f,1.45f,0}},
+                {"LF_upleg",2,{.1f,.92f,0}},{"LF_loleg",12,{.1f,.5f,.03f}},{"LF_foot",13,{.1f,.08f,0}},
+                {"RT_upleg",2,{-.1f,.92f,0}},{"RT_loleg",15,{-.1f,.5f,.03f}},{"RT_foot",16,{-.1f,.08f,0}}};
+            for(const auto& j:js){parent.push_back(static_cast<std::int16_t>(j.parent));hash.push_back(guard_pose::nameHash(j.name));
+                const float m[16]={1,0,0,0,0,1,0,0,0,0,1,0,j.p.x,j.p.y,j.p.z,1};rest.insert(rest.end(),m,m+16);}
+            check(limbs::prepare(rig,parent,hash,rest)==guard_pose::Why::ok&&rig.hasLegs,"the man's rig was refused");
+        }
+    };
+    test("limbs: a hand finds the arm, the leg or the trunk it is at", [] {
+        const Man man;const auto at=[&](int j){return guard_pose::at(man.rest.data(),j);};
+        const auto touch=[&](Vec3 h){return limbs::touch(man.rig.joints,h,at);};
+        check(touch({.7f,1.5f,0}).limb==limbs::leftArm&&touch({.7f,1.5f,0}).gap<.05f,"the left wrist");
+        check(touch({-.55f,1.4f,.05f}).limb==limbs::rightArm,"the right forearm");
+        check(touch({.12f,.15f,.05f}).limb==limbs::leftLeg&&touch({-.12f,.4f,.05f}).limb==limbs::rightLeg,"the legs");
+        check(touch({0,1.2f,.2f}).limb==limbs::none&&touch({0,1.65f,.1f}).limb==limbs::none&&touch({.2f,1.5f,.05f}).limb==limbs::none,"the trunk, the head, the shoulder");
+        near(touch({.7f,1.5f,0}).reach,.56f,.001f);
+    });
+    test("limbs: a held arm bends to the hand and comes back; a man held by the leg hangs head down, loose", [] {
+        const Man man;limbs::State s;const float dt=1.f/90;
+        const auto len=[&](const std::vector<float>& p,int a,int b){return length(guard_pose::at(p.data(),a)-guard_pose::at(p.data(),b));};
+        // He stands at (5,0,2), turned a quarter.
+        limbs::Place place;place.x={0,0,-1};place.z={1,0,0};place.at={5,0,2};
+        const Vec3 want=place.toWorld({.35f,1.2f,.3f});
+        limbs::Hold h{1};h.limb[0]=limbs::leftArm;h.at[0]=want;
+        std::vector<float> p;
+        for(int i=0;i<40;++i){p=man.rest;limbs::pose(p.data(),man.rig,&h,place,dt,s);}
+        check(length(place.toWorld(guard_pose::at(p.data(),8))-want)<.01f,"the wrist is not in the hand");
+        near(len(p,6,7),.28f,.002f);near(len(p,7,8),.28f,.002f);
+        check(length(guard_pose::at(p.data(),11)-Vec3{-.74f,1.45f,0})<1e-4f&&length(guard_pose::at(p.data(),17)-Vec3{-.1f,.08f,0})<1e-4f,"it moved what nobody holds");
+        for(int i=0;i<60;++i){p=man.rest;limbs::pose(p.data(),man.rig,nullptr,place,dt,s);}
+        check(s.idle()&&p==man.rest,"let go, the arm did not come back");
+        // Lifted by the ankle, a metre and a half over the hip.
+        limbs::Hold leg{1};leg.limb[1]=limbs::rightLeg;leg.at[1]=place.toWorld({-.1f,1.75f,0});leg.limp=1;s={};
+        for(int i=0;i<270;++i){p=man.rest;check(limbs::pose(p.data(),man.rig,&leg,place,dt,s),"he was not posed");}
+        const auto y=[&](int j){return guard_pose::at(p.data(),j).y;};
+        check(y(5)<y(2)-.4f,"his head does not hang below his hips");
+        check(length(place.toWorld(guard_pose::at(p.data(),17))-leg.at[1])<.05f,"the ankle is not in the hand");
+        check(y(8)<y(6)-.3f&&y(11)<y(9)-.3f,"his arms do not hang down");
+        // Swept aside, his loose arms trail and swing on.
+        limbs::Place moved=place;float most=0;
+        for(int i=0;i<20;++i){moved.at+=Vec3{0,0,.05f};leg.at[1]+=Vec3{0,0,.05f};p=man.rest;limbs::pose(p.data(),man.rig,&leg,moved,dt,s);
+            most=std::max(most,moved.toWorld(guard_pose::at(p.data(),6)).z-moved.toWorld(guard_pose::at(p.data(),8)).z);}
+        check(most>.1f,"his arms do not trail");
+        for(float v:p)check(std::isfinite(v),"a joint is no number");
+    });
+    test("an enemy held by the wrist is pulled only once his arm is out straight, then hangs from it", [] {
+        struct Armed : GrabTargets {
+            std::optional<GrabTarget> touching(Vec3 hand,float) const override {
+                auto t=items[0];t.limb=1;t.limbEnd=hand+Vec3{0,.02f,0};return t;}
+            bool limbRoot(std::uint64_t,std::uint32_t limb,Vec3& root,float& reach) const override {
+                root=items[0].position+Vec3{0,.5f,0};reach=.56f;return limb==1;}
+        } t;
+        TestWorld world;world.anchor={0,20,-30};Body player{{0,1,0},{},true};
+        GrabConfig on;on.handGrab=on.handGrabCharacters=true;t.add(7,{0,.95f,-.6f},80,.45f,TargetKind::Character);
+        WebGrab g(on);auto in=forward();in.hands[0].aim.position={.2f,1.4f,-.3f};const float dt=1.f/90;
+        std::vector<TargetCommand> out;g.claim(dt,in,world,t,player);g.step(dt,world,t,out);
+        check(g.grabs()[0].limb==1&&out.size()==1&&out[0].slack&&!out[0].lifts,"a bent arm pulled him");
+        check(length(g.grabs()[0].limbAt-in.hands[0].aim.position-Vec3{0,.02f,0})<1e-4f,"the wrist is not at the hand");
+        bool lifted=false;
+        for(int i=0;i<90;++i){in.hands[0].aim.position.y+=1.5f*dt;g.claim(dt,in,world,t,player);out.clear();g.step(dt,world,t,out);
+            lifted=lifted||(out.size()==1&&out[0].lifts);if(lifted)t.apply(dt,out);} // until then he stands
+        check(lifted,"an arm pulled straight did not lift him");
+        for(int i=0;i<900;++i)settle(g,t,world,player,in,dt,90);
+        const float span=length(t.items[0].position+Vec3{0,.5f,0}-g.grabs()[0].limbAt);
+        check(g.grabs()[0].byHand&&span>.5f&&span<.6f,"he does not hang at arm's length");
+    });
+    test("hang: B taps over and back, held it stays upright, and it ends with the web", [] {
+        Hang h;HangInput in;in.seconds=1.f/90;in.playing=in.web=true;in.anchor={0,20,0};in.body={1,5,0};
+        const auto run=[&](bool b,int n){in.button=b;for(int i=0;i<n;++i)h.update(in);};
+        run(false,3);run(true,5);check(!h.on(),"on before B was let go");run(false,1);
+        check(h.mode()==Hang::Mode::upsideDown,"a tap did not turn him over");
+        in.stickY=1;run(false,1);check(h.climb()==1,"up");in.stickY=-1;run(false,1);check(h.climb()==-1,"down");in.stickY=0;
+        run(true,2);check(!h.on(),"a second tap did not end it");run(false,2);
+        run(true,40);check(h.mode()==Hang::Mode::upright,"held, it is not upright");run(false,5);check(h.on(),"letting go of B ended it");
+        in.web=false;run(false,5);check(h.on(),"a web between hands ended it at once");run(false,30);check(!h.on(),"it outlived the web");
+        in.web=true;in.anchor={30,10,0};run(true,3);run(false,2);check(!h.on(),"a web off to the side hung him");
+    });
+    test("hanging, the stick takes the player up and down his web and the swing dies away", [] {
+        TestWorld world;world.anchor={4,40,0};
+        SwingConfig c;Swing swing(c);Body body{{4,20,0},{0,0,0},false};
+        Input in;in.hands[0]={{{4,21,0},Quat::around({1,0,0},1.5708f)},{0,.3f,0},true,0,1};
+        const auto run=[&](int climb,int n){in.climb=climb;in.hanging=true;
+            for(int i=0;i<n;++i){in.hands[0].aim.position=body.position+Vec3{0,.6f,0};
+                const auto m=swing.predictNativeStep(1.f/90,in,world,body);if(m.valid){body.position=m.target;body.velocity=m.velocity;}}};
+        run(0,1);body.velocity={3,0,0};run(0,900);check(swing.webs()[0].attached,"no web to hang from");
+        const float side=std::abs(body.position.x-4),y0=body.position.y;check(side<1.2f&&length(body.velocity)<1,"the swing did not die away");
+        run(-1,180);const float y1=body.position.y;check(y1<y0-4&&y1>y0-8,"down the web");
+        run(0,90);near(body.position.y,y1,.5f);
+        run(1,180);check(body.position.y>y1+4,"up the web");
     });
     test("two hands hold one prop, and one letting go leaves it in the other", [] {
         TestWorld world;world.anchor={0,20,-30};Body player{{0,1,0},{},true};
@@ -27465,11 +27564,11 @@ int main() {
         c.serial = 1;
         c.focused = 1;
         c.tilt = Quat{};
-        for (uint32_t asks = 0; asks < 64; ++asks) {
+        for (uint32_t asks = 0; asks < 512; ++asks) {
             c.asks = asks;
             check(game_swing::valid(c), "a command with the tie's click, a zip or a dodge was refused (2001)");
         }
-        c.asks = 64;
+        c.asks = 512;
         check(!game_swing::valid(c), "an unknown ask was accepted");
     });
     // Web lines (web_line.hpp): both hands' webs on surfaces, hands together, the click.

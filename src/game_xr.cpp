@@ -60,6 +60,7 @@
 #include "spidy/frame_stats.hpp"
 #include "spidy/seated.hpp"
 #include "spidy/slow_motion.hpp"
+#include "spidy/hang.hpp"
 #include "spidy/steady_hud.hpp"
 #include "spidy/throw_aim.hpp"
 #include "spidy/vr_settings.hpp"
@@ -1475,6 +1476,7 @@ DWORD WINAPI run(void*) {
         SlowMotionTuning slowTuning;
         slowTuning.unlimited = true;
         SlowMotion slowMotion(slowTuning);
+        Hang hang; // upside down on a web (hang.hpp)
         // And the moments it slows by itself (a finisher, a called blow, a
         // thug pulled in the air, a perfect dodge).
         SlowMoments moments;
@@ -2353,6 +2355,30 @@ DWORD WINAPI run(void*) {
                         dodgeTumble.reset();
                     tumbleStepped = false;
                     rig.viewTurn(dodgeTumble.turn());
+                    {
+                        // HANG: B on a web that holds the player from overhead.
+                        HangInput hanging;
+                        hanging.seconds = frame.seconds;
+                        hanging.playing = motion.active && !flatScreen && swingFresh && !padLayer.latched() &&
+                                          !phone.open() && !gadgetWheel.open() && flipAir;
+                        hanging.button = (frame.buttons & buttonB) != 0;
+                        hanging.jump = frame.jump;
+                        hanging.stickY = frame.hands[0].valid ? frame.hands[0].stickY : 0.f;
+                        hanging.body = swingState.position;
+                        for (unsigned i = 0; i < 2; ++i)
+                            if (swingState.webs[i].attached && !grabPhases[i] && webFlight.phases[i] != 1 &&
+                                (!hanging.web || swingState.webs[i].anchor.y > hanging.anchor.y)) {
+                                hanging.web = true;
+                                hanging.anchor = swingState.webs[i].anchor;
+                            }
+                        const bool was = hang.on();
+                        hang.update(hanging);
+                        if (hang.on() != was) {
+                            runtime.haptic(0, .5f, .05f);
+                            runtime.haptic(1, .5f, .05f);
+                        }
+                        rig.hang(hang.mode() == Hang::Mode::upsideDown);
+                    }
                     motion = rig.update(seated::raised(controller, seatRaise), feet, {camera[8], camera[9], camera[10]}, gameplay,
                                         swingState.owned ? Vec3{0, 1, 0} : heroUp, flipAir, hold,
                                         {camera[4], camera[5], camera[6]});
@@ -2913,6 +2939,12 @@ DWORD WINAPI run(void*) {
                         // button (B) for a dodge on a line (bit 5).
                         if (values.webLines && input.focused && askingZip)
                             input.asks |= 16u;
+                        // HANG: up and down the web (bits 6 to 8); the stick steers no swing.
+                        if (input.focused && hang.on()) {
+                            input.asks |= 64u | (hang.climb() > 0 ? 128u : hang.climb() < 0 ? 256u : 0u);
+                            input.move = {};
+                            input.jump = false;
+                        }
                         if (values.webLines && input.focused && (frame.buttons & buttonB) &&
                             !padLayer.latched() && !calibrationInput)
                             input.asks |= 32u;
@@ -6581,6 +6613,12 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyXrStart(void* input) {
     retargetSwing = reinterpret_cast<BridgeCall>(GetProcAddress(rays, "SpidySwingRetarget"));
     // Optional: an older ray module has no web grab, nor punching, nor aim previews.
     sampleGrab = reinterpret_cast<BridgeCall>(GetProcAddress(rays, "SpidyGrabSample"));
+    if (const auto grabLimbs = reinterpret_cast<BridgeCall>(GetProcAddress(rays, "SpidyGrabLimbs"))) {
+        limbs::Calls calls;
+        calls.joints = &native_body::limbJoints;
+        calls.hold = &native_body::limbHolds;
+        grabLimbs(&calls);
+    }
     sampleTie = reinterpret_cast<BridgeCall>(GetProcAddress(rays, "SpidyTieSample"));
     sampleLine = reinterpret_cast<BridgeCall>(GetProcAddress(rays, "SpidyLineSample"));
     sampleAim = reinterpret_cast<BridgeCall>(GetProcAddress(rays, "SpidyAimSample"));

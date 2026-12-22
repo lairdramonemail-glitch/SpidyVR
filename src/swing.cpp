@@ -1685,6 +1685,13 @@ void Swing::step(float dt, const Input& in, const WorldQueries& world, const Wor
     for (int i = 0; i < 2; ++i)
         if (webs_[i].ready() && !webs_[i].catching && hands_[i].reeling)
             rates[i] = config_.reelSpeed;
+    const bool hangs = in.hanging && !body_.grounded && !wall_.on;
+    const bool lowers = hangs && in.climb < 0;
+    if (hangs)
+        for (int i = 0; i < 2; ++i)
+            if (webs_[i].ready() && !webs_[i].catching && !hands_[i].reeling && in.climb &&
+                (in.climb > 0 || webs_[i].length < config_.maxRange))
+                rates[i] = config_.hangSpeed * static_cast<float>(in.climb);
     const auto lengths = reeled(rates, dt);
     for (int i = 0; i < 2; ++i) {
         hands_[i].winch = (webs_[i].length - lengths[i]) / dt;
@@ -1696,7 +1703,7 @@ void Swing::step(float dt, const Input& in, const WorldQueries& world, const Wor
     // pulls are taken in twice and the body climbs at twice their speed. On
     // the ground the game walks the body, its webs paying out (payOut), and
     // on a wall the stick walks it.
-    if (config_.taut && !body_.grounded && !wall_.on)
+    if (config_.taut && !body_.grounded && !wall_.on && !lowers)
         for (int i = 0; i < 2; ++i) {
             auto& w = webs_[i];
             const Vec3 out = body_.position - hold(i);
@@ -1707,6 +1714,14 @@ void Swing::step(float dt, const Input& in, const WorldQueries& world, const Wor
             const float slackest = span + hands_[i].slack + pulled;
             w.length = std::min(w.length, std::max(std::min(config_.minRope, w.length), slackest));
         }
+    if (hangs) {
+        const float keep = std::exp(-config_.hangDamping * dt);
+        body_.velocity.x *= keep;
+        body_.velocity.z *= keep;
+        // Down the web at its own pace, not in a fall the rope then stops.
+        if (lowers)
+            body_.velocity.y = std::max(body_.velocity.y, -config_.hangSpeed);
+    }
     // What each rope holds the body to: its anchor, or with physical webs
     // the point that keeps the hand on it.
     const Rope ropes[2] = {{hold(0), webs_[0].length}, {hold(1), webs_[1].length}};

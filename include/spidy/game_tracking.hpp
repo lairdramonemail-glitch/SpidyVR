@@ -339,6 +339,11 @@ class GameTrackingRig {
     }
     // Basic FLIPS use the airborne right stick; release holds the tilt and
     // A returns upright. Off until set; disabling clears the tilt immediately.
+    // HANG (hang.hpp): the view turns over, head down, the way the player
+    // faces kept, and back when it is over. Said before each update.
+    void hang(bool upsideDown) {
+        hang_ = upsideDown;
+    }
     void flips(bool on) {
         flips_ = on;
     }
@@ -473,6 +478,9 @@ class GameTrackingRig {
     bool automaticStickReady_{}, automaticBrakeHeld_{}, automaticBrakeFromAir_{};
     Rig rig_{};
     FlipMotion flip_{};
+    bool hang_{};
+    float hangTurn_{};    // 0..1: how far over
+    Vec3 hangAxis_{0, 0, -1};
     Pose lastHead_{};
     Vec3 lastFeet_{}, standOff_{}, lastGameForward_{0, 0, -1};
     std::int64_t lastTime_{};

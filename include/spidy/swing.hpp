@@ -39,6 +39,7 @@ class World : public WorldQueries {
 };
 struct SwingConfig {
     float gravity = 9.81f, radius = .35f, maxRange = 100, minRope = 1.5f;
+    float hangSpeed = 3, hangDamping = 1.4f; // HANG: up and down the web, m/s; its swing, per second
     float reelSpeed = 8, maxSpeed = 65, airAcceleration = 2, groundAcceleration = 24;
     float yankSpeed = 1.3f, yankDistance = .14f, yankWindow = .25f, zipMultiplier = 3.5f, maxZipImpulse = 12;
     float jumpSpeed = 6, pointLaunchWindow = .25f, zipLandingWindow = 1.2f;
@@ -247,6 +248,10 @@ struct Input {
     // web, is the swing's own jump at once, the run's speed kept, instead of
     // ending the run and leaving the jump to the game (v5's hand-back wait).
     bool runJump{};
+    // HANG (hang.hpp): he hangs from his web, its swing dying away, and goes
+    // up it (1) or down it (-1).
+    bool hanging{};
+    int climb{};
 };
 // The tracking space's orientation in the world (Rig::orientation): hand
 // motion relative to the head turns into the world with it.

@@ -1,5 +1,6 @@
 #pragma once
 #include "body_calibration.hpp"
+#include "limbs.hpp"
 #include "math.hpp"
 #include <cstddef>
 #include <cstdint>
@@ -265,6 +266,11 @@ uint32_t stop();
 // the pose job then puts his arms up / swings his arm on his skeleton for as long as the move shows. Needs
 // the body hook (the BODY setting) to be running; any thread.
 void guardPose(uint64_t enemyRecord, uint32_t move, float strength = 1.f);
+// Enemies' limbs in the player's hands (limbs.hpp's Calls): the joints of the
+// character whose model-space joints are at `address`, once a pose job wrote
+// them; and who is held or thrown now. Any thread.
+bool limbJoints(uint64_t address, limbs::Joints* out);
+void limbHolds(const limbs::Hold* holds, uint32_t count);
 
 // MODEL FOREARM web aim (vr_settings::Values::webAimSource; web_aim::
 // ForearmAim): each arm as the latest hero pose job's solve left it, world

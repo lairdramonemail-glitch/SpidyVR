@@ -343,6 +343,7 @@ void fault(uint32_t error) {
 // What a grip press would do now with each free hand (AimData): the grab's
 // pick first, as a press makes it, then the swing's shot from where the
 // player stands. Once per input command, while sampled.
+bool hangTrigger[2]{}; // HANG: each hand's trigger at the latest sample
 void previewAims(const Command& c, const Input& in, const Body& player, const WorldQueries& world) {
     if (GetTickCount64() >= aimDeadline || c.serial == aimSerial)
         return;
@@ -659,6 +660,21 @@ void visit(const native_rays::QueryContext& world) {
         // WEB TIE on: off, nothing of it runs.
         const bool tiesOn = webTie.load(std::memory_order_relaxed);
         const bool linesOn = webLinesOn.load(std::memory_order_relaxed);
+        // HANG: with an enemy in one hand, that hand's trigger webs him to the
+        // ceiling over him, or, with none there, under what the web holds.
+        for (unsigned i = 0; i < 2; ++i) {
+            const bool pull = in.hands[i].tracked && in.hands[i].trigger > .65f;
+            const bool pressed = pull && !hangTrigger[i];
+            hangTrigger[i] = pull;
+            if (!pressed || !(c.asks & 64u) || !game_grab::inHand(i) || !finite(in.hands[i].aim.position))
+                continue;
+            const auto roof = world.raycast(in.hands[i].aim.position, {0, 1, 0}, std::min(40.f, maxRayDistance));
+            const auto& web = solver.webs()[1 - i];
+            if (roof && roof->fixed && finite(roof->point) && finite(roof->normal) && roof->normal.y < -.4f)
+                game_grab::tie(i, roof->point, normalized(roof->normal), 0, {}, 0, true);
+            else if (web.ready() && !web.airAnchor && finite(web.end()))
+                game_grab::tie(i, web.end(), {0, -1, 0}, 0, {}, 0, true);
+        }
         if (!linesOn && (!webLines.lines().empty() || lineZip.phase() != LineZip::Phase::Idle || lineAim)) {
             // WEB LINES off: its lines go, the player on one with them.
             webLines.clear();
@@ -1907,6 +1923,14 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyAimSample(void* out) {
     }
     ReleaseSRWLockShared(&control);
     return copy(out, &sample, sizeof(sample)) ? 0 : 2201;
+}
+// The skeletons' side of a hand grab (limbs::Calls), from the VR module.
+extern "C" __declspec(dllexport) DWORD WINAPI SpidyGrabLimbs(void* calls) {
+    spidy::limbs::Calls c;
+    if (!calls || !copy(&c, calls, sizeof(c)) || c.bytes != sizeof(c))
+        return 2201;
+    game_grab::limbs(c);
+    return 0;
 }
 // The web grab's telemetry (game_grab::Data): what each hand's web holds.
 extern "C" __declspec(dllexport) DWORD WINAPI SpidyGrabSample(void* out) {

@@ -201,7 +201,7 @@ void WebGrab::letGo(int i, const TargetQueries& targets, const Body& player, boo
         // yanked one flies on where it was going, as anything let go of
         // does: the arm's throw belongs to what the hand holds. Nor does
         // one hand letting go throw what the other still holds.
-        if (stillHeld && other.byHand)
+        if (stillHeld && other.byHand && !other.limb)
             anchorHand(1 - i, target->position);
         end(i, GrabEventKind::Release);
         return;
@@ -330,6 +330,12 @@ Input WebGrab::claim(float seconds, const Input& in, const WorldQueries& world, 
                         g.end = object->position;
                         g.length = length(object->position - h.wrist);
                         anchorHand(i, object->position);
+                        g.limb = object->limb;
+                        if (g.limb) {
+                            // The limb's end goes to the hand and turns with it.
+                            g.limbAt = object->limbEnd;
+                            h.offset = h.turn.conjugate().rotate(limited(object->limbEnd - h.wrist, .3f));
+                        }
                         h.owned = true;
                         h.triggerReleased = h.reeling = h.yankUsed = false;
                         h.pullDistance = h.pullTime = h.obstructed = 0;
@@ -439,6 +445,7 @@ float WebGrab::planYank(Vec3 from, Vec3 hold, Vec3 holdVelocity, float speed, fl
 }
 void WebGrab::step(float dt, const WorldQueries& world, const TargetQueries& targets,
                    std::vector<TargetCommand>& out) {
+    auto& commands = out;
     if (!std::isfinite(dt) || dt <= 0 || dt > .05f)
         return;
     const auto first = out.size();
@@ -476,6 +483,48 @@ void WebGrab::step(float dt, const WorldQueries& world, const TargetQueries& tar
             // with the wrist. The brake law, with gravity (which every law
             // adds) carried by the hand.
             const float strength = config_.webForce / std::max(target->mass, 1.f);
+            if (g.limb) {
+                Vec3 root{};
+                float reach{};
+                if (targets.limbRoot(g.target, g.limb, root, reach) && finite(root) && reach > .1f) {
+                    // The limb is a rope from the hand to its shoulder or hip.
+                    const Vec3 tip = wrist + h.turn.rotate(h.offset);
+                    g.limbAt = tip;
+                    const float span = length(tip - root);
+                    if (span > reach + config_.characterSlip) {
+                        WebGrab::end(i, GrabEventKind::Lost);
+                        continue;
+                    }
+                    TargetCommand c{g.target, g.kind, TargetCommand::Mode::Rope};
+                    c.byHand = true;
+                    c.ropes[0] = {tip - (root - p), h.wristVelocity, reach * .97f};
+                    c.ropeCount = 1;
+                    c.response = config_.tetherResponse;
+                    c.damping = config_.swingDamping;
+                    c.maxAcceleration = strength;
+                    c.slack = span < reach * .97f;
+                    const float away = span > 1e-3f ? dot(h.wristVelocity, (tip - root) / span) : 0.f;
+                    c.lifts = span > reach + .12f || (!c.slack && away > config_.liftSpeed);
+                    g.length = distance;
+                    g.taut = !c.slack;
+                    g.tension = c.slack ? 0.f
+                                        : std::clamp(length(advance(c, p, v, dt, gravity) - (v + gravity * dt)) /
+                                                         (dt * strength),
+                                                     0.f, 1.f);
+                    if (!existing)
+                        commands.push_back(c);
+                    else if (existing->mode == TargetCommand::Mode::Rope && existing->byHand &&
+                             existing->ropeCount == 1) {
+                        existing->ropes[existing->ropeCount++] = c.ropes[0];
+                        existing->lifts = existing->lifts || c.lifts;
+                        existing->slack = existing->slack && c.slack;
+                    }
+                    continue;
+                }
+                // It cannot be told any more: he is held whole, where he is.
+                g.limb = 0;
+                anchorHand(i, p);
+            }
             const bool character = g.kind == TargetKind::Character;
             const Vec3 arm = holdFrame(i).rotate(h.offset);
             const Vec3 miss = wrist + arm - p;

@@ -484,7 +484,11 @@ GameMotionFrame GameTrackingRig::update(const XrFrame& f, Vec3 feet, Vec3 gameFo
     }
     flip.head = f.head.orientation;
     flip.seconds = f.seconds;
-    if (autoSettings_.enabled ? automatic_.level() : flip_.level())
+    constexpr float hangSeconds = .7f;
+    const bool hangs = hang_ && !flip.surface;
+    if (hangs || hangTurn_ > 0)
+        flip.airborne = false; // no flip of its own meanwhile
+    if ((autoSettings_.enabled ? automatic_.level() : flip_.level()) && hangTurn_ <= 0)
         rig_.pivot = f.head.position;
     // REALISTIC FLIPS: the swing's flight and the arms turn the player
     // (RealisticFlip). A pressed in the air rights them; with FLIPS on, the
@@ -542,6 +546,16 @@ GameMotionFrame GameTrackingRig::update(const XrFrame& f, Vec3 feet, Vec3 gameFo
         automaticHands_.reset();
         flip_.reset(f.jump);
         rig_.tilt = {};
+    }
+    // HANG: over about the way the player faces, so that he still faces it.
+    if (hangs && hangTurn_ <= 0) {
+        const Vec3 ahead = horizontal(f.head.orientation.rotate({0, 0, -1}));
+        hangAxis_ = length(ahead) > .5f ? ahead : Vec3{0, 0, -1};
+    }
+    hangTurn_ = std::clamp(hangTurn_ + (hangs ? f.seconds : -f.seconds) / hangSeconds, 0.f, 1.f);
+    if (hangTurn_ > 0) {
+        const float e = hangTurn_ * hangTurn_ * (3 - 2 * hangTurn_);
+        rig_.tilt = unit(Quat::around(hangAxis_, 3.1415927f * e) * rig_.tilt);
     }
     // Standing on the surface: the tracking space turns onto it about the
     // eyes, each frame the short way from where its up is, so a corner's
