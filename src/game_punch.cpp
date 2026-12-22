@@ -61,6 +61,10 @@ bool turnSeen{};
 // machine his flight is steered through; and the blows' velocities waiting
 // for their thugs' flights.
 WebStrike strike{WebStrikeConfig{}};
+// A fist thrown at an enemy out of reach flies the player to him. Off in this
+// build: a hand that reaches for an enemy to grab him, or swings one it
+// holds, would set it off (HAND GRAB). Within reach a punch lands as before.
+constexpr bool autoLunge = false;
 Flow flow{FlowConfig{}};
 // Called blows: what the flow calls, and the player's head at the latest
 // sample (which way he sees the one he hits).
@@ -916,7 +920,12 @@ Opened game_punch::update(float seconds, const Input& in, const Player& player, 
     // to fly to. (Without one, from an older headset module, the fist picks.)
     const bool looking = finite(in.look) && length(in.look) > .5f;
     const std::span<const FightTarget> strikeable =
-        looking && !wish.target ? std::span<const FightTarget>{} : std::span<const FightTarget>{enemies};
+        !autoLunge || (looking && !wish.target) ? std::span<const FightTarget>{} : std::span<const FightTarget>{enemies};
+    // Nor does the player's own flight become a dive at anyone while a hand
+    // holds an enemy: he moves with the one he carries.
+    const bool carrying = player.holds[0] || player.holds[1];
+    const std::span<const FightTarget> diveable =
+        carrying ? std::span<const FightTarget>{} : std::span<const FightTarget>{enemies};
     if (const auto strikeOpened = strike.open(seconds, fists, head, player.feet, strikeable, world, wish)) {
         // The blow lands as the player arrives: not on the way, off a fist
         // the flight carries through him.
@@ -927,7 +936,7 @@ Opened game_punch::update(float seconds, const Input& in, const Player& player, 
         tally.swung += strikeOpened->called;
         tally.held += strikeOpened->held;
         tally.distance = strikeOpened->distance;
-    } else if (const auto dove = strike.dive(player.velocity, player.grounded, head, player.feet, enemies, world,
+    } else if (const auto dove = strike.dive(player.velocity, player.grounded, head, player.feet, diveable, world,
                                              wish.target, punches.config())) {
         // His own flight into the marked enemy: a swing, a zip, a jump or a
         // fall that takes him at him fast, feet first (WebStrike::dive). The
