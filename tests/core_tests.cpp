@@ -16,6 +16,7 @@
 #include "spidy/game_pad.hpp"
 #include "spidy/frame_stats.hpp"
 #include "spidy/gadget_wheel.hpp"
+#include "spidy/allies.hpp"
 #include "spidy/home_spots.hpp"
 #include "spidy/phone.hpp"
 #include "spidy/reel_haptics.hpp"
@@ -14978,6 +14979,43 @@ int main() {
         // Let go: the game's own pose is back.
         for(int i=0;i<90;++i){flail(5);const auto game=p;limbs::pose(p.data(),man.rig,nullptr,place,dt,s);if(i>60)check(p==game,"he stayed stiff");}
         check(s.idle()&&s.kept.empty(),"the pose was not forgotten");
+    });
+    test("the other two Spider-Men: join in turn, leave in turn; follow on the ground, on a swing and over a wall; fight", [] {
+        using namespace allies;
+        {std::uint32_t here=0;bool leaving=false;const std::uint32_t want[]{1,3,2,0,1,3,2,0};for(const auto w:want){here=pressed(here,leaving);check(here==w,"the presses go another way");}}
+        // Flat ground at 0, and a building across the way when `block`.
+        struct City:World{bool block{};std::optional<RayHit> raycast(Vec3 o,Vec3 d,float reach)const override{
+                std::optional<RayHit> best;const auto take=[&](float t,Vec3 n){if(t>=0&&t<=reach&&(!best||t<length(best->point-o)))best=RayHit{o+d*t,n,1,true};};
+                if(d.y<-1e-4f&&o.y>=0)take(-o.y/d.y,{0,1,0});
+                if(block){if(d.z<-1e-4f&&o.z>-40){const float t=(-40-o.z)/d.z;const auto p=o+d*t;if(std::abs(p.x)<30&&p.y<20)take(t,{0,0,1});}
+                    if(d.y<-1e-4f&&o.y>=20){const float t=(20-o.y)/d.y;const auto p=o+d*t;if(std::abs(p.x)<30&&p.z<-40&&p.z>-60)take(t,{0,1,0});}}
+                return best;}
+            bool exists(std::uint64_t)const override{return true;}MoveResult sweep(Vec3,Vec3 to,float)const override{return {to,{},false};}} city;
+        Ally one(0),two(1);Around a;a.hero={0,1,0};a.heroGrounded=true;
+        one.join(a,city);two.join(a,city);
+        const float dt=1.f/60;const auto both=[&]{one.update(dt,a,city,two.target());two.update(dt,a,city,one.target());
+            for(const auto* m:{&one,&two})check(finite(m->pose().position)&&m->pose().position.y>-.05f&&std::abs(length(m->pose().up)-1)<.01f&&
+                std::abs(length(m->pose().forward)-1)<.01f,"a pose of nothing, or under the street");};
+        for(int i=0;i<400;++i)both();
+        check(length(one.pose().position)<4&&length(two.pose().position)<4&&length(one.pose().position-two.pose().position)>2,"not beside him");
+        check(one.pose().clip==Clip::idle&&one.pose().position.y<.01f&&!one.pose().webbed,"not standing");
+        // The hero swings off down the street, 12 m up at 20 m/s.
+        a.heroGrounded=false;a.heroVelocity={0,0,20};int webs=0;float worst=0;
+        for(int i=0;i<600;++i){a.hero=Vec3{0,12,i*dt*20};both();webs+=one.pose().webbed;if(i>200)worst=std::max(worst,length(one.pose().position-a.hero));}
+        check(webs>60&&worst<30,"he did not keep up on webs");
+        a.hero.y=1;a.heroVelocity={};a.heroGrounded=true;for(int i=0;i<500;++i)both();
+        check(length(one.pose().position-a.hero)<4&&one.pose().clip==Clip::idle,"did not come down beside him");
+        // Beyond a building 20 m high.
+        city.block=true;a.hero={0,1,-20};one.join(a,city);for(int i=0;i<300;++i)both();a.hero={0,21,-50};
+        for(int i=0;i<900;++i)both();check(length(one.pose().position-a.hero)<5&&one.pose().position.y>19.9f,"did not get up on the roof");
+        // Two enemies: one each, struck from arm's length; and back beside him after.
+        city.block=false;a.hero={0,1,0};for(int i=0;i<400;++i)both();
+        const Enemy foes[]{{7,{8,0,0}},{8,{-8,0,3}}};a.enemies=foes;int hits[2]{},heavy=0;
+        for(int i=0;i<600;++i){Ally* m[]{&one,&two};for(int k=0;k<2;++k)if(const auto b=m[k]->update(dt,a,city,m[1-k]->target())){
+                const auto& e=b->id==7?foes[0]:foes[1];check(length(m[k]->pose().position-e.feet)<2.6f&&dot(b->direction,e.feet-m[k]->pose().position)>0,"struck from afar");++hits[k];heavy+=b->heavy;}}
+        check(one.target()!=two.target()&&hits[0]>5&&hits[1]>5&&heavy>2,"no fight");
+        a.enemies={};for(int i=0;i<500;++i)both();check(length(one.pose().position-a.hero)<5&&length(two.pose().position-a.hero)<5&&!one.target(),"they stayed at the fight");
+        one.leave();check(!one.here(),"he did not leave");
     });
     test("the penthouse's places: one at a time, each within reach, and a Y at one is only that place's", [] {
         using namespace home_spots;

@@ -1,0 +1,349 @@
+#pragma once
+#include "swing.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <span>
+
+// The other two Spider-Men (the player, December 22: the drone gadget brings
+// the one in the Raimi suit, then the one of The Amazing Spider-Man; the next
+// presses send them away in that order; they "help with combat", and with no
+// fight on "follow the player around by swinging and jumping like Spidey").
+// The game's own double of Spider-Man has his body and his moves and no mind
+// of his own: this is his mind. It runs where the game answers rays
+// (game_grab::step); game_allies.cpp gives it the body.
+//
+// Engine independent (tests/core_tests.cpp).
+namespace spidy::allies {
+constexpr unsigned count = 2;
+// What a press of the gadget does, from who is there: the first joins, the
+// second joins, the first leaves, the second leaves.
+constexpr std::uint32_t pressed(std::uint32_t here, bool& leaving) {
+    if (here == 0) {
+        leaving = false;
+        return 1;
+    }
+    if (here == 3) {
+        leaving = true;
+        return 2;
+    }
+    if (here == 1 && !leaving)
+        return 3;
+    leaving = false;
+    return 0;
+}
+enum class Clip : std::uint32_t { idle, jump, flip, spin, fall, swing, land, hit1, hit2, hit3, hit4, hit5, count };
+struct Pose {
+    Vec3 position{}, velocity{}; // the feet
+    Vec3 forward{0, 0, 1}, up{0, 1, 0};
+    Clip clip{};
+    std::uint32_t play{}; // changes with each clip begun
+    std::uint32_t webbed{};
+    Vec3 anchor{};
+};
+// Between the two modules: in, who is wanted; out, where they are, and how
+// many blows they landed and fights they ended.
+struct Exchange {
+    std::uint32_t bytes = sizeof(Exchange), wanted{};
+    std::uint32_t here{}, blows{}, fightsOver{}, step{};
+    Pose poses[count];
+};
+struct Enemy {
+    std::uint64_t id{};
+    Vec3 feet{};
+};
+struct Around {
+    Vec3 hero{}, heroVelocity{}; // the middle of him
+    Vec3 look{0, 0, -1};
+    bool heroGrounded{};
+    std::span<const Enemy> enemies{};
+};
+struct Blow {
+    std::uint64_t id{};
+    Vec3 point{}, direction{};
+    bool heavy{};
+};
+class Ally {
+  public:
+    explicit Ally(unsigned which = 0) : side_(which ? 1.f : -1.f), which_(which) {}
+    bool here() const {
+        return here_;
+    }
+    std::uint64_t target() const {
+        return target_;
+    }
+    const Pose& pose() const {
+        return pose_;
+    }
+    void leave() {
+        here_ = false;
+        target_ = 0;
+    }
+    void join(const Around& a, const WorldQueries& world) {
+        here_ = true;
+        target_ = 0;
+        pose_.play++;
+        behind(a, world, 16);
+    }
+    // One step; a blow to strike now, or none.
+    std::optional<Blow> update(float dt, const Around& a, const WorldQueries& world, std::uint64_t othersTarget) {
+        if (!here_ || !(dt > 0) || !finite(a.hero))
+            return {};
+        if (!finite(pose_.position) || length(pose_.position - a.hero) > lostAt)
+            behind(a, world, 30);
+        const Enemy* enemy = choose(a, othersTarget);
+        const Vec3 before = pose_.position;
+        std::optional<Blow> out;
+        rest_ = std::max(0.f, rest_ - dt);
+        if (flying_)
+            fly(dt, a, world, enemy);
+        else if (enemy)
+            out = fight(dt, *enemy, world);
+        else
+            follow(dt, a, world);
+        pose_.velocity = flying_ ? (pose_.position - before) * (1 / dt) : Vec3{};
+        if (length(pose_.velocity) > 90)
+            pose_.velocity = {};
+        return out;
+    }
+
+  private:
+    static constexpr float lostAt = 90, fightReach = 26, arm = 1.05f, middle = 1;
+    static Vec3 flat(Vec3 v) {
+        return {v.x, 0, v.z};
+    }
+    void clip(Clip c) {
+        if (pose_.clip == c && (c == Clip::idle || c == Clip::swing || c == Clip::fall))
+            return;
+        pose_.clip = c;
+        ++pose_.play;
+    }
+    void face(Vec3 way, float share) {
+        way = flat(way);
+        if (length(way) < .05f)
+            return;
+        way = normalized(way);
+        Vec3 f = pose_.forward + (way - pose_.forward) * share;
+        // Straight behind him: turn by way of a side.
+        if (length(flat(f)) < .1f)
+            f = Vec3{way.z, 0, -way.x};
+        pose_.forward = normalized(flat(f));
+    }
+    std::optional<Vec3> ground(Vec3 from, const WorldQueries& world, float reach) const {
+        const auto hit = world.bodyRaycast(from, {0, -1, 0}, reach);
+        return hit && hit->normal.y > .5f ? std::optional(hit->point) : std::nullopt;
+    }
+    Vec3 looking(const Around& a) const {
+        const Vec3 v = flat(a.heroVelocity);
+        if (length(v) > 3)
+            return normalized(v);
+        const Vec3 l = flat(a.look);
+        return length(l) > .1f ? normalized(l) : Vec3{0, 0, -1};
+    }
+    void behind(const Around& a, const WorldQueries& world, float away) {
+        const Vec3 f = looking(a), s{f.z, 0, -f.x};
+        pose_.position = a.hero - f * away + s * (side_ * 4) + Vec3{0, 12, 0};
+        if (const auto g = ground(pose_.position + Vec3{0, 60, 0}, world, 80); g && g->y > pose_.position.y)
+            pose_.position.y = g->y + 1; // a roof there: on it
+        pose_.forward = f;
+        flying_ = false;
+        target_ = 0;
+        start(place(a, world), a, world, false);
+    }
+    // Beside the hero, on what is under it; where he hangs or swings, in the air.
+    // `ahead`: where that will be in so many seconds.
+    static constexpr float swingSeconds = 1.7f;
+    static bool cruising(const Around& a) {
+        return !a.heroGrounded && length(a.heroVelocity) > 8;
+    }
+    Vec3 place(const Around& a, const WorldQueries& world, float ahead = .55f) {
+        const Vec3 f = looking(a), s{f.z, 0, -f.x};
+        const float speed = length(a.heroVelocity);
+        const Vec3 at = a.hero + (speed > 6 ? a.heroVelocity * ahead : Vec3{}) + s * (side_ * (speed > 6 ? 5.f : 2.4f)) -
+                        f * (speed > 6 ? 2.f : .8f);
+        landing_ = false;
+        if (const auto g = ground(at + Vec3{0, 1.5f, 0}, world, speed > 8 && !a.heroGrounded ? 4.f : 40.f)) {
+            landing_ = true;
+            return *g;
+        }
+        return at - Vec3{0, middle, 0};
+    }
+    const Enemy* choose(const Around& a, std::uint64_t others) {
+        const Enemy* best{};
+        float nearest = 1e9f;
+        for (int pass = 0; pass < 2 && !best; ++pass)
+            for (const auto& e : a.enemies) {
+                if (!finite(e.feet) || length(e.feet - a.hero) > fightReach || (!pass && e.id == others))
+                    continue;
+                // The one he is at already, for as long as it stands.
+                const float away = length(e.feet - pose_.position) - (e.id == target_ ? 6.f : 0.f);
+                if (away < nearest) {
+                    nearest = away;
+                    best = &e;
+                }
+            }
+        target_ = best ? best->id : 0;
+        return best;
+    }
+    void start(Vec3 to, const Around& a, const WorldQueries& world, bool leap) {
+        from_ = pose_.position;
+        to_ = to;
+        t_ = 0;
+        // Beside a hero who swings: long arcs of his own, not a hop a moment.
+        const bool along = !leap && cruising(a);
+        if (along)
+            to_ = place(a, world, swingSeconds);
+        const float far = length(to_ - from_);
+        const float pace = leap ? 17.f : std::max(15.f, length(a.heroVelocity) * 1.25f + 6);
+        seconds_ = along ? swingSeconds : std::clamp(far / pace, .42f, 2.4f);
+        const Vec3 half = (from_ + to_) * .5f;
+        swings_ = false;
+        height_ = std::clamp(far * .22f, .9f, 6.f);
+        if (!leap && far > 14) {
+            // Down and up again below a web, as low as the ground lets him.
+            float dip = std::min(far * .16f, 9.f);
+            if (const auto g = ground(half + Vec3{0, 1, 0}, world, 40))
+                dip = std::min(dip, half.y - g->y - 2.2f);
+            if (dip > 1) {
+                swings_ = true;
+                height_ = -dip;
+                pose_.anchor = half + Vec3{0, far * .55f + 9, 0} + Vec3{pose_.forward.z, 0, -pose_.forward.x} * (side_ * 3);
+            }
+        }
+        flying_ = true;
+        pose_.webbed = swings_;
+        ++arcs_;
+        clip(swings_ ? Clip::swing : leap ? Clip::jump : arcs_ % 3 == 0 ? Clip::flip : arcs_ % 3 == 1 ? Clip::jump : Clip::spin);
+    }
+    void settle(Vec3 at) {
+        pose_.position = at;
+        pose_.up = {0, 1, 0};
+        pose_.webbed = 0;
+        flying_ = false;
+        bumps_ = 0;
+    }
+    void fly(float dt, const Around& a, const WorldQueries& world, const Enemy* enemy) {
+        // Where he is going moves on under him.
+        const Vec3 goal =
+            enemy ? beside(*enemy) : place(a, world, cruising(a) ? seconds_ * (1 - t_) : .55f);
+        if (bumps_ == 0 && length(goal - to_) < 60)
+            to_ += (goal - to_) * std::min(1.f, dt * 3);
+        t_ = std::min(1.f, t_ + dt / seconds_);
+        Vec3 next = from_ + (to_ - from_) * t_ + Vec3{0, height_ * 4 * t_ * (1 - t_), 0};
+        const Vec3 way = next - pose_.position;
+        const float step = length(way);
+        if (step > 1e-4f && bumps_ < 5) {
+            const Vec3 d = way * (1 / step);
+            if (const auto hit = world.bodyRaycast(pose_.position + Vec3{0, middle, 0}, d, step + .5f)) {
+                if (hit->normal.y > .5f) {
+                    settle(hit->point);
+                    clip(Clip::land);
+                    rest_ = .25f;
+                    return;
+                }
+                // A wall: up it and over, off its face.
+                const int bumps = bumps_ + 1;
+                start(pose_.position + flat(hit->normal) * 1.2f + Vec3{0, 7, 0}, a, world, true);
+                bumps_ = bumps;
+                return;
+            }
+        }
+        // Never through what is under him: the ground rises, or the hero came down.
+        if (bumps_ < 5)
+            if (const auto g = ground(next + Vec3{0, 1.2f, 0}, world, 1.2f))
+                next.y = std::max(next.y, g->y);
+        pose_.position = next;
+        face(way, std::min(1.f, dt * 10));
+        const Vec3 lean = swings_ ? normalized(pose_.anchor - next) : Vec3{0, 1, 0};
+        pose_.up = normalized(pose_.up + (lean - pose_.up) * std::min(1.f, dt * 8));
+        if (t_ < 1)
+            return;
+        const bool bumped = bumps_ > 0 && bumps_ < 5;
+        flying_ = false;
+        pose_.webbed = 0;
+        if (bumped) {
+            const int bumps = bumps_;
+            start(goal, a, world, false);
+            bumps_ = bumps;
+            return;
+        }
+        bumps_ = 0;
+        if (const auto g = ground(next + Vec3{0, 1, 0}, world, 2.2f)) {
+            settle(*g);
+            if (!enemy) {
+                clip(Clip::land);
+                rest_ = .3f;
+            }
+        }
+    }
+    Vec3 beside(const Enemy& e) const {
+        const Vec3 off = flat(pose_.position - e.feet);
+        return e.feet + (length(off) > .1f ? normalized(off) : pose_.forward * -1.f) * arm;
+    }
+    std::optional<Blow> fight(float dt, const Enemy& e, const WorldQueries& world) {
+        standing_ = false;
+        pose_.up = {0, 1, 0};
+        if (swinging_ > 0) {
+            const float was = swinging_;
+            swinging_ -= dt;
+            face(e.feet - pose_.position, std::min(1.f, dt * 14));
+            if (was > strikeAt && swinging_ <= strikeAt && length(e.feet - pose_.position) < 2.6f) {
+                Blow b;
+                b.id = e.id;
+                b.heavy = ++blows_ % 3 == 0;
+                b.direction = normalized(flat(e.feet - pose_.position) + Vec3{0, b.heavy ? .35f : .1f, 0});
+                b.point = e.feet + Vec3{0, 1.2f, 0};
+                return b;
+            }
+            return {};
+        }
+        if (length(e.feet - pose_.position) > 1.9f) {
+            if (rest_ <= 0) {
+                Around none;
+                start(beside(e), none, world, length(e.feet - pose_.position) < 14);
+            }
+            return {};
+        }
+        face(e.feet - pose_.position, 1);
+        if (rest_ > 0)
+            return {};
+        clip(static_cast<Clip>(static_cast<unsigned>(Clip::hit1) + (blows_ + which_ * 2) % 5));
+        swinging_ = blowSeconds;
+        rest_ = blowSeconds + .12f;
+        return {};
+    }
+    void follow(float dt, const Around& a, const WorldQueries& world) {
+        swinging_ = 0;
+        const Vec3 goal = place(a, world);
+        const float far = length(goal - pose_.position);
+        if (landing_ ? far > (standing_ ? 6.f : 1.5f) : far > 2.5f) {
+            standing_ = false;
+            if (rest_ <= 0)
+                start(goal, a, world, false);
+            return;
+        }
+        standing_ = true;
+        pose_.up = {0, 1, 0};
+        if (landing_) {
+            pose_.webbed = 0;
+            if (rest_ <= 0)
+                clip(Clip::idle);
+            face(length(a.heroVelocity) < 1 ? a.hero - pose_.position : a.heroVelocity, std::min(1.f, dt * 4));
+        } else {
+            // Beside a hero who hangs in the air or on a wall: on a web too.
+            pose_.webbed = 1;
+            pose_.anchor = pose_.position + Vec3{0, 16, 0};
+            clip(Clip::swing);
+        }
+    }
+    static constexpr float blowSeconds = .62f, strikeAt = .38f;
+    float side_{};
+    unsigned which_{}, arcs_{}, blows_{};
+    bool here_{}, flying_{}, swings_{}, landing_{}, standing_{};
+    std::uint64_t target_{};
+    Pose pose_{};
+    Vec3 from_{}, to_{};
+    float t_{}, seconds_ = 1, height_{}, rest_{}, swinging_{};
+    int bumps_{};
+};
+} // namespace spidy::allies

@@ -716,3 +716,7 @@ TUT_CRAWLUP_MKB	Keep using the left stick to crawl up.
 TUT_HANGINGCONTROLS_MKB	Use the left stick to ascend and descend.
 SPECTOGRAPH_TUTORIAL_03_MKB	Use the left stick to move your cursor. Press A to pick up a *fragment*.
 SPECTOGRAPH_TUTORIAL_04_MKB	Place the *fragment* into an available slot and try to match up the *absorption lines*.
+GADGET_SPIDERDRONE	Spider-Men
+AMMO_SPIDERDRONE	Spider-Men
+TECHWEB_UPGRADE_SPIDERDRONE_TITLE	Spider-Men
+TECHWEB_UPGRADE_SPIDERDRONE_DESC	Call in two other Spider-Men to swing with you and fight at your side. Use it again to send them home, one at a time.

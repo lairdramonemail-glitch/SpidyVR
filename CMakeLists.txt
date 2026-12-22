@@ -220,7 +220,8 @@ if(SPIDY_BUILD_XR)
   if(SPIDY_BUILD_OBSERVER)
     target_sources(spidy_stereo_probe PRIVATE src/game_xr.cpp src/game_player.cpp src/game_pad.cpp
                    src/game_menu.cpp src/game_time.cpp src/game_extras.cpp src/game_prompts.cpp src/game_steam.cpp
-                   src/phone_music.cpp src/phone_pc_media.cpp src/diag_log.cpp src/voice_pool.cpp)
+                   src/phone_music.cpp src/phone_pc_media.cpp src/diag_log.cpp src/voice_pool.cpp
+                   src/game_allies.cpp assets/voices/voices.rc)
     # The build's id in the session's diagnostics (diag_log.hpp): the commit where git knows it, and
     # always when it was configured, so two builds of one version can be told apart.
     find_package(Git QUIET)

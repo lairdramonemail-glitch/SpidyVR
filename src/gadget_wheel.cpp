@@ -26,7 +26,7 @@ const char* gadgetName(Gadget g) {
     case Gadget::concussionBlast:
         return "CONCUSSION BLAST";
     case Gadget::spiderDrone:
-        return "SPIDER-DRONE";
+        return "SPIDER-MEN";
     case Gadget::suspensionMatrix:
         return "SUSPENSION MATRIX";
     case Gadget::gameWebShooter:

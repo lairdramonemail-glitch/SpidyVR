@@ -6,6 +6,7 @@
 // would not fling, is steered through his mover, the game's rays keeping him
 // out of walls and the ground.
 #include "spidy/game_grab.hpp"
+#include "spidy/allies.hpp"
 #include "spidy/limbs.hpp"
 #include "spidy/game_focus.hpp"
 #include "spidy/game_guard.hpp"
@@ -1622,11 +1623,90 @@ std::optional<GrabTarget> game_grab::preview(unsigned hand, Pose aim, const Worl
 bool game_grab::holds(unsigned hand) {
     return hand < 2 && core.grabs()[hand].phase != GrabPhase::None;
 }
+// The other two Spider-Men (allies.hpp): their minds, on the web grab's own
+// steps, with its enemies, its rays and its blows.
+namespace {
+SRWLOCK allyLock = SRWLOCK_INIT;
+allies::Exchange allyData;
+allies::Ally allyMinds[allies::count]{allies::Ally(0), allies::Ally(1)};
+bool allyFight{};
+float allyQuiet{};
+void stepAllies(float dt, const WorldQueries& world) {
+    AcquireSRWLockShared(&allyLock);
+    const auto wanted = allyData.wanted;
+    ReleaseSRWLockShared(&allyLock);
+    bool any = wanted != 0;
+    for (const auto& m : allyMinds)
+        any = any || m.here();
+    if (!any || !finite(heroBody.position))
+        return;
+    std::vector<allies::Enemy> enemies;
+    for (const auto& c : candidates) {
+        Vec3 at{};
+        if (game_targets::enemy(c) && game_targets::live(base, c) && game_targets::fighting(base, c) &&
+            game_targets::up(base, c) && game_targets::position(c, at))
+            enemies.push_back({c.record, at});
+    }
+    allies::Around around;
+    around.hero = heroBody.position;
+    around.heroVelocity = finite(heroBody.velocity) ? heroBody.velocity : Vec3{};
+    around.heroGrounded = heroBody.grounded;
+    around.enemies = enemies;
+    unsigned landed{};
+    for (unsigned i = 0; i < allies::count; ++i) {
+        auto& mind = allyMinds[i];
+        if (!((wanted >> i) & 1u)) {
+            mind.leave();
+            continue;
+        }
+        if (!mind.here())
+            mind.join(around, world);
+        if (const auto b = mind.update(dt, around, world, allyMinds[1 - i].target())) {
+            StrikeBlow hit;
+            hit.damage = b->heavy ? 16.f : 9.f;
+            hit.knockback = b->heavy ? 5 : 2;
+            hit.knockbackAmount = b->heavy ? knockAmount : 1.f;
+            hit.fling = b->heavy;
+            landed += blow(b->id, 0, b->point, b->direction, hit);
+        }
+    }
+    bool over{};
+    if (landed)
+        allyFight = true;
+    allyQuiet = enemies.empty() ? allyQuiet + dt : 0;
+    if (allyFight && allyQuiet > 1.5f) {
+        allyFight = false;
+        over = true;
+    }
+    AcquireSRWLockExclusive(&allyLock);
+    allyData.here = 0;
+    for (unsigned i = 0; i < allies::count; ++i)
+        if (allyMinds[i].here()) {
+            allyData.here |= 1u << i;
+            allyData.poses[i] = allyMinds[i].pose();
+        }
+    allyData.blows += landed;
+    allyData.fightsOver += over;
+    ++allyData.step;
+    ReleaseSRWLockExclusive(&allyLock);
+}
+} // namespace
+extern "C" __declspec(dllexport) DWORD WINAPI SpidyAllies(void* inout) {
+    auto* e = static_cast<allies::Exchange*>(inout);
+    if (!e || e->bytes != sizeof(*e))
+        return 2201;
+    AcquireSRWLockExclusive(&allyLock);
+    allyData.wanted = e->wanted;
+    *e = allyData;
+    ReleaseSRWLockExclusive(&allyLock);
+    return 0;
+}
 void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
     if (!offered || !std::isfinite(dt) || dt <= 0 || dt > .05f)
         return;
     hero = player;
     observe(dt);
+    stepAllies(dt, world);
     watchNeighbours(dt);
     commands.clear();
     core.step(dt, world, targets, commands);

@@ -46,6 +46,7 @@
 #include "spidy/hand_pose.hpp"
 #include "spidy/impact_sound.hpp"
 #include "spidy/voice_pool.hpp"
+#include "spidy/game_allies.hpp"
 #include "spidy/native_eye_frame.hpp"
 #include "spidy/native_eye_gpu.hpp"
 #include "spidy/native_eye_history.hpp"
@@ -6239,6 +6240,21 @@ DWORD WINAPI run(void*) {
                             line.seed = 3.1f + static_cast<float>(i) * .9f + strand.anchor.x * .23f;
                             appendWeb(vertices, line, viewer, pixelAngle, tieLook);
                         }
+                        // The webs the other two Spider-Men swing on.
+                        if (!bare) {
+                            game_allies::Web theirs[2];
+                            const unsigned n = game_allies::webs(theirs);
+                            for (unsigned i = 0; i < n; ++i) {
+                                WebLine line;
+                                line.start = theirs[i].hand;
+                                line.end = theirs[i].anchor;
+                                line.slack = 0;
+                                line.extended = 1;
+                                line.splat = false;
+                                line.seed = 5.3f + static_cast<float>(i);
+                                appendWeb(vertices, line, viewer, pixelAngle, tieLook);
+                            }
+                        }
                         // Web lines and the strands of thugs hung from them: only ever
                         // in the game's own rope (native_webs). The overlay drew a thin white
                         // strand for one the game had not drawn yet - each new line's first
@@ -6789,6 +6805,7 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyXrStart(void* input) {
     }
     sampleTie = reinterpret_cast<BridgeCall>(GetProcAddress(rays, "SpidyTieSample"));
     sampleLine = reinterpret_cast<BridgeCall>(GetProcAddress(rays, "SpidyLineSample"));
+    game_allies::minds(reinterpret_cast<unsigned long(__stdcall*)(void*)>(GetProcAddress(rays, "SpidyAllies")));
     sampleAim = reinterpret_cast<BridgeCall>(GetProcAddress(rays, "SpidyAimSample"));
     // Optional: an older ray module has no guards.
     guardNote = reinterpret_cast<BridgeCall>(GetProcAddress(rays, "SpidyGuardNote"));

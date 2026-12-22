@@ -1,5 +1,6 @@
 // The hero's outfit and enemies' weapons (game_extras.hpp).
 #include "spidy/game_extras.hpp"
+#include "spidy/game_allies.hpp"
 #include "spidy/game_fp.hpp"
 #include "spidy/game_time.hpp"
 #include <MinHook.h>
@@ -683,6 +684,7 @@ void stepHome() {
     }
 }
 void onUpdate() {
+    game_allies::update(hero.load(std::memory_order_relaxed) != 0);
     if (warps.load(std::memory_order_relaxed)) {
         stepHome();
         stepVisit();
@@ -705,6 +707,7 @@ void game_extras::install(uintptr_t gameBase) {
     lights = std::all_of(std::begin(lightChecks), std::end(lightChecks), same);
     saves = std::all_of(std::begin(saveChecks), std::end(saveChecks), same);
     people = std::all_of(std::begin(peopleChecks), std::end(peopleChecks), same);
+    game_allies::install(base);
     game_time::onUpdate(&onUpdate);
     if (!drawnHooked && same({drawnRva, {0x44, 0x8b, 0x51, 0x10, 0x33, 0xc0, 0x44, 0x8b, 0xca, 0x4c, 0x8b, 0xc1, 0x45, 0x85, 0xd2, 0x7e}})) {
         const auto s = MH_Initialize();
@@ -749,6 +752,7 @@ void game_extras::install(uintptr_t gameBase) {
 }
 void game_extras::uninstall() {
     game_time::onUpdate(nullptr);
+    game_allies::uninstall();
     for (int i = 0; i < 2; ++i)
         if (originalNotices[i])
             MH_DisableHook(reinterpret_cast<void*>(base + noticeRvas[i]));

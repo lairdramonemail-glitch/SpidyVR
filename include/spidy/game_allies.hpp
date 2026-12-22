@@ -1,0 +1,22 @@
+#pragma once
+#include "math.hpp"
+#include <cstdint>
+
+// The body of the other two Spider-Men (allies.hpp has their minds): the
+// game's own double of its hero (npc_spiderman_proxy.actor: his model and his
+// moves, no bot), in the Raimi and the Amazing suit's models. The drone
+// gadget's spawn (d2dff0) brings or sends them away instead of its drone.
+namespace spidy::game_allies {
+// Main thread hooks; `base` is the game's image.
+void install(uintptr_t base);
+void uninstall();
+// SpidyAllies of the ray module (game_grab.cpp); null: none.
+void minds(unsigned long(__stdcall* exchange)(void*));
+// Called on the game's main thread each update (game_extras).
+void update(bool inGame);
+// Their webs, for the headset: from a hand to where it holds. How many.
+struct Web {
+    Vec3 hand{}, anchor{};
+};
+unsigned webs(Web (&out)[2]);
+} // namespace spidy::game_allies

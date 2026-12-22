@@ -1,0 +1,414 @@
+// The other two Spider-Men in the game (game_allies.hpp).
+#include "spidy/game_allies.hpp"
+#include "spidy/allies.hpp"
+#include "spidy/game_fp.hpp"
+#include "spidy/voice_pool.hpp"
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <iterator>
+#include <windows.h>
+#include <MinHook.h>
+
+namespace spidy {
+namespace {
+using allies::Clip;
+struct Check {
+    uintptr_t rva;
+    unsigned char bytes[16];
+};
+constexpr uintptr_t gadgetRva = 0xd2dff0, // the drone gadget's own spawn: (parameters, ...), its actor or null
+    movieRva = 0x17a4e20,                 // MovieSystem's OpenBink (system, slot out, path, config, ...)
+    loaderRva = 0x20cf890, loader = 0x63f0fe0, // load an asset by its path (loader, path, 0, 0)
+    actorAssetRva = 0x159f3c0, actorAssets = 0x60421e0, pendingRva = 0x159e9d0, modelReadyRva = 0x20cd720,
+    paramsRva = 0x159ec90, placeRva = 0x15a07e0, createRva = 0x190cfa0, actorSystem = 0x7a42f80,
+    setUpRva = 0x159db20, activateRva = 0x159c9c0, resolveRva = 0x15a0560, removeRva = 0x1f65270,
+    swapModelRva = 0x2135290, setMatrixRva = 0x191c0e0, playRva = 0x15bae90, addSetRva = 0x15e8d40,
+    findInTableRva = 0x16799a0, findInListRva = 0x167ab40, animType = 0x73d09e0;
+constexpr Check checks[] = {
+    {gadgetRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x20, 0x4c, 0x8d, 0x05, 0x9f, 0x1b, 0x38}},
+    {loaderRva, {0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x6c, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57}},
+    {0x20ceb60, {0x48, 0x8d, 0x05, 0x79, 0x24, 0x32, 0x04, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc}},
+    {actorAssetRva, {0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xd9, 0x8b, 0xc2, 0x48, 0xb9, 0x00, 0x00, 0x00}},
+    {pendingRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0x99, 0x80, 0x00, 0x00}},
+    {modelReadyRva, {0x40, 0x53, 0x41, 0x57, 0x48, 0x83, 0xec, 0x28, 0x49, 0xbf, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff}},
+    {paramsRva, {0x33, 0xc0, 0x48, 0x89, 0x0a, 0x48, 0x89, 0x42, 0x08, 0x48, 0x89, 0x42, 0x10, 0x48, 0x89, 0x42}},
+    {placeRva, {0x48, 0x83, 0xec, 0x28, 0x48, 0x89, 0x5c, 0x24, 0x30, 0x48, 0x8b, 0xd9, 0x48, 0x89, 0x6c, 0x24}},
+    {createRva, {0x48, 0x89, 0x5c, 0x24, 0x10, 0x57, 0x48, 0x83, 0xec, 0x20, 0x4c, 0x8b, 0x99, 0x08, 0x14, 0x00}},
+    {setUpRva, {0x40, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xec}},
+    {activateRva, {0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x6c, 0x24, 0x18, 0x56, 0x57, 0x41, 0x56, 0x48, 0x81}},
+    {resolveRva, {0x44, 0x8b, 0x01, 0x41, 0x8b, 0xd0, 0xc1, 0xea, 0x14, 0x81, 0xe2, 0xff, 0x07, 0x00, 0x00, 0x74}},
+    {removeRva, {0x89, 0x4c, 0x24, 0x08, 0x48, 0x83, 0xec, 0x28, 0x48, 0x8d, 0x4c, 0x24, 0x30, 0xe8, 0xde, 0xb2}},
+    {swapModelRva, {0x40, 0x57, 0x41, 0x56, 0x48, 0x81, 0xec, 0xb8, 0x01, 0x00, 0x00, 0x48, 0x8b, 0xf9, 0x48, 0x85}},
+    {playRva, {0x48, 0x89, 0x5c, 0x24, 0x20, 0x56, 0x57, 0x41, 0x56, 0x48, 0x83, 0xec, 0x30, 0xf3, 0x0f, 0x10}},
+    {addSetRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x6c, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57}},
+};
+constexpr Check movieCheck{movieRva,
+                           {0x48, 0x89, 0x5c, 0x24, 0x18, 0x48, 0x89, 0x4c, 0x24, 0x08, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41}};
+constexpr const char* doublePath = "characters/npc/npc_spiderman_proxy/npc_spiderman_proxy.actor";
+constexpr const char* traversalPath = "characters/hero/hma_master/spiderman_traversal.animset";
+constexpr const char* modelPaths[allies::count] = {"characters/hero/hero_spiderman_raimi/hero_spiderman_raimi.model",
+                                                   "characters/hero/hero_spiderman_tasm/hero_spiderman_tasm.model"};
+constexpr const char* names[allies::count] = {"Raimi suit", "Amazing suit"};
+// The game's names for his moves, the first that he has.
+constexpr const char* moves[static_cast<size_t>(Clip::count)][3] = {
+    {"Idle", "Performance_Idle", "LedgePerch_Idle"},
+    {"Air_Jump", "Sprint_Jump", "Stand_Jump"},
+    {"Air_ToTrick_Flip_Fwd", "Trick_Flip_Fwd", "Sprint_Jump"},
+    {"Air_ToTrick_Spin_L", "Trick_Spin_L", "Sprint_High_Jump"},
+    {"Fall_Cycle", "Spawn_Fall", "Stand_Jump"},
+    {"Web_Swing", "Web_Swing_2RH_A", "Fall_Cycle"},
+    {"Land", "Fall_Land", "Idle"},
+    {"Melee_AirAttack_1", "Webstrike_CloseRange", "Melee_AirAttack_2"},
+    {"Webstrike_CloseRange", "Melee_AirAttack_2", "Melee_AirAttack_1"},
+    {"Melee_DodgeBack_SwingKick", "Melee_AirAttack_3", "Melee_AirAttack_1"},
+    {"Melee_AirAttack_3", "Melee_AirAttack_4", "Melee_AirAttack_1"},
+    {"Webstrike_Attack_Ground", "Melee_AirAttack_4", "Melee_AirAttack_1"},
+};
+constexpr uint64_t assetId(const char* path) {
+    constexpr uint64_t poly = 0xC96C5795D7870F42ull;
+    uint64_t c = poly;
+    for (; *path; ++path) {
+        c ^= static_cast<unsigned char>(*path);
+        for (int k = 0; k < 8; ++k)
+            c = c & 1 ? (c >> 1) ^ poly : c >> 1;
+    }
+    return (c >> 2) | 0x8000000000000000ull;
+}
+static_assert(assetId(modelPaths[0]) == 13101293873981252377ull && assetId(doublePath) == 11558927846412578093ull);
+constexpr uint32_t nameHash(const char* s) {
+    uint32_t c = 0xEDB88320u;
+    for (; *s; ++s) {
+        c ^= static_cast<unsigned char>(*s);
+        for (int k = 0; k < 8; ++k)
+            c = c & 1 ? (c >> 1) ^ 0xEDB88320u : c >> 1;
+    }
+    return c;
+}
+static_assert(nameHash("Stand_Jump") == 0x40a66ef2u);
+
+uintptr_t base{};
+bool ready{}, gadgetHooked{}, movieHooked{};
+std::atomic<uint32_t> presses{};
+std::atomic<unsigned long(__stdcall*)(void*)> exchange{};
+using Gadget = uintptr_t(__fastcall*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
+using Movie = uintptr_t(__fastcall*)(uintptr_t, uint16_t*, const char*, const char*, uintptr_t, uintptr_t, uintptr_t,
+                                     uintptr_t, uintptr_t);
+Gadget originalGadget{};
+Movie originalMovie{};
+
+// Main thread only.
+struct Double {
+    uint32_t handle{}, played{};
+    bool set{};               // his moves on the web are his
+    unsigned dressed{};       // times he was put into his suit
+    uint64_t lookMs{}, bornMs{};
+};
+Double doubles[allies::count];
+uint32_t wanted{};
+bool leaving{}, tried[static_cast<size_t>(Clip::count)]{};
+int chosen[static_cast<size_t>(Clip::count)]{};
+uint64_t askedMs{}, talkMs{};
+uint32_t blowsHeard{}, fightsHeard{}, stepSeen{};
+uint64_t stepMs{};
+unsigned faults{};
+SRWLOCK webLock = SRWLOCK_INIT;
+game_allies::Web webLines[2];
+unsigned webCount{};
+
+bool same(const Check& c) {
+    __try {
+        return std::memcmp(reinterpret_cast<const void*>(base + c.rva), c.bytes, sizeof(c.bytes)) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+template <class T> T value(uintptr_t at) {
+    T v{};
+    std::memcpy(&v, reinterpret_cast<const void*>(at), sizeof(v));
+    return v;
+}
+template <class F> F at(uintptr_t rva) {
+    return reinterpret_cast<F>(base + rva);
+}
+uintptr_t __fastcall gadget(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d) {
+    if (!ready || !exchange.load())
+        return originalGadget(a, b, c, d);
+    presses.fetch_add(1);
+    return 0; // no drone
+}
+uintptr_t __fastcall movie(uintptr_t system, uint16_t* slot, const char* path, const char* config, uintptr_t a,
+                           uintptr_t b, uintptr_t c, uintptr_t d, uintptr_t e) {
+    bool drone{};
+    __try {
+        drone = (path && std::strstr(path, "spider_drone")) || (config && std::strstr(config, "piderdronepreview"));
+        if (drone)
+            *slot = 0xffff; // as for a movie that is not there
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        drone = false;
+    }
+    return drone ? 0 : originalMovie(system, slot, path, config, a, b, c, d, e);
+}
+// The lines: resources of this module, 100 on for the first, 200 for the second.
+enum Line : unsigned { join1, join2, fight1, fight2, fight3, fight4, fight5, praise, over, goodbye };
+void say(unsigned who, unsigned line) {
+    HMODULE self{};
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(&say), &self))
+        return;
+    const auto found = FindResourceW(self, MAKEINTRESOURCEW(100 * (who + 1) + line), MAKEINTRESOURCEW(10));
+    const auto loaded = found ? LoadResource(self, found) : nullptr;
+    const void* wave = loaded ? LockResource(loaded) : nullptr;
+    if (wave)
+        voice_pool::play(wave, SizeofResource(self, found));
+    talkMs = GetTickCount64();
+}
+uintptr_t actorOf(uint32_t handle) {
+    return handle ? at<uintptr_t(__fastcall*)(const uint32_t*)>(resolveRva)(&handle) : 0;
+}
+uintptr_t animOf(uintptr_t actor) {
+    using Find = uintptr_t(__fastcall*)(uintptr_t, uintptr_t);
+    return value<uint16_t>(actor + 0x88) ? at<Find>(findInTableRva)(actor + 0x80, base + animType)
+                                         : at<Find>(findInListRva)(actor + 0x58, base + animType);
+}
+// The model an actor is drawn with: its instance's (+88), by that model's id (+8).
+uint64_t modelOf(uintptr_t actor) {
+    const auto instance = value<uintptr_t>(actor);
+    const auto model = instance ? value<uintptr_t>(instance + 0x88) : 0;
+    return model ? value<uint64_t>(model + 8) : 0;
+}
+void ask(const char* path) {
+    at<uintptr_t(__fastcall*)(uintptr_t, const char*, uintptr_t, uintptr_t)>(loaderRva)(base + loader, path, 0, 0);
+}
+uintptr_t doubleAsset() {
+    const auto asset =
+        at<uintptr_t(__fastcall*)(uintptr_t, uint64_t)>(actorAssetRva)(base + actorAssets, assetId(doublePath));
+    return asset && value<uint8_t>(asset) == 4 && !at<bool(__fastcall*)(uintptr_t)>(pendingRva)(asset) ? asset : 0;
+}
+bool modelReady(unsigned i) {
+    return at<bool(__fastcall*)(uint64_t)>(modelReadyRva)(assetId(modelPaths[i]));
+}
+void matrixOf(const allies::Pose& p, float ahead, float (&m)[16]) {
+    const Vec3 up = normalized(p.up);
+    Vec3 forward = p.forward - up * dot(p.forward, up);
+    forward = length(forward) > .01f ? normalized(forward) : Vec3{0, 0, 1};
+    const Vec3 side = cross(up, forward), at = p.position + p.velocity * ahead;
+    const float all[16]{side.x, side.y, side.z, 0, up.x, up.y, up.z, 0, forward.x, forward.y, forward.z, 0,
+                        at.x,   at.y,   at.z,   1};
+    std::memcpy(m, all, sizeof(all));
+}
+uint32_t create(uintptr_t asset, const float* m) {
+    alignas(16) unsigned char params[0x40]{};
+    alignas(16) float place[16];
+    std::memcpy(place, m, sizeof(place));
+    uint32_t handle{};
+    at<void*(__fastcall*)(uintptr_t, void*)>(paramsRva)(asset, params);
+    at<void(__fastcall*)(void*, const float*)>(placeRva)(params, place);
+    at<void*(__fastcall*)(uintptr_t, uint32_t*, void*)>(createRva)(base + actorSystem, &handle, params);
+    if (const auto actor = actorOf(handle)) {
+        at<void(__fastcall*)(uintptr_t)>(setUpRva)(actor);
+        at<void(__fastcall*)(uintptr_t)>(activateRva)(actor);
+        return handle;
+    }
+    return 0;
+}
+void play(uintptr_t anim, Clip clip) {
+    const auto c = static_cast<size_t>(clip);
+    if (c >= static_cast<size_t>(Clip::count))
+        return;
+    for (; chosen[c] < 3; ++chosen[c]) {
+        uint32_t made{};
+        at<void*(__fastcall*)(uintptr_t, uint32_t*, uint32_t, uint32_t, float, void*)>(playRva)(
+            anim, &made, nameHash(moves[c][chosen[c]]), 0, clip >= Clip::hit1 ? .08f : .16f, nullptr);
+        const bool played = made && !(made & 0x80000000u);
+        if (!tried[c] || !played) {
+            tried[c] = true;
+            char line[128];
+            std::snprintf(line, sizeof(line), "allies: move %s %s (%08x)", moves[c][chosen[c]],
+                          played ? "plays" : "is not his", made);
+            game_fp::note(line);
+        }
+        if (played)
+            return;
+    }
+    chosen[c] = 0;
+}
+void remove(Double& d) {
+    if (d.handle)
+        at<void(__fastcall*)(uint32_t)>(removeRva)(d.handle);
+    d = {};
+}
+// What one press asks for.
+void press() {
+    const auto was = wanted;
+    wanted = allies::pressed(wanted, leaving);
+    for (unsigned i = 0; i < allies::count; ++i)
+        if (((was ^ wanted) >> i) & 1u) {
+            const bool comes = (wanted >> i) & 1u;
+            say(i, comes ? (GetTickCount64() / 1000 & 1 ? join2 : join1) : goodbye);
+            char line[64];
+            std::snprintf(line, sizeof(line), "allies: %s %s", names[i], comes ? "joins" : "leaves");
+            game_fp::note(line);
+        }
+    askedMs = 0;
+}
+void talk(const allies::Exchange& e, uint64_t now) {
+    const bool struck = e.blows != blowsHeard, ended = e.fightsOver != fightsHeard;
+    blowsHeard = e.blows;
+    fightsHeard = e.fightsOver;
+    if (!wanted || !(struck || ended) || now - talkMs < (ended ? 2500u : 8000u))
+        return;
+    const unsigned dice = static_cast<unsigned>(now * 2654435761u >> 16);
+    const unsigned who = wanted == 3 ? dice & 1 : wanted - 1;
+    say(who, ended ? over : (dice >> 1) % 6 == 5 ? praise : fight1 + (dice >> 1) % 5);
+}
+bool step(bool inGame) {
+    __try {
+        const auto now = GetTickCount64();
+        if (!inGame)
+            return true; // a loading screen: what was there went with its level
+        for (auto n = presses.exchange(0); n; --n)
+            press();
+        allies::Exchange e;
+        e.wanted = wanted;
+        const auto minds = exchange.load();
+        if (!minds || minds(&e) != 0)
+            return true;
+        talk(e, now);
+        if (e.step != stepSeen) {
+            stepSeen = e.step;
+            stepMs = now;
+        }
+        const float ahead = std::min(.05f, static_cast<float>(now - stepMs) * .001f);
+        const bool again = wanted && now - askedMs > 1500;
+        if (again) {
+            askedMs = now;
+            ask(doublePath);
+            for (unsigned i = 0; i < allies::count; ++i)
+                ask(modelPaths[i]); // both at once: the second is there when he is called
+        }
+        game_allies::Web lines[2];
+        unsigned count{};
+        for (unsigned i = 0; i < allies::count; ++i) {
+            auto& d = doubles[i];
+            if (!((wanted >> i) & 1u)) {
+                remove(d);
+                continue;
+            }
+            const auto& pose = e.poses[i];
+            if (!((e.here >> i) & 1u) || !finite(pose.position))
+                continue;
+            alignas(16) float m[16];
+            matrixOf(pose, ahead, m);
+            auto actor = actorOf(d.handle);
+            if (!actor) {
+                // Not there yet, or gone with the level he was in.
+                d = {};
+                const auto asset = doubleAsset();
+                if (!asset || !modelReady(i))
+                    continue;
+                d.handle = create(asset, m);
+                d.bornMs = now;
+                actor = actorOf(d.handle);
+                char line[96];
+                std::snprintf(line, sizeof(line), "allies: %s %s (%08x)", names[i],
+                              actor ? "is in the city" : "could not be made", d.handle);
+                game_fp::note(line);
+                if (!actor)
+                    continue;
+            }
+            // Into his suit; and again when the double copies the hero's.
+            if (now - d.lookMs > 400) {
+                d.lookMs = now;
+                if (modelOf(actor) != assetId(modelPaths[i]) && d.dressed < 12 && modelReady(i)) {
+                    at<bool(__fastcall*)(uintptr_t, uint64_t)>(swapModelRva)(actor, assetId(modelPaths[i]));
+                    ++d.dressed;
+                    d.played = 0;
+                    char line[96];
+                    std::snprintf(line, sizeof(line), "allies: %s put on (%u), model %s", names[i], d.dressed,
+                                  modelOf(actor) == assetId(modelPaths[i]) ? "his" : "not his");
+                    game_fp::note(line);
+                }
+            }
+            const auto anim = animOf(actor);
+            if (anim && !d.set) {
+                d.set = true;
+                alignas(16) uintptr_t out[2]{};
+                at<void*(__fastcall*)(uintptr_t, void*, uint64_t, uint32_t, uint32_t)>(addSetRva)(
+                    anim + 0xf0, out, assetId(traversalPath), 0, 0);
+                game_fp::note(out[0] ? "allies: he has the swinging moves" : "allies: the swinging moves are not loaded");
+            }
+            if (anim && d.played != pose.play) {
+                d.played = pose.play;
+                play(anim, pose.clip);
+            }
+            if (const auto instance = value<uintptr_t>(actor))
+                at<void(__fastcall*)(uintptr_t, const float*, uintptr_t)>(setMatrixRva)(instance, m, instance + 0x70);
+            if (pose.webbed && d.dressed && finite(pose.anchor)) {
+                const Vec3 at{m[12], m[13], m[14]}, up{m[4], m[5], m[6]}, side{m[0], m[1], m[2]};
+                lines[count++] = {at + up * 2.05f + side * (i ? .12f : -.12f), pose.anchor};
+            }
+        }
+        AcquireSRWLockExclusive(&webLock);
+        std::copy(std::begin(lines), std::end(lines), std::begin(webLines));
+        webCount = count;
+        ReleaseSRWLockExclusive(&webLock);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+template <class F> bool hook(uintptr_t rva, void* detour, F& original) {
+    const auto s = MH_Initialize();
+    if (s != MH_OK && s != MH_ERROR_ALREADY_INITIALIZED)
+        return false;
+    const auto target = reinterpret_cast<void*>(base + rva);
+    if (!original && MH_CreateHook(target, detour, reinterpret_cast<void**>(&original)) != MH_OK)
+        return false;
+    return MH_EnableHook(target) == MH_OK;
+}
+} // namespace
+
+void game_allies::install(uintptr_t gameBase) {
+    base = gameBase;
+    ready = originalGadget ? std::all_of(std::begin(checks) + 1, std::end(checks), same)
+                           : std::all_of(std::begin(checks), std::end(checks), same);
+    if (ready && !gadgetHooked)
+        gadgetHooked = hook(gadgetRva, reinterpret_cast<void*>(gadget), originalGadget);
+    if (!movieHooked && (originalMovie || same(movieCheck)))
+        movieHooked = hook(movieRva, reinterpret_cast<void*>(movie), originalMovie);
+    game_fp::note(gadgetHooked ? "allies: the drone gadget calls the other two Spider-Men"
+                               : "allies: not this game version, the gadget is as it was");
+}
+void game_allies::uninstall() {
+    ready = false;
+    exchange = nullptr;
+    if (gadgetHooked)
+        MH_DisableHook(reinterpret_cast<void*>(base + gadgetRva));
+    if (movieHooked)
+        MH_DisableHook(reinterpret_cast<void*>(base + movieRva));
+    gadgetHooked = movieHooked = false;
+}
+void game_allies::minds(unsigned long(__stdcall* call)(void*)) {
+    exchange = call;
+}
+void game_allies::update(bool inGame) {
+    if (!ready)
+        return;
+    if (!step(inGame) && ++faults >= 3) {
+        ready = false; // not again this session
+        AcquireSRWLockExclusive(&webLock);
+        webCount = 0;
+        ReleaseSRWLockExclusive(&webLock);
+        game_fp::note("allies: the game refused them three times; off for this session");
+    }
+}
+unsigned game_allies::webs(Web (&out)[2]) {
+    AcquireSRWLockShared(&webLock);
+    std::copy(std::begin(webLines), std::end(webLines), std::begin(out));
+    const auto n = webCount;
+    ReleaseSRWLockShared(&webLock);
+    return n;
+}
+} // namespace spidy
