@@ -4,6 +4,7 @@
 #include "spidy/game_time.hpp"
 #include <MinHook.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -473,6 +474,27 @@ void __fastcall fadeNear(uintptr_t crowd, void* memory, const float* view, float
     originalFade(crowd, memory, view, dt);
     *off = was;
 }
+// Sable International's soldiers do not notice Peter (the player, December
+// 22: "Peter is not detected by sable"). Whether a bot can be aware of an
+// actor is asked of its awareness (slot 11 of AwarenessBase, 1d898a0; of
+// SkirmishAwareness, 63ed30: its awareness, the entry, the actor's record),
+// which has the bot's own allegiance at +124: SimpleAllegiance, 12 kSableEnemy.
+constexpr uintptr_t noticeRvas[] = {0x1d898a0, 0x63ed30};
+constexpr int32_t sableAllegiance = 12;
+using Notices = bool(__fastcall*)(uintptr_t, uintptr_t, uint64_t);
+Notices originalNotices[2]{};
+bool noticeHooked{};
+std::atomic<uint64_t> overlooked{};
+bool overlooks(uintptr_t awareness, uint64_t actor) {
+    if (!peterNow.load(std::memory_order_relaxed) || !actor || actor != hero.load(std::memory_order_relaxed) ||
+        value<int32_t>(awareness + 0x124) != sableAllegiance)
+        return false;
+    overlooked.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+template <int which> bool __fastcall notices(uintptr_t awareness, uintptr_t entry, uint64_t actor) {
+    return !overlooks(awareness, actor) && originalNotices[which](awareness, entry, actor);
+}
 // Peter's place (game_extras.hpp). Checkpoints by the CRC of their names.
 constexpr uint32_t penthouseIn = 0x4701a16e,  // CHK_NORMANAPT_Penthouse
     penthouseOut = 0x857c3cd6;                // CHK_NORMAN_APT_ABANDON, the roof beside it
@@ -702,6 +724,22 @@ void game_extras::install(uintptr_t gameBase) {
                                                          reinterpret_cast<void**>(&originalFade));
         fadeHooked = made == MH_OK && MH_EnableHook(at) == MH_OK;
     }
+    if (!noticeHooked) {
+        constexpr std::array<uint8_t, 16> starts{0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x6c,
+                                                 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57};
+        void* const detours[] = {reinterpret_cast<void*>(notices<0>), reinterpret_cast<void*>(notices<1>)};
+        const auto s = MH_Initialize();
+        noticeHooked = s == MH_OK || s == MH_ERROR_ALREADY_INITIALIZED;
+        for (int i = 0; i < 2 && noticeHooked; ++i) {
+            const auto at = reinterpret_cast<void*>(base + noticeRvas[i]);
+            noticeHooked = !std::memcmp(at, starts.data(), starts.size()) || originalNotices[i];
+            if (noticeHooked && !originalNotices[i])
+                noticeHooked = MH_CreateHook(at, detours[i], reinterpret_cast<void**>(&originalNotices[i])) == MH_OK;
+        }
+        for (int i = 0; i < 2 && noticeHooked; ++i)
+            noticeHooked = MH_EnableHook(reinterpret_cast<void*>(base + noticeRvas[i])) == MH_OK;
+        game_fp::note(noticeHooked ? "sable: overlooks Peter" : "sable: not this game version");
+    }
     char line[160];
     std::snprintf(line, sizeof(line), "extras: crowd stays %s, solid up close %s, people %s, outfits %s, weapons %s",
                   drawnHooked ? "on" : "off", fadeHooked ? "on" : "off",
@@ -711,6 +749,10 @@ void game_extras::install(uintptr_t gameBase) {
 }
 void game_extras::uninstall() {
     game_time::onUpdate(nullptr);
+    for (int i = 0; i < 2; ++i)
+        if (originalNotices[i])
+            MH_DisableHook(reinterpret_cast<void*>(base + noticeRvas[i]));
+    noticeHooked = false;
     if (fadeHooked) {
         MH_DisableHook(reinterpret_cast<void*>(base + fadeRva));
         fadeHooked = false;

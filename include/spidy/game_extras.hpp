@@ -33,7 +33,7 @@ bool wear(uint64_t heroRecord, bool civilian);
 // Pedestrian Hero Reaction" does, da6610).
 void player(uint64_t heroRecord);
 // Whether he is in the shirt now: Peter, who neither swings nor uses gadgets,
-// and goes at half the pace.
+// and goes at half the pace, and whom Sable's soldiers do not notice.
 bool peter();
 // The weapon out of this enemy's hands, flying at `velocity`. Any thread.
 void disarm(uint64_t record, Vec3 velocity);
