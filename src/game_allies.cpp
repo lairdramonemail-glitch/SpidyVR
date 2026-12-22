@@ -128,7 +128,8 @@ home_decor::Lease lease;
 bool home{};
 uint32_t thingHandles[std::size(home_decor::things)]{};
 uint64_t thingsAskedMs{};
-std::atomic<uint32_t> presses{};
+std::atomic<uint32_t> presses{}, calls{}, hereNow{};
+std::atomic<uint64_t> callAt{};
 std::atomic<unsigned long(__stdcall*)(void*)> exchange{};
 using Gadget = uintptr_t(__fastcall*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
 using Movie = uintptr_t(__fastcall*)(uintptr_t, uint16_t*, const char*, const char*, uintptr_t, uintptr_t, uintptr_t,
@@ -175,6 +176,7 @@ uint32_t wanted{};
 bool leaving{}, tried[static_cast<size_t>(Clip::count)]{};
 int chosen[static_cast<size_t>(Clip::count)]{};
 uint64_t askedMs{}, talkMs{};
+uint32_t callsTold{};
 uint32_t blowsHeard{}, fightsHeard{}, finishersHeard{}, stepSeen{};
 uint64_t stepMs{};
 unsigned faults{}, told{}, blowNotes{};
@@ -557,12 +559,20 @@ bool step(bool inGame, bool street) {
             press();
         allies::Exchange e;
         e.wanted = wanted;
+        e.calls = calls.load();
+        e.callAt = callAt.load();
+        if (e.calls != callsTold) {
+            callsTold = e.calls;
+            say(wanted == 3 ? static_cast<unsigned>(now & 1) : wanted ? wanted - 1 : 0, fight1 + static_cast<unsigned>(now / 16 % 5));
+            game_fp::note("allies: called to a takedown");
+        }
         const bool waiting = std::any_of(comers.begin(), comers.end(), [](const Comer& c) { return !c.handle; });
         e.ring = !waiting ? 0.f : comers.front().street ? 11.f : 5.5f;
         e.aroundFight = waiting && comers.front().street;
         const auto minds = exchange.load();
         if (!minds || minds(&e) != 0)
             return true;
+        hereNow = e.here;
         talk(e, now);
         stepFoes(e, street, now);
         if (e.step != stepSeen) {
@@ -706,6 +716,16 @@ void game_allies::uninstall() {
 }
 void game_allies::minds(unsigned long(__stdcall* call)(void*)) {
     exchange = call;
+}
+bool game_allies::here() {
+    return ready && hereNow.load() != 0;
+}
+bool game_allies::takedown(uint64_t enemy) {
+    if (!ready || !enemy || !hereNow.load())
+        return false;
+    callAt = enemy;
+    calls.fetch_add(1);
+    return true;
 }
 void game_allies::goingHome() {
     lease.ask(GetTickCount64());

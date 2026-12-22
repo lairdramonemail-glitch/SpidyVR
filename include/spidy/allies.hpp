@@ -92,6 +92,11 @@ struct Exchange {
     // the hero, or around the fight there is; out, the ground on it in the open.
     float ring{};
     std::uint32_t aroundFight{};
+    // X and A together (the player, December 22: as Mary Jane calls Spidey in
+    // her mission, "he comes in with a takedown"): in, whom, and how many
+    // calls there have been.
+    std::uint32_t calls{};
+    std::uint64_t callAt{};
     std::uint32_t fighters{}, places{};
     Vec3 hero{}, place[8]{};
 };
@@ -124,7 +129,19 @@ class Ally {
     const Pose& pose() const {
         return pose_;
     }
+    // In at this one, at once, with a finisher.
+    void takedown(std::uint64_t id) {
+        called_ = id;
+        callLeft_ = 6;
+        swinging_ = rest_ = hop_ = 0;
+        finishing_ = calm_ = false;
+        flying_ = false;
+    }
+    bool called() const {
+        return called_ != 0;
+    }
     void leave() {
+        called_ = 0;
         here_ = false;
         target_ = 0;
     }
@@ -144,6 +161,19 @@ class Ally {
         if (!finite(pose_.position) || length(pose_.position - a.hero) > lostAt)
             behind(a, world, 30);
         const Enemy* enemy = choose(a, othersTarget);
+        if (called_ && (callLeft_ -= dt) <= 0)
+            called_ = 0;
+        if (called_) {
+            const Enemy* his{};
+            for (const auto& e : a.enemies)
+                if (e.id == called_ && finite(e.feet) && length(e.feet - pose_.position) < lostAt)
+                    his = &e;
+            if (his) {
+                enemy = his;
+                target_ = his->id;
+            } else
+                called_ = 0; // down already
+        }
         const Vec3 before = pose_.position;
         std::optional<Blow> out;
         hop_ = std::max(0.f, hop_ - dt);
@@ -293,8 +323,8 @@ class Ally {
         if (along)
             to_ = place(a, world, swingSeconds);
         const float far = length(to_ - from_);
-        const float pace = leap ? 17.f : std::max(15.f, length(a.heroVelocity) * 1.25f + 6);
-        seconds_ = along ? swingSeconds : std::clamp(far / pace, .42f, 2.4f);
+        const float pace = called_ ? 34.f : leap ? 17.f : std::max(15.f, length(a.heroVelocity) * 1.25f + 6);
+        seconds_ = along ? swingSeconds : std::clamp(far / pace, called_ ? .3f : .42f, 2.4f);
         const Vec3 half = (from_ + to_) * .5f;
         swings_ = false;
         height_ = std::clamp(far * .22f, .9f, 6.f);
@@ -526,7 +556,8 @@ class Ally {
             if (was < landsAt_ && blowAt_ >= landsAt_ && far < (finishing_ ? 3.4f : 2.6f)) {
                 Blow b;
                 b.id = e.id;
-                b.finisher = finishing_;
+                b.finisher = finishing_ && !e.boss;
+                called_ = 0;
                 b.heavy = ++blows_ % 3 == 0 || finishing_;
                 ++fists_;
                 if (finishing_)
@@ -540,10 +571,10 @@ class Ally {
         if (far > 1.9f) {
             // At him: on foot along the ground, or a leap now and then.
             const bool level = std::abs(to.y) < 1.4f;
-            if (!level || far > 15 || (far > 5 && (blows_ + which_) % 3 == 1)) {
+            if (!level || far > 15 || (far > 4 && called_) || (far > 5 && (blows_ + which_) % 3 == 1)) {
                 if (rest_ <= 0 && hop_ <= 0) {
                     hop_ = .8f;
-                    start(beside(e), a, world, far < 15);
+                    start(beside(e), a, world, far < 15 && !called_);
                     return {};
                 }
                 if (!level)
@@ -563,7 +594,7 @@ class Ally {
             fists_ = 0;
         }
         // The last blow, once he is worn down: one of the game's finishers.
-        finishing_ = !e.boss && fists_ >= 1 && ((e.left > 0 && e.left <= weak) || fists_ >= 4);
+        finishing_ = called_ || (!e.boss && fists_ >= 1 && ((e.left > 0 && e.left <= weak) || fists_ >= 4));
         if (finishing_) {
             const unsigned k = (finishers_++ + which_ * 3) % static_cast<unsigned>(std::size(finishTimes));
             clip(static_cast<Clip>(static_cast<unsigned>(Clip::finish1) + k));
@@ -626,7 +657,8 @@ class Ally {
     std::optional<Vec3> floor_;
     float upFor_{}, speed_{}, fallSpeed_{}, blocked_{}, hop_{}, blowAt_{}, landsAt_{};
     Clip stride_ = Clip::walk;
-    std::uint64_t last_{};
+    std::uint64_t last_{}, called_{};
+    float callLeft_{};
     std::uint64_t target_{};
     Pose pose_{};
     Vec3 from_{}, to_{};

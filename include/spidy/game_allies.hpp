@@ -22,6 +22,10 @@ bool fight(const foes::Fight&);
 // The penthouse with Peter's things (home_decor.hpp): as a visit there is asked
 // for, and whether he is in it. Main thread.
 void goingHome();
+// One of them comes in at this enemy with a takedown. False: neither is
+// there. Any thread.
+bool takedown(uint64_t enemy);
+bool here();
 void atHome(bool now);
 // Their webs, for the headset: from a hand to where it holds. How many.
 struct Web {

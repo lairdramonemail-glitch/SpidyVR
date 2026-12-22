@@ -1234,6 +1234,8 @@ DWORD WINAPI run(void*) {
         bool lockKey{}, lockTakes{}, cuePinned{};
         float pullAsk{}; // Y at an enemy, told the same way; and that this press was ours
         bool pullTaken{}, pullKey{};
+        float callWait{};
+        bool callTaken{}, callKey{}, callOver{}; // X and A: a takedown by one of the other two
         uint64_t yTarget{}; // the marked enemy at the latest sample, and where
         Vec3 yPoint{};
         float pinAsk{}; // PIN: X was tapped, told the swing for a moment
@@ -2017,6 +2019,30 @@ DWORD WINAPI run(void*) {
                         ++SpidyXrData.toggles;
                         SpidyXrData.flatScreen = flatScreen;
                         InterlockedIncrement64(&SpidyXrData.sequence);
+                    }
+                    // X and A together with an enemy marked: one of the other two
+                    // Spider-Men comes in with a takedown. The two buttons are
+                    // nothing else until both are let go of.
+                    {
+                        const bool x = (frame.buttons & buttonX) != 0, both = x && frame.jump;
+                        if (both && !callKey && yTarget && !flatScreen && !wasScreen && !calibrationInput &&
+                            game_allies::takedown(yTarget)) {
+                            callTaken = true;
+                            runtime.haptic(0, .8f, .08f);
+                            runtime.haptic(1, .8f, .08f);
+                        }
+                        callKey = both;
+                        // Two thumbs are never down in one frame: with a call to
+                        // make, A waits a moment for its X before it is a jump.
+                        callWait = frame.jump ? callWait + std::clamp(frame.seconds, 0.f, .1f) : 0;
+                        if (frame.jump && !x && callWait < .07f && yTarget && game_allies::here())
+                            frame.jump = false;
+                        if (!x && !frame.jump)
+                            callOver = callTaken;
+                        else if (callTaken) {
+                            frame.jump = false;
+                            frame.buttons &= ~static_cast<uint32_t>(buttonX | buttonA);
+                        }
                     }
                     if (!frame.jump)
                         jumpFromScreen = false;
@@ -4492,7 +4518,7 @@ DWORD WINAPI run(void*) {
                             const bool y = (origins.play() & buttonY) != 0;
                             if (!y)
                                 pullTaken = false;
-                            else if (!pullKey && yTarget && immersive && swingFresh && !peter && !phone.open() &&
+                            else if (!pullKey && yTarget && !(origins.play() & buttonB) && immersive && swingFresh && !peter && !phone.open() &&
                                      !gadgetWheel.open() && !calibrationInput && !homePress.taken() &&
                                      !(named & game_pad::NamedPress::controlY) &&
                                      length(yPoint - motion.headPose.position) > 2.2f) {
@@ -4507,6 +4533,11 @@ DWORD WINAPI run(void*) {
                                     pullAsk = .07f;
                                     game_fp::note("y: to him");
                                 }
+                            }
+                            // B with it: the game's finisher, with the Y it needs.
+                            if (y && pullTaken && (origins.play() & buttonB)) {
+                                pullTaken = false;
+                                pullAsk = 0;
                             }
                             pullKey = y;
                         }
@@ -5002,7 +5033,10 @@ DWORD WINAPI run(void*) {
                             const auto chosen =
                                 gadgetWheel.update(frame.seconds, x, offered && steering && !calibrationInput && !peter,
                                                    frame.hands[hand].grip.position, frame.head.position, places);
-                            if (chosen.tap && !peter) {
+                            const bool called = callTaken;
+                            if (callOver)
+                                callTaken = callOver = false;
+                            if (chosen.tap && !peter && !called) {
                                 pinAsk = .07f;
                                 runtime.haptic(hand, .2f);
                             }

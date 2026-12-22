@@ -15132,6 +15132,11 @@ int main() {
         // Worn down: a finisher, which is a blow of its own; never on a boss.
         {const Enemy weakOnes[]{{17,{3,0,0},20},{18,{-3,0,3},400,true}};a.enemies=weakOnes;int ends=0,onBoss=0;for(int i=0;i<900;++i){Ally* m[]{&one,&two};for(int k=0;k<2;++k)if(const auto b=m[k]->update(dt,a,city,m[1-k]->target())){ends+=b->finisher&&b->id==17;onBoss+=b->finisher&&b->id==18;}}
          check(ends>1&&!onBoss,"no finisher, or on a boss");a.enemies=foes;}
+        // Called to a takedown: in at him from across the street, one blow, and that a finisher; then back to the others.
+        {const Enemy crowd[]{{31,{2,0,0},200},{32,{0,0,-24},200},{33,{-3,0,4},900,true}};a.enemies=crowd;for(int i=0;i<200;++i)both();
+         for(const std::uint64_t id:{32ull,33ull}){one.takedown(id);bool done=false;for(int i=0;i<330&&!done;++i)if(const auto b=one.update(dt,a,city,0)){check(b->id==id&&b->finisher==(id==32)&&b->heavy,"another, or a plain blow");done=true;}
+            check(done&&!one.called(),"he never came");for(int i=0;i<200;++i)one.update(dt,a,city,0);}
+         one.takedown(99);one.update(dt,a,city,0);check(!one.called(),"at nobody");}
         a.enemies={};for(int i=0;i<500;++i)both();check(length(one.pose().position-a.hero)<5&&length(two.pose().position-a.hero)<5&&!one.target(),"they stayed at the fight");
         one.leave();check(!one.here(),"he did not leave");
     });

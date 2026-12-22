@@ -1645,6 +1645,8 @@ void stepAllies(float dt, const WorldQueries& world) {
     const auto wanted = allyData.wanted;
     const auto ring = allyData.ring;
     const bool aroundFight = allyData.aroundFight != 0;
+    const auto calls = allyData.calls;
+    const auto callAt = allyData.callAt;
     ReleaseSRWLockShared(&allyLock);
     if (!finite(heroBody.position))
         return;
@@ -1688,6 +1690,22 @@ void stepAllies(float dt, const WorldQueries& world) {
     around.heroVelocity = finite(heroBody.velocity) ? heroBody.velocity : Vec3{};
     around.heroGrounded = heroBody.grounded;
     around.enemies = enemies;
+    // X and A: the nearer of them who is not on such an errand already.
+    static uint32_t callsSeen{};
+    if (calls != callsSeen) {
+        callsSeen = calls;
+        const allies::Enemy* whom{};
+        for (const auto& e : enemies)
+            if (e.id == callAt)
+                whom = &e;
+        allies::Ally* who{};
+        for (auto& mind : allyMinds)
+            if (whom && mind.here() && !mind.called() &&
+                (!who || length(mind.pose().position - whom->feet) < length(who->pose().position - whom->feet)))
+                who = &mind;
+        if (who)
+            who->takedown(callAt);
+    }
     unsigned landed{}, finished{};
     for (unsigned i = 0; i < allies::count; ++i) {
         auto& mind = allyMinds[i];
@@ -1766,6 +1784,8 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyAllies(void* inout) {
     allyData.wanted = e->wanted;
     allyData.ring = e->ring;
     allyData.aroundFight = e->aroundFight;
+    allyData.calls = e->calls;
+    allyData.callAt = e->callAt;
     *e = allyData;
     ReleaseSRWLockExclusive(&allyLock);
     return 0;
