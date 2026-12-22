@@ -187,7 +187,9 @@ Quat FlipMotion::update(const Sample& sample) {
         if (phase_ == Phase::level)
             turned_ = 0;
         phase_ = Phase::rotating;
-        spin_ += (want * steeringRate() - spin_) * (1 - std::exp(-dt / spinUpSeconds));
+        // As fast as the stick is pushed, at once (the player, December 22: "it
+        // should be linear").
+        spin_ = want * steeringRate();
         const float speed = length(spin_);
         if (speed > 1e-6f) {
             tilt_ = unit(tilt_ * Quat::around(spin_ / speed, speed * dt));

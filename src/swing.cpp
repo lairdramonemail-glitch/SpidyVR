@@ -1742,8 +1742,15 @@ void Swing::step(float dt, const Input& in, const WorldQueries& world, const Wor
         body_.velocity = limited(groundAlong_ + Vec3{0, -run_update::groundRun.press, 0}, speedLimit());
     } else {
         Vec3 steering = finite(in.move) ? limited(Vec3{in.move.x, 0, in.move.z}, 1) : Vec3{};
-        body_.velocity +=
-            steering * ((body_.grounded ? config_.groundAcceleration : config_.airAcceleration) * dt);
+        const float push = length(steering);
+        if (config_.airStride > 0 && !body_.grounded && push > .01f && !webs_[0].attached && !webs_[1].attached) {
+            const Vec3 way = steering / push;
+            const float going = dot(body_.velocity, way), short_ = config_.airStride * push - going;
+            body_.velocity += way * std::max(std::min(std::max(short_, 0.f), config_.airPush * dt),
+                                             config_.airAcceleration * push * dt);
+        } else
+            body_.velocity +=
+                steering * ((body_.grounded ? config_.groundAcceleration : config_.airAcceleration) * dt);
         if (body_.grounded && landCarry_ > 0) {
             // SMOOTH WEB LANDING: the landing's speed carried, decaying to a
             // jog, steered as on the ground, in place of the ground's brake.

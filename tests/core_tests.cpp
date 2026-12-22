@@ -57,6 +57,7 @@
 #include "spidy/slow_motion.hpp"
 #include "spidy/spectator_smoothing.hpp"
 #include "spidy/hand_feel.hpp"
+#include "spidy/ledge_care.hpp"
 #include "spidy/hand_pose.hpp"
 #include "spidy/hud_capture.hpp"
 #include "spidy/steady_hud.hpp"
@@ -26662,6 +26663,29 @@ int main() {
         for (int i = 0; i < 30; ++i)
             push = stick.update(1.f / 90, true, 0, -1);
         check(push == game_pad::StickPush::Way::down, "normal heal did not resume after a fresh ground push");
+    });
+    test("ledge care: before a drop he walks and stands; all the way over, he goes; a kerb, a wall or a street is none", [] {
+        struct Roof:World{std::optional<RayHit> raycast(Vec3 o,Vec3 d,float r)const override{std::optional<RayHit> best;const auto take=[&](float t,Vec3 n){if(t>=0&&t<=r&&(!best||t<length(best->point-o)))best=RayHit{o+d*t,n,1,true};};
+                if(d.y<-.5f&&o.y>=20&&o.x<5&&o.z<8)take(o.y-20,{0,1,0});if(d.y<-.5f&&o.x>=5)take(o.y-(o.x<20&&o.z<-3?19.85f:0),{0,1,0});if(d.z>.5f&&o.y<22)take((4-o.z)/d.z,{0,0,-1});return best;}
+            bool exists(std::uint64_t)const override{return true;}MoveResult sweep(Vec3,Vec3 to,float)const override{return {to,{},false};}} roof;
+        using namespace ledge_care;
+        near(ahead(roof,{2,21,0},{1,0,0}),3,.4f);check(ahead(roof,{2,21,0},{-1,0,0})==none&&ahead(roof,{2,21,0},{0,0,1})==none&&ahead(roof,{2,21,-5},{1,0,0})==none&&ahead(roof,{2,21,0},{})==none&&ahead(roof,{2,30,0},{1,0,0})==none,"a drop where there is none");
+        // Walked at 80% of the stick from 6 m off: never over. Pushed all the way: at once.
+        float x=-2,speed=9;for(int i=0;i<900;++i){float right=.8f,forward=0;const float ledge=ahead(roof,{x,21,0},{1,0,0});slows(ledge,speed,right,forward);const float wanted=right<.6f?right*4.4f:right*11;speed+=std::clamp(wanted-speed,-.25f,.25f);x+=speed/60;}
+        check(x>3.4f&&x<5,"over the edge, or nowhere near it");
+        float right=1,forward=0;check(!slows(1,3,right,forward)&&right==1,"held back from a leap he means");
+        right=.5f;check(!slows(none,9,right,forward)&&right==.5f,"slowed on a street");
+    });
+    test("sticks: a flip turns as fast as the right one is pushed, every way; the left one moves him through the air so, every way", [] {
+        // The turn of a second's hundredth at half and at full, round the clock.
+        for(int k=0;k<16;++k){const float a=k*.3926991f;float turned[2]{};
+            for(int full=0;full<2;++full){FlipMotion f;FlipMotion::Sample s;s.airborne=true;s.seconds=.01f;for(int i=0;i<30;++i)f.update(s);
+                const float r=full?.9f:.55f;s.stickX=std::cos(a)*r;s.stickY=std::sin(a)*r;f.update(s);const float first=f.turned();f.update(s);near(f.turned(),2*first,1e-4f);turned[full]=first;}
+            near(turned[0]*2,turned[1],1e-3f);near(turned[1],FlipMotion{}.steeringRate()*.01f,1e-3f);}
+        struct Open:World{std::optional<RayHit> raycast(Vec3,Vec3,float)const override{return {};}bool exists(std::uint64_t)const override{return true;}MoveResult sweep(Vec3,Vec3 to,float)const override{return {to,{},false};}} open;
+        for(const float push:{.25f,.5f,1.f})for(int k=0;k<8;++k){const float a=k*.7853982f;const Vec3 way{std::cos(a),0,std::sin(a)};
+            SwingConfig c;c.airStride=12;c.airAcceleration=0;spidy::Swing swing(c);Body b;b.position={0,900,0};swing.reset(b);Input in;in.focused=true;in.move=way*push;
+            for(int i=0;i<90;++i)swing.update(1.f/60,in,open);const Vec3 v=swing.body().velocity;near(v.x,way.x*12*push,.05f);near(v.z,way.z*12*push,.05f);}
     });
     test("flip zip: fresh upward commands own the stick until neutral without consuming other flips", [] {
         game_pad::FlipZipPriority priority;

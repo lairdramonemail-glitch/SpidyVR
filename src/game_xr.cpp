@@ -1,4 +1,5 @@
 // Bounded first-person OpenXR integration using the game's two native views.
+#include "spidy/ledge_care.hpp"
 #include "spidy/native_appearance.hpp"
 #include "spidy/native_body.hpp"
 #include "spidy/wall_crawl_body.hpp"
@@ -2455,12 +2456,10 @@ DWORD WINAPI run(void*) {
                         !gadgetWheel.open() && values.flips && !values.controlledFlips &&
                         !values.realisticFlips && flipAir && length(hold.normal) < .5f;
                     const auto& zipHand = controller.hands[1];
-                    // Turned over already, the stick is the turn's all the way round,
-                    // up as well (the player, December 22: free rotation, as in
-                    // Project Demigods); level, up is the zip's.
-                    const auto& over = motion.swing.tilt;
-                    const bool turnedOver = over.x * over.x + over.y * over.y + over.z * over.z > .01f;
-                    const bool zipPriority = flipZipPriority.update(flipZipPlay && !turnedOver, zipHand.valid,
+                    // In the air the stick is the flips' every way, up as well (the
+                    // player, December 22: "full 360 directional movement"); the zip
+                    // has it from the ground, and one begun there goes on.
+                    const bool zipPriority = flipZipPriority.update(false, zipHand.valid,
                         zipHand.stickX, zipHand.stickY);
                     if (zipPriority || (flipZipPlay && zipPress.active())) {
                         controller.hands[1].stickX = controller.hands[1].stickY = 0;
@@ -4895,6 +4894,14 @@ DWORD WINAPI run(void*) {
                                 if (values.steadyStates)
                                     runAllowed = steadied;
                             }
+                            // Coming to a roof's edge he walks (ledge_care.hpp).
+                            game_allies::heading(motion.swing.move);
+                            if (runGate.playing && !runGate.mounting && !runGate.onSurface && !runGate.onCrawl &&
+                                runGate.gameOwnsGround && !fightLately &&
+                                ledge_care::slows(game_allies::ledge(),
+                                                  std::hypot(swingState.velocity.x, swingState.velocity.z), walk.right,
+                                                  walk.forward))
+                                runAllowed = false;
                             nativeRun.update(runAllowed, walk.right, walk.forward);
                             if (nativeRun.held())
                                 walk.parkour = true;

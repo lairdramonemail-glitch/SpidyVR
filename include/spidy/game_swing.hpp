@@ -29,6 +29,7 @@ inline SwingConfig physicsConfig(const Config& c) {
     physics.gravity = c.gravity;
     physics.reelSpeed = 16;
     physics.airAcceleration = 4;
+    physics.airStride = 12;
     physics.maxZipImpulse = 18;
     physics.zipMultiplier = 4.5f;
     // Walls are the swing's own from the start (Settings::walls).

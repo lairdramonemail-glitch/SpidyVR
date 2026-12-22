@@ -123,6 +123,9 @@ struct Exchange {
     std::uint64_t callAt{};
     std::uint32_t fighters{}, places{};
     Vec3 hero{}, place[8]{};
+    // For ledge_care.hpp: in, where the player's stick goes; out, the drop there.
+    Vec3 heading{};
+    float ledge = 99;
 };
 struct Enemy {
     std::uint64_t id{};

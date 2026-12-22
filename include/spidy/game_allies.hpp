@@ -26,6 +26,10 @@ void goingHome();
 // there. Any thread.
 bool takedown(uint64_t enemy);
 bool here();
+// Where the player's stick goes, and how far off the ground ends that way
+// (ledge_care.hpp). Any thread.
+void heading(Vec3 way);
+float ledge();
 void atHome(bool now);
 // Their webs, for the headset: from a hand to where it holds. How many.
 struct Web {

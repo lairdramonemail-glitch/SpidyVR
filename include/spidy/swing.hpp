@@ -64,6 +64,10 @@ struct SwingConfig {
     float gravity = 9.81f, radius = .35f, maxRange = 100, minRope = 1.5f;
     float hangSpeed = 3, hangDamping = 1.4f; // HANG: up and down the web, m/s; its swing, per second
     float reelSpeed = 8, maxSpeed = 65, airAcceleration = 2, groundAcceleration = 24;
+    // In the air on no web, the stick asks for a speed over the ground, as far as
+    // it is pushed and every way alike: up to airStride m/s, reached at airPush.
+    // What he goes faster than that already stays his. 0: airAcceleration alone.
+    float airStride = 0, airPush = 18;
     float yankSpeed = 1.3f, yankDistance = .14f, yankWindow = .25f, zipMultiplier = 3.5f, maxZipImpulse = 12;
     float jumpSpeed = 6, pointLaunchWindow = .25f, zipLandingWindow = 1.2f;
     // A charged leap from the ground (Input::leap): up at leapUp for the

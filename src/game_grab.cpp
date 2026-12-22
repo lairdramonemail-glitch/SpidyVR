@@ -5,6 +5,7 @@
 // flies hurts what it strikes. An enemy the web only holds, or one the game
 // would not fling, is steered through his mover, the game's rays keeping him
 // out of walls and the ground.
+#include "spidy/ledge_care.hpp"
 #include "spidy/game_grab.hpp"
 #include "spidy/allies.hpp"
 #include "spidy/limbs.hpp"
@@ -1655,6 +1656,7 @@ void stepAllies(float dt, const WorldQueries& world) {
     const bool aroundFight = allyData.aroundFight != 0;
     const auto calls = allyData.calls;
     const auto callAt = allyData.callAt;
+    const Vec3 heading = allyData.heading;
     ReleaseSRWLockShared(&allyLock);
     if (!finite(heroBody.position))
         return;
@@ -1714,6 +1716,7 @@ void stepAllies(float dt, const WorldQueries& world) {
         if (who)
             who->takedown(callAt);
     }
+    const float ledge = heroBody.grounded ? ledge_care::ahead(world, heroBody.position, heading) : ledge_care::none;
     unsigned landed{}, finished{};
     for (unsigned i = 0; i < allies::count; ++i) {
         auto& mind = allyMinds[i];
@@ -1767,6 +1770,7 @@ void stepAllies(float dt, const WorldQueries& world) {
     }
     AcquireSRWLockExclusive(&allyLock);
     allyData.fighters = fighters;
+    allyData.ledge = ledge;
     allyData.hero = heroBody.position;
     allyData.places = places;
     std::copy(std::begin(place), std::end(place), std::begin(allyData.place));
@@ -1794,6 +1798,7 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyAllies(void* inout) {
     allyData.aroundFight = e->aroundFight;
     allyData.calls = e->calls;
     allyData.callAt = e->callAt;
+    allyData.heading = e->heading;
     *e = allyData;
     ReleaseSRWLockExclusive(&allyLock);
     return 0;

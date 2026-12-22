@@ -255,7 +255,7 @@ constexpr float standOffSeconds = .06f, surfaceSettleSeconds = .5f;
 class FlipMotion {
   public:
     static constexpr float holdTurnSeconds = 1.5f, returnTurnSeconds = 1,
-                           spinUpSeconds = .08f, stickDeadZone = .2f, stickFull = .9f, easeAngle = .4f,
+                           stickDeadZone = .2f, stickFull = .9f, easeAngle = .4f,
                            slowest = .3f, landingSeconds = .08f;
     struct Sample {
         bool jump{}, airborne{}, surface{};
