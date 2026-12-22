@@ -308,6 +308,12 @@ struct GrabTargets : TargetQueries {
     void characters(std::vector<GrabTarget>& out) const override {
         for(const auto& t:items)if(t.kind==TargetKind::Character)out.push_back(t);
     }
+    std::optional<GrabTarget> touching(Vec3 hand,float reach) const override {
+        std::optional<GrabTarget> best;
+        for(const auto& t:items)
+            if(const float gap=length(t.position-hand)-t.radius;t.kind==TargetKind::Object&&gap<=reach){reach=gap;best=t;}
+        return best;
+    }
     std::vector<std::pair<std::uint64_t,std::uint64_t>> owners; // surface, target
     std::optional<std::uint64_t> owner(std::uint64_t surface) const override {
         for(const auto& [s,t]:owners)if(s==surface)return t;
@@ -14575,6 +14581,64 @@ int main() {
         swing.predictNativeStep(.01f,forSwing,world,player);
         check(!swing.webs()[0].attached,"the same press also shot a swing web");
         check(events(grab,GrabEventKind::Grab)==1,"no grab event");
+    });
+    test("a hand on a prop takes it with no web, carries it, turns it and throws it", [] {
+        TestWorld world;world.anchor={0,20,-30};
+        const auto config=[]{GrabConfig c;c.handGrab=true;return c;}();
+        const float dt=1.f/90;
+        for(const int hz:{90,360}) {
+            GrabTargets targets;targets.add(7,{.2f,.6f,-.3f});targets.ground=true;
+            WebGrab grab(config);Body player{{0,1,0},{},true};
+            auto in=forward();
+            const auto forSwing=grab.claim(dt,in,world,targets,player);
+            check(grab.grabs()[0].phase==GrabPhase::Held&&grab.grabs()[0].byHand,"the hand did not take it");
+            near(forSwing.hands[0].grip,0);
+            const Vec3 offset=targets.items[0].position-in.hands[0].aim.position;
+            for(int i=0;i<60;++i)settle(grab,targets,world,player,in,dt,hz);
+            check(length(targets.items[0].position-in.hands[0].aim.position-offset)<.02f,"it sagged out of the hand");
+            // Carried up and along at 2 m/s, it keeps its place in the hand.
+            for(int i=0;i<45;++i){in.hands[0].aim.position+=Vec3{1.4f,1.4f,0}*dt;settle(grab,targets,world,player,in,dt,hz);}
+            check(grab.grabs()[0].byHand&&length(targets.items[0].position-in.hands[0].aim.position-offset)<.06f,
+                  "it fell behind the hand");
+            // The wrist turns a quarter: it goes round with it.
+            for(int i=1;i<=45;++i){in.hands[0].aim.orientation=Quat::yaw(1.5708f*i/45);settle(grab,targets,world,player,in,dt,hz);}
+            for(int i=0;i<30;++i)settle(grab,targets,world,player,in,dt,hz);
+            check(length(targets.items[0].position-in.hands[0].aim.position-Quat::yaw(1.5708f).rotate(offset))<.03f,
+                  "it did not turn with the wrist");
+            // Swung at 5 m/s and let go: thrown that way.
+            for(int i=0;i<12;++i){in.hands[0].aim.position+=Vec3{5,0,0}*dt;settle(grab,targets,world,player,in,dt,hz);}
+            in.hands[0].grip=0;settle(grab,targets,world,player,in,dt,hz);
+            check(events(grab,GrabEventKind::Throw)==1&&grab.events()[0].byHand,"letting go did not throw it");
+            check(targets.items[0].velocity.x>5&&targets.items[0].velocity.x<=9,"thrown too slow or too fast");
+        }
+    });
+    test("a hand grab reaches only what the hand touches, never a character, and only when on", [] {
+        TestWorld world;world.anchor={0,20,-30};Body player{{0,1,0},{},true};
+        GrabConfig on;on.handGrab=true;
+        {GrabTargets t;t.add(7,{0,1,-3});WebGrab g(on);g.claim(1.f/90,forward(),world,t,player);
+         check(g.grabs()[0].phase==GrabPhase::Tethered&&!g.grabs()[0].byHand,"a far prop was not webbed");}
+        {GrabTargets t;t.add(7,{0,1,-.4f});WebGrab g;g.claim(1.f/90,forward(),world,t,player);
+         check(!g.grabs()[0].byHand,"taken by hand with the setting off");}
+        {GrabTargets t;t.add(7,{0,1,-.4f});t.items[0].kind=TargetKind::Character;WebGrab g(on);
+         g.claim(1.f/90,forward(),world,t,player);check(!g.grabs()[0].byHand,"a character was taken by hand");}
+        // Jammed behind something: it slips out instead of dragging on.
+        {GrabTargets t;t.add(7,{0,1,-.4f});WebGrab g(on);auto in=forward();g.claim(1.f/90,in,world,t,player);
+         std::vector<TargetCommand> out;
+         for(int i=0;i<60;++i){in.hands[0].aim.position.y+=.05f;g.claim(1.f/90,in,world,t,player);g.step(1.f/90,world,t,out);}
+         check(g.grabs()[0].phase==GrabPhase::None,"a jammed prop never slipped out");}
+    });
+    test("two hands hold one prop, and one letting go leaves it in the other", [] {
+        TestWorld world;world.anchor={0,20,-30};Body player{{0,1,0},{},true};
+        GrabConfig on;on.handGrab=true;GrabTargets t;t.add(7,{0,1,-.4f});WebGrab g(on);
+        auto in=forward();in.hands[0].aim.position={-.4f,1,-.4f};in.hands[1]=in.hands[0];in.hands[1].aim.position={.4f,1,-.4f};
+        settle(g,t,world,player,in,1.f/90);
+        check(g.grabs()[0].byHand&&g.grabs()[1].byHand,"both hands did not take it");
+        for(int i=0;i<45;++i){for(auto& h:in.hands)h.aim.position.y+=.01f;settle(g,t,world,player,in,1.f/90);}
+        near(t.items[0].position.y,1.45f,.04f);
+        in.hands[0].grip=0;settle(g,t,world,player,in,1.f/90);
+        check(events(g,GrabEventKind::Release)==1&&g.grabs()[1].byHand,"the other hand lost it");
+        const auto before=t.items[0].position;for(int i=0;i<45;++i)settle(g,t,world,player,in,1.f/90);
+        check(length(t.items[0].position-before)<.05f,"it jumped as one hand let go");
     });
     test("a prop behind a wall cannot be grabbed and the press swings instead", [] {
         struct Wall : TestWorld {

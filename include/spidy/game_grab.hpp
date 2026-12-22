@@ -42,7 +42,8 @@ struct Hand {
     // The web this hand just let go of (thrown, released or lost) still
     // hangs from `target`, at `end`, for trailSeconds: it is drawn falling
     // away with it rather than left where the target was. phase is 0.
-    uint32_t trailing{}, reserved{};
+    // byHand: held in the hand itself, with no web between them (HAND GRAB).
+    uint32_t trailing{}, byHand{};
 };
 // How long a web let go of is reported trailing its target.
 constexpr float trailSeconds = 1.5f;

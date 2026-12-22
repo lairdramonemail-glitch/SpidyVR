@@ -1471,7 +1471,10 @@ DWORD WINAPI run(void*) {
         // (SlowMotion). Each step sets the game's time, gives the controllers
         // a pulse at a change and reports it; without headset frames for a
         // while the loop below steps it to its end.
-        SlowMotion slowMotion;
+        // This build: unlimited, ended only by another click (or a menu).
+        SlowMotionTuning slowTuning;
+        slowTuning.unlimited = true;
+        SlowMotion slowMotion(slowTuning);
         // And the moments it slows by itself (a finisher, a called blow, a
         // thug pulled in the air, a perfect dodge).
         SlowMoments moments;
@@ -3218,7 +3221,11 @@ DWORD WINAPI run(void*) {
                             const bool wasGrabbing = grabPhases[i] != 0;
                             const int64_t displayAt = frame.predictedDisplayTime;
                             if (grabbing) {
-                                swingState.webs[i] = {1, 0, held.end, held.length, held.taut ? 1.f : 0.f};
+                                // Held in the hand itself (HAND GRAB) there is no web.
+                                if (held.byHand)
+                                    swingState.webs[i] = {};
+                                else
+                                    swingState.webs[i] = {1, 0, held.end, held.length, held.taut ? 1.f : 0.f};
                                 // Caught, yanked, at the hand: each its own pulse.
                                 const auto phase = static_cast<GrabPhase>(held.phase);
                                 if (held.phase != grabPhases[i]) {
@@ -5562,7 +5569,8 @@ DWORD WINAPI run(void*) {
                             doing.web = motion.swing.hands[i].grip;
                             doing.squeeze = hand.squeeze;
                             doing.speed = speed;
-                            doing.gripping = onStrandBefore[i] || webTaken[i];
+                            doing.gripping = onStrandBefore[i] || webTaken[i] ||
+                                            (grabPhases[i] && grabState.hands[i].byHand);
                             doing.holding = attachedBefore[i];
                             doing.shot = ballShot[i];
                             doing.fighting = fightNear;

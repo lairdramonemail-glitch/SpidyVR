@@ -177,6 +177,7 @@ size_t counted{};
 // web hung in the air there as if still attached.
 struct Trail {
     uint64_t record{}, until{};
+    bool byHand{}; // it was in the hand itself: no web is drawn after it
 };
 Trail trails[2];
 SRWLOCK output = SRWLOCK_INIT;
@@ -289,6 +290,36 @@ class Targets final : public TargetQueries {
         }
         // The log says why the guard of an enemy with one let this pull take him (nothing for the others).
         game_guard::taken(*best);
+        const auto* t = follow(*best, centre);
+        return described(*best, t->position, t->velocity);
+    }
+    // HAND GRAB: the throwable whose sphere is nearest the hand.
+    std::optional<GrabTarget> touching(Vec3 hand, float reach) const override {
+        const Candidate* best{};
+        Vec3 centre{};
+        float nearestGap = reach;
+        for (const auto& c : candidates) {
+            const auto s = shape(c);
+            if (s.core != TargetKind::Object || !takes(c) || !movable(c))
+                continue;
+            // One already moved is where its body is, not where its actor rests.
+            const auto* t = track(c.record);
+            Vec3 at{};
+            if (t && t->seen && !t->gone)
+                at = t->position;
+            else if (game_targets::position(c, at))
+                at += Vec3{0, s.lift, 0};
+            else
+                continue;
+            const float gap = length(at - hand) - s.radius;
+            if (!(gap <= nearestGap))
+                continue;
+            best = &c;
+            centre = at;
+            nearestGap = gap;
+        }
+        if (!best || !game_targets::live(base, *best))
+            return {};
         const auto* t = follow(*best, centre);
         return described(*best, t->position, t->velocity);
     }
@@ -1098,7 +1129,7 @@ void count(size_t from) {
         if (e.hand < 0 || e.hand > 1)
             continue;
         if (e.kind == GrabEventKind::Throw || e.kind == GrabEventKind::Release || e.kind == GrabEventKind::Lost)
-            trails[e.hand] = {e.target, GetTickCount64() + static_cast<uint64_t>(trailSeconds * 1000)};
+            trails[e.hand] = {e.target, GetTickCount64() + static_cast<uint64_t>(trailSeconds * 1000), e.byHand};
         else if (e.kind == GrabEventKind::Grab)
             trails[e.hand] = {};
     }
@@ -1153,6 +1184,7 @@ uint32_t game_grab::start(uintptr_t gameBase, Call drive, Call driven, uint32_t 
     if (offered && (result = native_bodies::start(base)))
         offered = 0;
     core = WebGrab(GrabConfig{});
+    core.handGrab(true); // this build
     ties = WebTies(TieConfig{});
     tieReady = tiesAllowed = statesWatched = false;
     tiesDown = tiesStuck = tieKnocks = tieWebHits = 0;
@@ -1601,7 +1633,7 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
         if (g.phase != GrabPhase::None) {
             const auto* t = track(g.target);
             hand = {static_cast<uint32_t>(g.phase), t ? static_cast<uint32_t>(t->who.kind) : 0u,
-                    g.target, t ? t->position : g.end, g.length, g.taut, g.tension};
+                    g.target, t ? t->position : g.end, g.length, g.taut, g.tension, 0, g.byHand};
             continue;
         }
         // Let go of: the web trails its target while it is there to trail.
@@ -1609,7 +1641,7 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
         if (!t || t->gone)
             trails[i] = {};
         hand = t && !t->gone ? game_grab::Hand{0, static_cast<uint32_t>(t->who.kind), t->who.record, t->position,
-                                               0, 0, 0, 1}
+                                               0, 0, 0, trails[i].byHand ? 0u : 1u}
                              : game_grab::Hand{};
     }
     InterlockedIncrement64(&SpidyGrabData.sequence);

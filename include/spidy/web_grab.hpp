@@ -21,6 +21,11 @@ class TargetQueries {
     // lies within `cone` radians of the ray and starts nearer than `distance`,
     // the one nearest the ray.
     virtual std::optional<GrabTarget> pick(Vec3 origin, Vec3 direction, float distance, float cone) const = 0;
+    // The object (never a character) whose surface is nearest a hand at
+    // `hand`, no farther than `reach`: what the hand itself can take.
+    virtual std::optional<GrabTarget> touching(Vec3 /*hand*/, float /*reach*/) const {
+        return {};
+    }
     // A target as it is now; nothing once it is gone.
     virtual std::optional<GrabTarget> find(std::uint64_t id) const = 0;
     // Characters a throw may be aimed at.
@@ -102,6 +107,14 @@ struct GrabConfig {
     // A wall between hand and target this long, or a web stretched this far
     // past its length, lets go.
     float obstructionTime = .3f, breakStretch = 6;
+    // HAND GRAB: a grip squeezed with the hand within handReach of an object's
+    // surface takes it in the hand itself, with no web. It stays where the
+    // hand touched it and turns with the wrist, moved by at most webForce. It
+    // follows at handResponse per second, and slips out once handSlip metres
+    // from where the hand holds it (it is jammed behind something). Off, every
+    // press shoots a web, as before.
+    bool handGrab = false;
+    float handReach = .22f, handResponse = 30, handSlip = 1.2f, handSpin = 250;
     float gravity = 9.81f, fixedStep = 1.0f / 120.0f;
 };
 enum class GrabPhase : std::uint8_t { None, Tethered, Yanked, Held };
@@ -118,6 +131,7 @@ struct Grab {
     // (webForce): a hanging trash can about 0.12, one swung hard or a target
     // too heavy to lift 1. A yank's jerk is 1.
     float tension{};
+    bool byHand{}; // held in the hand itself: there is no web to draw
 };
 enum class GrabEventKind { Grab, Yank, Catch, Throw, Release, Lost };
 struct GrabEvent {
@@ -126,6 +140,7 @@ struct GrabEvent {
     std::uint64_t target;
     float strength;
     Vec3 velocity{}; // a throw's launch velocity
+    bool byHand{};   // it was in the hand itself: no web trails it
 };
 // One hand's web on a target, tension only, from where it leaves the hand.
 struct WebRope {
@@ -211,6 +226,10 @@ class WebGrab {
     void yankOnlyCharacters(bool on) {
         config_.yankOnlyCharacters = on;
     }
+    // GrabConfig::handGrab, switched during play.
+    void handGrab(bool on) {
+        config_.handGrab = on;
+    }
 
   private:
     struct HandState {
@@ -223,10 +242,17 @@ class WebGrab {
         // A yanked target's nearest approach to its hold length, and time since.
         float closest{}, stalled{};
         bool launched{}; // the yank's jerk is sent
+        Quat turn{};     // the hand's orientation at the latest sample
+        Vec3 turning{};  // its angular velocity, world axes, radians per second
+        Vec3 offset{};   // the held object's centre from the wrist, in the hand's axes
     };
     void end(int hand, GrabEventKind reason, Vec3 velocity = {});
     void letGo(int hand, const TargetQueries&, const Body& player, bool otherReleasing);
     float holdLength(int hand) const;
+    // The object within handReach of `hand`, if any: the nearest.
+    std::optional<GrabTarget> touched(Vec3 hand, const TargetQueries&) const;
+    // Takes hold of a held object where it is now.
+    void anchorHand(int hand, Vec3 centre);
     // How long a yanked target's arc to `hold` takes: as long as a straight
     // flight at `speed`, or longer and higher where the world is in the way.
     float planYank(Vec3 from, Vec3 hold, Vec3 holdVelocity, float speed, float radius, std::uint64_t target,

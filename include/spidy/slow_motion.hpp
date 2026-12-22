@@ -18,6 +18,8 @@ struct SlowMotionTuning {
     float drainSeconds = 12, refillSeconds = 12, refillDelay = 1.2f;
     // A press with less focus than this is refused.
     float minimum = .15f;
+    // Slow motion costs no focus: it lasts until a press ends it.
+    bool unlimited = false;
 };
 // What the headset shows of it (an eye image's share: NativeEyeFrame).
 struct SlowMotionView {
