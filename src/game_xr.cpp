@@ -2043,6 +2043,7 @@ DWORD WINAPI run(void*) {
                     }
                     // UNMASK: both grips at the face, pulled up: the Empire State
                     // shirt; down: the suit again. On his feet and out of a fight.
+                    game_extras::player(player.record);
                     {
                         const float squeezes[2]{frame.hands[0].squeeze, frame.hands[1].squeeze};
                         const bool calm = gesturesPlay && !fightLately && !swingState.webs[0].attached &&
@@ -2410,6 +2411,7 @@ DWORD WINAPI run(void*) {
                         if (hang.on() != was) {
                             runtime.haptic(0, .5f, .05f);
                             runtime.haptic(1, .5f, .05f);
+                            game_fp::note(hang.on() ? "hang: on" : (std::string("hang: over, by ") + hang.why()).c_str());
                         }
                         rig.hang(hang.mode() == Hang::Mode::upsideDown);
                     }
@@ -2976,6 +2978,7 @@ DWORD WINAPI run(void*) {
                         // HANG: up and down the web (bits 6 to 8); the stick steers no swing.
                         if (input.focused && hang.on()) {
                             input.asks |= 64u | (hang.climb() > 0 ? 128u : hang.climb() < 0 ? 256u : 0u);
+                            input.asks &= ~1u; // both triggers are his enemies', not the game's zip
                             input.move = {};
                             input.jump = false;
                         }

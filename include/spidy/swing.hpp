@@ -212,6 +212,11 @@ struct HandInput {
     // Physical controller grip and position, independent of the web-button mapping.
     float wallGrip{};
     Vec3 wallPosition{};
+    // Where the palm is and how the controller is turned (web_grab): the aim
+    // starts at the web shooter, on the wrist, and may be turned off the
+    // controller's own line. Not known: the aim itself is taken.
+    Pose palm{};
+    bool palmKnown{};
     // Not tracked, but there: the headset lost the controller's pose (an arm
     // at the side, behind the head), not its buttons. Its grip and trigger
     // count; aim and gripRelativeToHead do not (issue #81).

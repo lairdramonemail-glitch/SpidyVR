@@ -373,6 +373,8 @@ class Targets final : public TargetQueries {
             out.limb = part.limb;
             out.limbEnd = part.end;
         }
+        if (out.kind == TargetKind::Character)
+            out.toHand = part.toHand;
         return out;
     }
     bool limbRoot(std::uint64_t id, std::uint32_t limb, Vec3& root, float& reach) const override {

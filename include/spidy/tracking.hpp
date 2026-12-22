@@ -78,4 +78,9 @@ inline Pose webShooter(Pose grip, unsigned hand) {
     const float palm = hand == 0 ? .01f : -.01f;
     return compose(grip, {{palm, .105f, 0}, {-.70710678f, 0, 0, .70710678f}});
 }
+// Back from there: the palm (the grip's own place), turned as the shooter is.
+inline Pose palmOfShooter(Pose shooter, unsigned hand) {
+    return {shooter.position + shooter.orientation.rotate({hand == 0 ? -.01f : .01f, 0, -.105f}),
+            shooter.orientation};
+}
 } // namespace spidy

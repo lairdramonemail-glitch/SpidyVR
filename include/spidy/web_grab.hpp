@@ -17,6 +17,9 @@ struct GrabTarget {
     // a thing), and where that limb's end is, its wrist or ankle.
     std::uint32_t limb{};
     Vec3 limbEnd{};
+    // touching(), a character: from that part's surface to the hand. Moved by
+    // it, what the hand took is in the hand.
+    Vec3 toHand{};
 };
 class TargetQueries {
   public:
@@ -129,6 +132,10 @@ struct GrabConfig {
     // liftMiss metres from where it holds him, or moves at liftSpeed.
     bool handGrabCharacters = false;
     float liftMiss = .25f, liftSpeed = 2, characterReach = 1.3f, characterSlip = 3;
+    // Taken short of its surface, a thing comes into the palm: seatDig metres
+    // into it, over seatSeconds at the most. One whose surface no ray finds
+    // comes to seatBlind metres from its centre.
+    float seatDig = .015f, seatSeconds = .8f, seatFirst = .12f, seatBlind = .2f;
     float handReach = .22f, handResponse = 30, handSlip = 1.2f, handSpin = 250;
     float gravity = 9.81f, fixedStep = 1.0f / 120.0f;
 };
@@ -268,13 +275,19 @@ class WebGrab {
         Quat turn{};     // the hand's orientation at the latest sample
         Quat heading{};  // the player's own turning (the stick's), about the vertical
         Vec3 turning{};  // its angular velocity, world axes, radians per second
-        Vec3 offset{};   // the held object's centre from the wrist, in the hand's axes
+        // The palm, what is held is held in it, and its velocity.
+        Vec3 palm{}, palmVelocity{};
+        Vec3 offset{};   // the held object's centre from the palm, in the hand's axes
+        // How long a thing taken has been coming into the palm; below 0: it is there.
+        float seating = -1;
     };
     void end(int hand, GrabEventKind reason, Vec3 velocity = {});
     void letGo(int hand, const TargetQueries&, const Body& player, bool otherReleasing);
     float holdLength(int hand) const;
     // The object within handReach of `hand`, if any: the nearest.
     std::optional<GrabTarget> touched(Vec3 hand, const TargetQueries&) const;
+    // Brings a thing just taken into the palm: its surface, found by a ray.
+    void seat(int hand, float dt, Vec3 centre, const WorldQueries&, const TargetQueries&);
     // Takes hold of a held object where it is now.
     void anchorHand(int hand, Vec3 centre);
     // What a held target turns with: an object the wrist, a character only

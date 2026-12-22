@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#include <optional>
 #include <windows.h>
 using namespace spidy;
 
@@ -18,7 +19,7 @@ struct Check {
 constexpr uintptr_t systemRva = 0x7c34d98, configRva = 0x1f5de20, preloadRva = 0x1f5f2f0, giveRva = 0x1f5e2c0,
                     findInTableRva = 0x16799a0, findInListRva = 0x167ab40, dropRva = 0x5bb3d0, componentRva = 0x16798f0, slotRva = 0x2176d80,
                     entryRva = 0x2176da0, itemCountRva = 0x1f561c0, inventoryType = 0x7c34b40,
-                    wornVtable = 0x38e5080,
+                    wornVtable = 0x38e5080, characterType = 0x6dd6130,
                     dropHelperType = 0x6d00190;
 const Check outfitChecks[] = {
     {0x1f5e100, {0x48, 0x8b, 0x05, 0x91, 0x6c, 0xcd, 0x05, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc}},
@@ -32,6 +33,13 @@ const Check wornChecks[] = {
     {slotRva, {0x8b, 0xc2, 0x48, 0x8d, 0x14, 0xc0, 0x48, 0x8b, 0x41, 0x38, 0x48, 0x8d, 0x04, 0xd0, 0xc3, 0xcc}},
     {entryRva, {0x8b, 0xc2, 0x48, 0x6b, 0xc0, 0x70, 0x48, 0x03, 0x41, 0x38, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc}},
     {itemCountRva, {0x40, 0x53, 0x55, 0x57, 0x48, 0x83, 0xec, 0x70, 0x48, 0x8b, 0x01, 0x4c, 0x8b, 0xc2, 0x48, 0x8d}},
+    {findInTableRva, {0x44, 0x0f, 0xb7, 0x49, 0x08, 0x4c, 0x8b, 0xc2, 0x4c, 0x8b, 0x11, 0x41, 0xff, 0xc9, 0x49, 0xc1}},
+    {findInListRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xda, 0x48, 0x8b, 0xf9}},
+};
+// Whether people take him for Spider-Man, and the game's own setting of it.
+const Check peopleChecks[] = {
+    {0x917340, {0x48, 0x83, 0xec, 0x28, 0x48, 0x8d, 0x0d, 0x1d, 0x6b, 0x48, 0x05, 0xe8, 0x10, 0x92, 0xc8, 0x00}},
+    {0xda6610, {0x48, 0x89, 0x5c, 0x24, 0x18, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xf9, 0x81, 0xfa, 0x15}},
     {findInTableRva, {0x44, 0x0f, 0xb7, 0x49, 0x08, 0x4c, 0x8b, 0xc2, 0x4c, 0x8b, 0x11, 0x41, 0xff, 0xc9, 0x49, 0xc1}},
     {findInListRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xda, 0x48, 0x8b, 0xf9}},
 };
@@ -68,6 +76,7 @@ using Drop = void(__fastcall*)(uintptr_t helper, const float* velocity, bool not
 uintptr_t base{};
 std::atomic<bool> outfits{}, weapons{};
 bool wornKnown{};
+std::atomic<bool> people{};
 std::atomic<uint64_t> hero{};
 std::atomic<uint32_t> weaponsOut{}, outfitsOn{};
 // What is asked: an outfit (1 civilian, 2 the suit), and weapons to drop.
@@ -80,6 +89,7 @@ struct Ask {
 Ask asks[4]{};
 // The main thread's own.
 char suitBefore[64]{}; // the suit to go back to
+bool shirtGiven{}; // the shirt was the last outfit put on him here
 struct Change {
     char path[pathSize]{};
     char name[64]{};
@@ -200,6 +210,59 @@ int fits(uintptr_t worn, uintptr_t config) {
         return 0;
     }
 }
+// Whether he wears all of the shirt; nothing when it cannot be told.
+std::optional<bool> inShirt(uintptr_t system, uint64_t record) {
+    if (!wornKnown || !system)
+        return {};
+    char path[pathSize];
+    pathOf(civilianSuit, path);
+    const auto config = configOf(system, idOf(path));
+    const auto worn = config ? wornInventory(record) : 0;
+    if (!worn)
+        return {};
+    const int n = fits(worn, config);
+    return n > 0 && n % 100 == 0;
+}
+// In the shirt people pass him by. The game forgets it with each new actor of
+// his, and a suit can be put on in its own menu: looked at once a second.
+void stepPeople() {
+    static uint64_t nextMs{};
+    static bool nobody{}, told{}, seen{};
+    static uint64_t whose{};
+    const auto record = hero.load(std::memory_order_relaxed);
+    const auto now = GetTickCount64();
+    if (!record || now < nextMs)
+        return;
+    nextMs = now + 1000;
+    if (record != whose) {
+        whose = record;
+        nobody = false;
+    }
+    // What he wears once it was ever seen to tell the shirt; until then, what
+    // was last put on him here.
+    const auto shirt = inShirt(loadoutSystem(), record);
+    seen = seen || shirt.value_or(false);
+    const bool plain = seen && shirt ? *shirt : shirtGiven;
+    if (plain == nobody && !plain)
+        return;
+    __try {
+        const auto character = componentOf(record, characterType);
+        if (!character)
+            return;
+        auto* reaction = reinterpret_cast<int32_t*>(character + 0x70);
+        // A mission's own setting is left alone.
+        if (plain && *reaction == -1)
+            *reaction = 1;
+        else if (!plain && nobody && *reaction == 1)
+            *reaction = -1;
+        if (plain != nobody || !told)
+            game_fp::note(plain ? "people: he is nobody to them" : "people: he is Spider-Man again");
+        told = true;
+        nobody = plain;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        people = false;
+    }
+}
 // The loadout he wears, by its fit; null when he wears nothing of any.
 const char* wearing(uintptr_t system, uint64_t record) {
     if (!wornKnown)
@@ -300,9 +363,10 @@ void stepOutfit() {
     }
     change.on = false;
     const bool worn = give(system, actor, config);
-    if (worn)
+    if (worn) {
         outfitsOn.fetch_add(1);
-    else
+        shirtGiven = !std::strcmp(change.name, civilianSuit);
+    } else
         outfits = false; // not again this session
     std::snprintf(line, sizeof(line), "outfit: %s %s", change.name, worn ? "put on" : "failed; off for this session");
     game_fp::note(line);
@@ -350,6 +414,8 @@ void onUpdate() {
         stepOutfit();
     if (weapons.load(std::memory_order_relaxed))
         stepWeapons();
+    if (people.load(std::memory_order_relaxed))
+        stepPeople();
 }
 } // namespace
 
@@ -358,15 +424,20 @@ void game_extras::install(uintptr_t gameBase) {
     outfits = std::all_of(std::begin(outfitChecks), std::end(outfitChecks), same);
     weapons = std::all_of(std::begin(weaponChecks), std::end(weaponChecks), same);
     wornKnown = std::all_of(std::begin(wornChecks), std::end(wornChecks), same);
+    people = std::all_of(std::begin(peopleChecks), std::end(peopleChecks), same);
     game_time::onUpdate(&onUpdate);
-    char line[120];
-    std::snprintf(line, sizeof(line), "extras: outfits %s, weapons %s", outfits ? "ready" : "not this game version",
+    char line[160];
+    std::snprintf(line, sizeof(line), "extras: people %s, outfits %s, weapons %s",
+                  people ? "ready" : "not this game version", outfits ? "ready" : "not this game version",
                   weapons ? "ready" : "not this game version");
     game_fp::note(line);
 }
 void game_extras::uninstall() {
     game_time::onUpdate(nullptr);
-    outfits = weapons = false;
+    outfits = weapons = people = false;
+}
+void game_extras::player(uint64_t record) {
+    hero = record;
 }
 bool game_extras::wear(uint64_t heroRecord, bool civilian) {
     if (!outfits || !heroRecord)

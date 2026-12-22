@@ -14596,8 +14596,9 @@ int main() {
             const auto forSwing=grab.claim(dt,in,world,targets,player);
             check(grab.grabs()[0].phase==GrabPhase::Held&&grab.grabs()[0].byHand,"the hand did not take it");
             near(forSwing.hands[0].grip,0);
-            const Vec3 offset=targets.items[0].position-in.hands[0].aim.position;
-            for(int i=0;i<60;++i)settle(grab,targets,world,player,in,dt,hz);
+            const Vec3 from=targets.items[0].position-in.hands[0].aim.position;
+            for(int i=0;i<90;++i)settle(grab,targets,world,player,in,dt,hz);
+            const Vec3 offset=normalized(from)*.2f; // no ray finds its surface: near the palm by its centre
             check(length(targets.items[0].position-in.hands[0].aim.position-offset)<.02f,"it sagged out of the hand");
             // Carried up and along at 2 m/s, it keeps its place in the hand.
             for(int i=0;i<45;++i){in.hands[0].aim.position+=Vec3{1.4f,1.4f,0}*dt;settle(grab,targets,world,player,in,dt,hz);}
@@ -14614,6 +14615,42 @@ int main() {
             check(events(grab,GrabEventKind::Throw)==1&&grab.events()[0].byHand,"letting go did not throw it");
             check(targets.items[0].velocity.x>5&&targets.items[0].velocity.x<=9,"thrown too slow or too fast");
         }
+    });
+    test("a thing taken short of its surface comes into the palm and stays there", [] {
+        // Its real surface is a ball of 8 cm; what the grab knows of it is 45 cm wide.
+        struct Solid : TestWorld {
+            const GrabTargets* targets{};
+            std::optional<RayHit> raycast(Vec3 o,Vec3 d,float distance) const override {
+                const Vec3 m=o-targets->items[0].position;const float b=dot(m,d),c=dot(m,m)-.08f*.08f,q=b*b-c;
+                if(q<0)return {};
+                const float t=-b-std::sqrt(q);
+                if(t<0||t>distance)return {};
+                return RayHit{o+d*t,normalized(o+d*t-targets->items[0].position),70,false};}
+        };
+        const float dt=1.f/90;GrabConfig on;on.handGrab=true;
+        for(const Vec3 from:{Vec3{.3f,.2f,-.35f},Vec3{0,-.5f,0},Vec3{.03f,0,0}}) {
+            GrabTargets t;Solid world;world.targets=&t;world.anchor={0,20,-30};Body player{{0,1,0},{},true};
+            auto in=forward();in.hands[0].palm={in.hands[0].aim.position+Vec3{0,0,-.105f},{}};in.hands[0].palmKnown=true;
+            t.add(7,in.hands[0].palm.position+from,20,.45f);t.owners={{70,7}};WebGrab g(on);
+            for(int i=0;i<60;++i)settle(g,t,world,player,in,dt,90);
+            check(g.grabs()[0].byHand,"not taken");
+            const auto gap=[&]{return length(t.items[0].position-in.hands[0].palm.position)-.08f;};
+            check(gap()<.005f&&gap()>-.03f,"empty space between the palm and the thing");
+            for(int i=0;i<90;++i){const Vec3 v=Vec3{1.5f,.8f,0}*dt;in.hands[0].aim.position+=v;in.hands[0].palm.position+=v;settle(g,t,world,player,in,dt,90);}
+            for(int i=0;i<20;++i)settle(g,t,world,player,in,dt,90);
+            check(g.grabs()[0].byHand&&gap()<.01f&&gap()>-.04f,"it left the palm on the way");
+        }
+    });
+    test("limbs: what a hand takes of him is moved into the hand", [] {
+        const auto at=[](int j){return j==0?Vec3{0,1.4f,0}:j==1?Vec3{.3f,1.4f,0}:Vec3{.6f,1.4f,0};};
+        limbs::Joints j;j.limb[0]={0,1,2};
+        const auto t=limbs::touch(j,Vec3{.5f,1.6f,0},at);
+        check(t.limb==limbs::leftArm&&length(t.toHand-Vec3{0,.14f,0})<1e-4f,"not to the hand");
+        check(length(limbs::touch(j,Vec3{.5f,1.42f,0},at).toHand)<1e-6f,"a hand already on it moved it");
+    });
+    test("the palm is where the web shooter's place says", [] {
+        for(unsigned i=0;i<2;++i){const Pose grip{{1,2,3},normalized(Quat{.2f,.3f,-.1f,.9f})};
+            check(length(palmOfShooter(webShooter(grip,i),i).position-grip.position)<1e-5f,"not the grip");}
     });
     test("a hand grab reaches only what the hand touches, never a character, and only when on", [] {
         TestWorld world;world.anchor={0,20,-30};Body player{{0,1,0},{},true};
@@ -14757,7 +14794,7 @@ int main() {
         in.stickY=1;run(false,1);check(h.climb()==1,"up");in.stickY=-1;run(false,1);check(h.climb()==-1,"down");in.stickY=0;
         run(true,2);check(!h.on(),"a second tap did not end it");run(false,2);
         run(true,40);check(h.mode()==Hang::Mode::upright,"held, it is not upright");run(false,5);check(h.on(),"letting go of B ended it");
-        in.web=false;run(false,5);check(h.on(),"a web between hands ended it at once");run(false,30);check(!h.on(),"it outlived the web");
+        in.web=false;run(false,5);check(h.on(),"a web between hands ended it at once");run(false,60);check(!h.on(),"it outlived the web");
         in.web=true;in.anchor={30,10,0};run(true,3);run(false,2);check(!h.on(),"a web off to the side hung him");
     });
     test("hanging, the stick takes the player up and down his web and the swing dies away", [] {
@@ -14772,6 +14809,11 @@ int main() {
         run(-1,180);const float y1=body.position.y;check(y1<y0-4&&y1>y0-8,"down the web");
         run(0,90);near(body.position.y,y1,.5f);
         run(1,180);check(body.position.y>y1+4,"up the web");
+        // The hand opens, is lost, and the building's body is taken away: the web holds.
+        in.hands[0].grip=0;run(0,300);check(swing.webs()[0].attached,"an open hand dropped him");
+        in.hands[0].tracked=false;run(0,300);check(swing.webs()[0].attached,"a lost hand dropped him");
+        in.hands[0].tracked=true;in.hanging=false;in.hands[0].aim.position=body.position+Vec3{0,.6f,0};
+        swing.predictNativeStep(1.f/90,in,world,body);check(!swing.webs()[0].attached,"the hang over, an open hand kept the web");
     });
     test("two hands hold one prop, and one letting go leaves it in the other", [] {
         TestWorld world;world.anchor={0,20,-30};Body player{{0,1,0},{},true};

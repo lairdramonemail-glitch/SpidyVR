@@ -1032,7 +1032,10 @@ void Swing::inputs(float dt, const Input& in, const WorldQueries& world) {
             // (s.offset), and its trigger reels it. It shoots, takes and yanks
             // nothing until it is seen again, and a press made meanwhile is no
             // shot then.
-            const bool keep = h.lost && w.attached && std::isfinite(h.grip) && h.grip > .35f &&
+            // Hanging (Input::hanging), the web holds him by itself: neither
+            // the hand's grip nor its tracking lets go of it.
+            const bool hung = in.hanging && w.attached && !body_.grounded;
+            const bool keep = hung || h.lost && w.attached && std::isfinite(h.grip) && h.grip > .35f &&
                               std::isfinite(h.trigger) && (w.airAnchor || world.exists(w.surface));
             if (keep && w.ready()) {
                 if (h.trigger < .35f)
@@ -1088,7 +1091,8 @@ void Swing::inputs(float dt, const Input& in, const WorldQueries& world) {
         // counts as held, so one held on as the wall is let go of shoots nothing.
         const bool shoot = held && !s.held && !climbingHands();
         s.held = held;
-        if (w.attached && (!held || (!w.airAnchor && !world.exists(w.surface))))
+        const bool hung = in.hanging && w.attached && !body_.grounded;
+        if (w.attached && !hung && (!held || (!w.airAnchor && !world.exists(w.surface))))
             release(i);
         if (!w.attached && shoot && onOther && webs_[1 - i].attached) {
             // One web in both hands. This hand holds it where it is, as slack
@@ -1617,7 +1621,10 @@ void Swing::step(float dt, const Input& in, const WorldQueries& world, const Wor
         auto& w = webs_[i];
         if (!w.attached)
             continue;
-        if (!w.airAnchor && !world.exists(w.surface)) {
+        // Hanging still, nothing he did cuts his web: the game taking the
+        // building's body away for another, or a ledge at the ceiling, did.
+        const bool hung = in.hanging && !body_.grounded;
+        if (!hung && !w.airAnchor && !world.exists(w.surface)) {
             release(i, EventKind::Obstructed);
             continue;
         }
@@ -1648,7 +1655,7 @@ void Swing::step(float dt, const Input& in, const WorldQueries& world, const Wor
             else
                 unwrap(i, world);
         }
-        obstructed = blocked ? obstructed + dt : 0;
+        obstructed = blocked && !hung ? obstructed + dt : 0;
         if (obstructed > 0 && obstructed >= config_.obstructionTime) {
             release(i, EventKind::Obstructed);
             continue;

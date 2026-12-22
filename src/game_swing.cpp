@@ -8,6 +8,7 @@
 #include "spidy/game_grab.hpp"
 #include "spidy/game_guard.hpp"
 #include "spidy/game_lines.hpp"
+#include "spidy/tracking.hpp"
 #include "spidy/web_line.hpp"
 #include "spidy/game_offers.hpp"
 #include "spidy/game_punch.hpp"
@@ -542,6 +543,11 @@ void visit(const native_rays::QueryContext& world) {
     // controller's own aim (controllerAims), as they had it. As before, with
     // the angle 0 and the shooters off, the two are the same.
     Pose controllerAim[2]{in.hands[0].aim, in.hands[1].aim};
+    // The palm: what a hand takes hold of things with (palmOfShooter).
+    for (unsigned i = 0; i < 2; ++i) {
+        in.hands[i].palm = palmOfShooter(controllerAim[i], i);
+        in.hands[i].palmKnown = in.hands[i].tracked;
+    }
     if (focused) {
         const web_aim::Shooters shooters{webAngle.load(std::memory_order_relaxed),
                                          wristShooters.load(std::memory_order_relaxed)};

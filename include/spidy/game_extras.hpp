@@ -25,6 +25,12 @@ void uninstall();
 // The hero in his Empire State shirt and jeans (true), or back in the suit he
 // wore before (false). Any thread; false when this cannot be done.
 bool wear(uint64_t heroRecord, bool civilian);
+// The player's actor record, each frame (0: none). In the shirt he is nobody:
+// people neither cheer nor come up to him (917340: pedestrians take the player
+// for Spider-Man while his character's reaction type is 0; his component
+// 6dd6130 overrides it at +0x70, -1 for none, as the game's own "Set
+// Pedestrian Hero Reaction" does, da6610).
+void player(uint64_t heroRecord);
 // The weapon out of this enemy's hands, flying at `velocity`. Any thread.
 void disarm(uint64_t record, Vec3 velocity);
 // Weapons that came out of a hand, and outfits put on, since the start.

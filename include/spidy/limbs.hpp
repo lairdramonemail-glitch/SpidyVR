@@ -118,7 +118,15 @@ struct Touch {
     float gap = 1e9f; // from the hand to that part's surface, metres
     Vec3 root{}, end{};
     float reach{};    // the limb's length
+    Vec3 toHand{};    // from its surface to the hand
 };
+// From the skin `thick` metres about `axis` out to a hand beyond it; a hand
+// within it has it already.
+inline Vec3 fromSkin(Vec3 hand, Vec3 axis, float thick) {
+    const Vec3 out = hand - axis;
+    const float far = length(out);
+    return far > thick && far > 1e-4f ? out * ((far - thick) / far) : Vec3{};
+}
 inline float toSegment(Vec3 p, Vec3 a, Vec3 b, float& along) {
     const Vec3 d = b - a;
     const float n = dot(d, d);
@@ -130,10 +138,16 @@ template <class At> Touch touch(const Joints& joints, Vec3 hand, At at) {
     Touch best;
     float s{};
     constexpr float trunk = .17f, skull = .12f, arm = .06f, leg = .09f;
-    if (joints.pelvis >= 0 && joints.chest >= 0)
-        best.gap = toSegment(hand, at(joints.pelvis), at(joints.chest), s) - trunk;
+    if (joints.pelvis >= 0 && joints.chest >= 0) {
+        const Vec3 low = at(joints.pelvis), high = at(joints.chest);
+        best.gap = toSegment(hand, low, high, s) - trunk;
+        best.toHand = fromSkin(hand, low + (high - low) * s, trunk);
+    }
     if (joints.head >= 0)
-        best.gap = std::min(best.gap, length(hand - at(joints.head)) - skull);
+        if (const float gap = length(hand - at(joints.head)) - skull; gap < best.gap) {
+            best.gap = gap;
+            best.toHand = fromSkin(hand, at(joints.head), skull);
+        }
     for (unsigned i = 0; i < limbCount; ++i) {
         const auto& c = joints.limb[i];
         if (c.root < 0 || c.mid < 0 || c.end < 0)
@@ -143,11 +157,14 @@ template <class At> Touch touch(const Joints& joints, Vec3 hand, At at) {
         // Near the shoulder or the hip it is the trunk the hand has.
         const float upper = toSegment(hand, root, mid, s) - thick;
         const bool nearRoot = s < .5f;
+        const Vec3 onUpper = root + (mid - root) * s;
         const float lower = toSegment(hand, mid, end, s) - thick;
+        const Vec3 onLower = mid + (end - mid) * s;
         const float gap = std::min(upper, lower);
         if (!(gap < best.gap))
             continue;
         best.gap = gap;
+        best.toHand = fromSkin(hand, upper < lower ? onUpper : onLower, thick);
         best.limb = upper < lower && nearRoot ? none : static_cast<Limb>(i + 1);
         best.root = root;
         best.end = end;
