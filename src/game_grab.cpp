@@ -275,13 +275,17 @@ Tracked* follow(const Candidate& c, Vec3 centre) {
     tracked.push_back(fresh);
     return &tracked.back();
 }
+// A brute: his web brings the player to him, whether he guards or not.
+bool brute(const Candidate& c) {
+    return c.kind == Kind::bot && (c.traits & game_targets::guardBrawler) != 0;
+}
 // The candidate a web along the ray takes (TargetQueries::pick), and its centre.
 const Candidate* nearest(Vec3 origin, Vec3 direction, float distance, float cone, Vec3& centre,
                          bool ignoreGuard = false) {
     const Candidate* best{};
     float bestMiss = cone, bestDistance = 1e9f;
     for (const auto& c : candidates) {
-        if (!takes(c, ignoreGuard))
+        if (!takes(c, ignoreGuard || brute(c)))
             continue;
         Vec3 at{};
         if (!game_targets::position(c, at))
@@ -331,7 +335,9 @@ bool bones(const Candidate& c, Bones& out) {
 }
 GrabTarget described(const Candidate& c, Vec3 centre, Vec3 velocity) {
     const auto s = shape(c);
-    return GrabTarget{c.record, s.core, centre, velocity, s.mass, s.radius};
+    GrabTarget out{c.record, s.core, centre, velocity, s.mass, s.radius};
+    out.heavy = brute(c);
+    return out;
 }
 class Targets final : public TargetQueries {
   public:
@@ -1611,6 +1617,9 @@ bool game_grab::due(float& dt) {
     stepped = steps;
     dt = last * static_cast<float>(std::min<uint64_t>(passed, 4));
     return passed && std::isfinite(dt) && dt > 0 && dt <= .05f;
+}
+uint64_t game_grab::pullsTo(int& hand) {
+    return offered && allowed ? core.pullsTo(hand) : 0;
 }
 Input game_grab::forSwing(const Input& in) {
     return offered && allowed ? core.forSwing(in) : in;

@@ -14908,6 +14908,16 @@ int main() {
         check(landed&&length(feet-far.feet)<1.8f,"he does not arrive");
         WebStrike t;check(!t.launch(1,{1,{0,0,-40},1.8f,.4f},head,{0,0,0},Pin::reach,open),"from anywhere");
     });
+    test("a brute: the web stays on him and moves nobody; a yank or the trigger takes the player to him, once", [] {
+        TestWorld world;world.anchor={0,20,-30};Body player{{0,1,0},{},true};GrabConfig on;on.handGrab=on.handGrabCharacters=true;const float dt=1.f/90;
+        for(const bool trigger:{true,false}){GrabTargets t;t.add(7,{0,1.5f,-9},180,.5f,TargetKind::Character);t.items[0].heavy=true;WebGrab g(on);auto in=forward();in.hands[0].aim.position={0,1.5f,0};
+            std::vector<TargetCommand> out;int hand=-1;const auto run=[&](int n){for(int i=0;i<n;++i){g.claim(dt,in,world,t,player);g.step(dt,world,t,out);}};
+            run(60);check(g.grabs()[0].phase==GrabPhase::Tethered&&out.empty()&&!g.pullsTo(hand),"no web on him, or it moves him");
+            in.lock=true;run(2);in.lock=false;run(2);check(!g.grabs()[0].byHand,"locked in the hand");
+            if(trigger){in.hands[0].trigger=1;run(1);}else for(int i=0;i<12&&g.grabs()[0].phase!=GrabPhase::None;++i){in.hands[0].gripRelativeToHead+=Vec3{0,0,4*dt};run(1);}
+            check(g.pullsTo(hand)==7&&hand==0&&g.grabs()[0].phase==GrabPhase::None&&out.empty(),"he is not taken to him");
+            run(10);check(!g.pullsTo(hand)&&g.grabs()[0].phase==GrabPhase::None,"twice from one web");}
+    });
     test("LOCK: B keeps an enemy in the hand with the grip let go of, whose web is the swing's again; B lets him go", [] {
         TestWorld world;world.anchor={0,20,-30};Body player{{0,1,0},{},true};GrabConfig on;on.handGrab=on.handGrabCharacters=true;
         const float dt=1.f/90;std::vector<TargetCommand> out;

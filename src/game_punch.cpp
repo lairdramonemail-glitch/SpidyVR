@@ -834,7 +834,7 @@ Opened game_punch::update(float seconds, const Input& in, const Player& player, 
     enemies.clear();
     nearby.clear();
     const Vec3 chest = player.feet + Vec3{0, strike.config().chest, 0};
-    const float striking = std::max(strike.config().maxDistance, in.pin || pin.target() ? Pin::reach : 0.f) + beyondReach;
+    const float striking = std::max(strike.config().maxDistance, player.pullTo ? 60.f : in.pin || pin.target() ? Pin::reach : 0.f) + beyondReach;
     for (const auto& b : bots) {
         Vec3 feet{};
         // Nor a thug of a later wave, waiting unseen where he will appear,
@@ -942,6 +942,10 @@ Opened game_punch::update(float seconds, const Input& in, const Player& player, 
     auto strikeOpened = strike.open(seconds, fists, head, player.feet, strikeable, world, wish);
     if (!strikeOpened && lunge && pinned)
         strikeOpened = strike.launch(player.holds[1] ? 0 : 1, *pinned, head, player.feet, Pin::reach, world);
+    if (!strikeOpened && player.pullTo)
+        for (const auto& e : enemies)
+            if (e.id == player.pullTo)
+                strikeOpened = strike.launch(player.pullHand, e, head, player.feet, 60, world);
     if (strikeOpened) {
         // The blow lands as the player arrives: not on the way, off a fist
         // the flight carries through him.

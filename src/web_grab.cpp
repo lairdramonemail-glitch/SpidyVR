@@ -237,6 +237,8 @@ void WebGrab::end(int i, GrabEventKind reason, Vec3 velocity) {
 void WebGrab::lock(int i, const TargetQueries& targets) {
     auto& g = grabs_[i];
     auto& h = hands_[i];
+    if (g.heavy)
+        return;
     if (!g.byHand) {
         const auto target = targets.find(g.target);
         if (!target || !finite(target->position) || length(target->position - h.palm) > config_.lockReach)
@@ -462,6 +464,7 @@ Input WebGrab::claim(float seconds, const Input& in, const WorldQueries& world, 
                     } else if (const auto target =
                                    in.civilian ? std::nullopt : preview(hand.aim, world, targets)) {
                         g.phase = GrabPhase::Tethered;
+                        g.heavy = target->heavy;
                         g.target = target->id;
                         g.kind = target->kind;
                         g.radius = target->radius;
@@ -481,6 +484,16 @@ Input WebGrab::claim(float seconds, const Input& in, const WorldQueries& world, 
                     if (hand.trigger < .35f)
                         h.triggerReleased = true;
                     h.reeling = g.phase == GrabPhase::Tethered && h.triggerReleased && hand.trigger > .65f;
+                    if (g.heavy && h.reeling) {
+                        // The trigger too: the web reels the player in.
+                        pullTo_ = g.target;
+                        pullHand_ = i;
+                        events_.push_back({GrabEventKind::Yank, i, g.target, 1, {}});
+                        end(i, GrabEventKind::Release);
+                        h.previous = hand.gripRelativeToHead;
+                        h.sample = true;
+                        continue;
+                    }
                     // The zip gesture, aimed at a target instead of an anchor:
                     // fast and deliberate within a short window, measured from
                     // head-relative samples so travel and room-scale steps
@@ -508,6 +521,15 @@ Input WebGrab::claim(float seconds, const Input& in, const WorldQueries& world, 
                                 h.stalled = 0;
                                 h.launched = false;
                                 h.yankUsed = true;
+                                if (g.heavy) {
+                                    pullTo_ = g.target;
+                                    pullHand_ = i;
+                                    events_.push_back({GrabEventKind::Yank, i, g.target, 1, {}});
+                                    end(i, GrabEventKind::Release);
+                                    h.previous = hand.gripRelativeToHead;
+                                    h.sample = true;
+                                    continue;
+                                }
                                 g.phase = GrabPhase::Yanked;
                                 events_.push_back({GrabEventKind::Yank, i, g.target, 1, {}});
                             }
@@ -701,6 +723,11 @@ void WebGrab::step(float dt, const WorldQueries& world, const TargetQueries& tar
             }
         } else {
             h.obstructed = 0;
+        }
+        if (g.heavy) {
+            // It stays on him, and pays out.
+            g.length = std::max(g.length, distance + config_.slack);
+            continue;
         }
         const float mass = std::max(target->mass, 1.f);
         // The most this web changes the target's velocity, per second.

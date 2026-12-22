@@ -89,6 +89,8 @@ void allow(bool);
 // bit per hand whose press the swing keeps (WebGrab::claim).
 Input claim(float inputSeconds, const Input&, const WorldQueries&, const Body& player, unsigned kept = 0);
 // The swing's view of an input between grab ticks.
+// The brute he just pulled himself to by the web in `hand`, once; 0: nobody.
+uint64_t pullsTo(int& hand);
 Input forSwing(const Input&);
 // What a grip press aimed along `aim` would catch now, if anything: the pick
 // a press makes, without taking the target up. Nothing while a web holds

@@ -122,6 +122,9 @@ struct Player {
     // none): a flight of his into the marked enemy dives at him
     // (WebStrike::dive).
     Vec3 velocity{};
+    // A brute he pulls himself to by this hand's web (game_grab::pullsTo).
+    uint64_t pullTo{};
+    int pullHand{};
 };
 // What a sample opened: a web strike, at the enemy the hand's own web held.
 // The swing lets its webs go, and the grab his.

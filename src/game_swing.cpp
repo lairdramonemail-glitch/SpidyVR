@@ -906,6 +906,7 @@ void visit(const native_rays::QueryContext& world) {
             }
             // A web strike is the player's whole motion: the webs let go, and
             // the web that held the one struck with them.
+            fighter.pullTo = game_grab::pullsTo(fighter.pullHand);
             const auto opened = game_punch::update(sampleSeconds, controllerAims(in), fighter, world);
             if (opened.strike) {
                 solver.releaseAll();

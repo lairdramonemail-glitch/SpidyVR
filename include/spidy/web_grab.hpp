@@ -20,6 +20,10 @@ struct GrabTarget {
     // touching(), a character: from that part's surface to the hand. Moved by
     // it, what the hand took is in the hand.
     Vec3 toHand{};
+    // Too heavy to be brought in (a brute; the player, December 22: "web
+    // attaches to brutes and you can pull yourself to them"): a yank or the
+    // trigger takes the player to him instead.
+    bool heavy{};
 };
 class TargetQueries {
   public:
@@ -164,6 +168,7 @@ struct Grab {
     // to the hand, and pulls him only once it is out straight.
     std::uint32_t limb{};
     Vec3 limbAt{};
+    bool heavy{}; // GrabTarget::heavy: the web only stays on him
 };
 enum class GrabEventKind { Grab, Yank, Catch, Throw, Release, Lost };
 struct GrabEvent {
@@ -267,6 +272,14 @@ class WebGrab {
         config_.handGrab = config_.handGrabCharacters = on;
     }
 
+    // The heavy one the player just pulled himself to, once; 0: nobody.
+    std::uint64_t pullsTo(int& hand) {
+        const auto id = pullTo_;
+        hand = pullHand_;
+        pullTo_ = 0;
+        return id;
+    }
+
   private:
     struct HandState {
         // held: grip squeezed, with release hysteresis. owned: the grip
@@ -295,6 +308,8 @@ class WebGrab {
     // LOCK: holds what `hand` has; one on its web near by comes into the hand.
     void lock(int hand, const TargetQueries&);
     bool lockKey_{};
+    std::uint64_t pullTo_{};
+    int pullHand_{};
     void letGo(int hand, const TargetQueries&, const Body& player, bool otherReleasing);
     float holdLength(int hand) const;
     // The object within handReach of `hand`, if any: the nearest.
