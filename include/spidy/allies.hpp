@@ -86,6 +86,7 @@ struct Pose {
 struct Exchange {
     std::uint32_t bytes = sizeof(Exchange), wanted{};
     std::uint32_t here{}, blows{}, fightsOver{}, step{}, finishers{};
+    float left{}; // the hit points of the one struck last, as he was struck
     Pose poses[count];
     // For those who come to a fight (foes.hpp): in, a ring asked for around
     // the hero, or around the fight there is; out, the ground on it in the open.
@@ -184,18 +185,8 @@ class Ally {
             f = Vec3{way.z, 0, -way.x};
         pose_.forward = normalized(flat(f));
     }
-    // What the city has there. The rays also stop at bodies that move (the
-    // hero's, a thug's, the double's own): on through those, but not a car.
     static std::optional<RayHit> solid(Vec3 from, Vec3 way, const WorldQueries& world, float reach) {
-        for (int i = 0; i < 5 && reach > .02f; ++i) {
-            const auto hit = world.bodyRaycast(from, way, reach);
-            if (!hit || hit->fixed || world.carrier(hit->surface))
-                return hit;
-            const float on = std::max(0.f, dot(hit->point - from, way)) + .08f;
-            from += way * on;
-            reach -= on;
-        }
-        return {};
+        return world.cityRaycast(from, way, reach);
     }
     static std::optional<Vec3> ground(Vec3 from, const WorldQueries& world, float reach, float steepest = .5f) {
         const auto hit = solid(from, {0, -1, 0}, world, reach);
@@ -216,15 +207,18 @@ class Ally {
             way_ = normalized(flat(a.heroVelocity));
         else if (length(way_) < .5f)
             way_ = length(flat(a.look)) > .1f ? normalized(flat(a.look)) : Vec3{0, 0, -1};
-        floor_ = ground(a.hero + Vec3{0, .3f, 0}, world, 6.3f, .3f);
-        if (!floor_ && a.heroGrounded)
-            floor_ = a.hero - Vec3{0, middle, 0};
+        auto floor = ground(a.hero + Vec3{0, .3f, 0}, world, 6.3f, .3f);
+        if (!floor && a.heroGrounded)
+            floor = a.hero - Vec3{0, middle, 0};
+        // A ray that misses for a moment takes no floor away.
+        if (floor)
+            floor_ = floor;
         const bool up = !a.heroGrounded &&
-                        (!floor_ || a.hero.y - middle - floor_->y > 4.f || length(a.heroVelocity) > 14);
+                        (!floor || a.hero.y - middle - floor_->y > 4.f || length(a.heroVelocity) > 14);
         upFor_ = up ? upFor_ + dt : 0;
     }
     bool heroUp() const {
-        return upFor_ > .3f || !floor_;
+        return upFor_ > .45f || !floor_;
     }
     // His place beside a hero on the ground: on the hero's own floor. Where
     // his side of it is a wall or a drop he comes closer, or stands behind.
@@ -349,6 +343,15 @@ class Ally {
                 }
                 // A wall: up it and over, off its face.
                 const int bumps = bumps_ + 1;
+                const auto roof = solid(pose_.position + Vec3{0, middle, 0}, {0, 1, 0}, world, 9);
+                if (roof && roof->point.y - pose_.position.y < 4) {
+                    // Indoors: no way up, so down where he is, and he stays.
+                    flying_ = false;
+                    pose_.webbed = bumps_ = 0;
+                    pose_.up = {0, 1, 0};
+                    wait(to_);
+                    return;
+                }
                 start(pose_.position + flat(hit->normal) * 1.2f + Vec3{0, 7, 0}, a, world, true);
                 bumps_ = bumps;
                 return;
@@ -391,7 +394,12 @@ class Ally {
     void walk(float dt, Vec3 goal, float close, float atLeast, float most, const Around& a, const WorldQueries& world) {
         pose_.up = {0, 1, 0};
         pose_.webbed = 0;
-        const auto under = ground(pose_.position + Vec3{0, 1.1f, 0}, world, 2.5f, .3f);
+        auto under = ground(pose_.position + Vec3{0, 1.1f, 0}, world, 2.5f, .3f);
+        // Beside a hero who stands: his floor will do where the rays know none.
+        const bool his = !under && a.heroGrounded && floor_ && std::abs(floor_->y - pose_.position.y) < .7f &&
+                         length(flat(*floor_ - pose_.position)) < 5;
+        if (his)
+            under = Vec3{pose_.position.x, floor_->y, pose_.position.z};
         if (!under) {
             drop(dt, a, world);
             return;
@@ -399,7 +407,9 @@ class Ally {
         fallSpeed_ = 0;
         const Vec3 to = flat(goal - pose_.position);
         const float far = length(to);
-        moving_ = moving_ ? far > close : far > close + 1.4f;
+        // Waiting: until the hero is somewhere else.
+        calm_ = calm_ && length(goal - waited_) < 1.8f;
+        moving_ = moving_ ? far > close : far > (calm_ ? 7.f : close + 1.4f);
         const Vec3 way = far > .05f ? to * (1 / far) : pose_.forward;
         float wanted = moving_ ? std::clamp(std::max(atLeast, 1.4f) + (far - close - 1) * 1.4f, 1.4f, most) : 0.f;
         if (moving_ && far > 1.5f)
@@ -424,17 +434,26 @@ class Ally {
         }
         blocked_ = stopped && dot(step, way) < stride * .5f ? blocked_ + dt : std::max(0.f, blocked_ - dt * 2);
         if (blocked_ > .35f && hop_ <= 0) {
-            hop(goal, a, world);
-            return;
+            // Near him already, behind a sofa: he waits there. Further off, over it.
+            if (far < 5)
+                wait(goal);
+            else {
+                hop(goal, a, world);
+                return;
+            }
         }
         Vec3 next = pose_.position + step;
         auto g = ground(next + Vec3{0, 1.1f, 0}, world, 2.5f, .3f);
+        if (!g && his)
+            g = Vec3{next.x, floor_->y, next.z};
         if (!g) {
             // The edge of something: over it where he is to go on, else he stays.
             next = pose_.position;
             g = under;
             speed_ = 0;
-            if (far > close + 1.4f && hop_ <= 0) {
+            if (far < 3.5f)
+                wait(goal);
+            else if (hop_ <= 0) {
                 hop(goal, a, world);
                 return;
             }
@@ -449,13 +468,15 @@ class Ally {
                                           : (speed_ > 3.6f ? Clip::jog : Clip::walk);
         if (moving_ && speed_ > .3f) {
             clip(stride_);
-            still_ = 0;
         } else if (rest_ <= 0) {
-            // He stands, and now and then looks about.
-            still_ += dt;
-            const float turn = std::fmod(still_ + (side_ > 0 ? 5.f : 0.f), 11.f);
-            clip(turn > 7.f ? Clip::fidget : Clip::idle);
+            clip(Clip::idle);
         }
+    }
+    void wait(Vec3 goal) {
+        waited_ = goal;
+        moving_ = false;
+        speed_ = blocked_ = 0;
+        calm_ = true;
     }
     void hop(Vec3 goal, const Around& a, const WorldQueries& world) {
         hop_ = 1.3f;
@@ -600,9 +621,10 @@ class Ally {
     unsigned which_{}, arcs_{}, blows_{};
     unsigned fists_{}, finishers_{};
     bool here_{}, flying_{}, swings_{}, landing_{}, moving_{}, finishing_{};
-    Vec3 way_{}, was_{};
+    Vec3 way_{}, was_{}, waited_{};
+    bool calm_{};
     std::optional<Vec3> floor_;
-    float upFor_{}, speed_{}, fallSpeed_{}, blocked_{}, hop_{}, still_{}, blowAt_{}, landsAt_{};
+    float upFor_{}, speed_{}, fallSpeed_{}, blocked_{}, hop_{}, blowAt_{}, landsAt_{};
     Clip stride_ = Clip::walk;
     std::uint64_t last_{};
     std::uint64_t target_{};

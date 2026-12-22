@@ -5635,6 +5635,17 @@ int main() {
         c.wallGrips[0] = 1; // physical grip still climbs
         c.wallPositions[0] = {4.95f, 10, 0};
         check(game_swing::valid(c), "physical grip packet rejected");
+        for (unsigned bit = 0; bit < 15; ++bit) {
+            auto asks = c;
+            asks.asks = 1u << bit;
+            check(game_swing::valid(asks), "a button's own bit ends VR");
+        }
+        {
+            auto asks = c;
+            asks.asks = 4096u | 8192u | 16384u;
+            const auto in = game_swing::input(asks);
+            check(in.lock && in.pin && in.pull, "the lock, the pin or the pull is lost on the way");
+        }
         auto in = game_swing::input(c);
         near(in.hands[0].grip, 0);
         near(in.hands[0].wallGrip, 1);
@@ -10096,7 +10107,7 @@ int main() {
         check(game_swing::valid(c) && !game_swing::input(c).fighting, "the web tie's click (bit 1) taken for a fight");
         c.asks = 7;
         check(game_swing::valid(c), "asks 7 refused");
-        c.asks = 4096;
+        c.asks = game_swing::allAsks + 1;
         check(!game_swing::valid(c), "an unknown asks bit accepted");
         c.asks = 1;
         check(!game_swing::input(c).fighting, "bit 0 read as a fight");
@@ -10180,7 +10191,7 @@ int main() {
         c.asks = 8;
         check(game_swing::valid(c) && game_swing::input(c).runJump && !game_swing::input(c).fighting,
               "asks bit 3 refused or lost");
-        c.asks = 4096;
+        c.asks = game_swing::allAsks + 1;
         check(!game_swing::valid(c), "an unknown asks bit accepted");
         vr_settings::Values values;
         check(values.spidyRunJump && vr_settings::defaultChoice(vr_settings::Item::spidyRunJump) == 1 &&
@@ -15082,9 +15093,22 @@ int main() {
                 as|=one.pose().clip==(pace<2?Clip::walk:pace<6?Clip::jog:Clip::sprint);}
             check(as&&length(one.pose().position-a.hero)<7,"not at his pace");}
         a.heroVelocity={};a.hero={0,1,0};for(int i=0;i<900;++i)both();
+        // A room with a low ceiling and a sofa between: he waits, and does not jump about.
+        {struct Room:World{std::optional<RayHit> raycast(Vec3 o,Vec3 d,float r)const override{std::optional<RayHit> best;const auto take=[&](float t,Vec3 n){if(t>=0&&t<=r&&(!best||t<length(best->point-o)))best=RayHit{o+d*t,n,1,true};};
+                if(d.y<-1e-4f&&o.y>=0)take(-o.y/d.y,{0,1,0});if(d.y>1e-4f&&o.y<=3)take((3-o.y)/d.y,{0,-1,0});
+                if(std::abs(d.x)>1e-4f&&o.y<1.4f){const float t=((d.x>0?-1.f:-.5f)-o.x)/d.x;take(t,{d.x>0?-1.f:1.f,0,0});}return best;}
+            bool exists(std::uint64_t)const override{return true;}MoveResult sweep(Vec3,Vec3 to,float)const override{return {to,{},false};}} room;
+         for(unsigned w=0;w<2;++w){Ally in(w);Around b;b.hero={-3,1,0};b.heroGrounded=true;in.join(b,room);for(int i=0;i<900;++i)in.update(dt,b,room,0);const auto plays=in.pose().play;
+            for(int i=0;i<1800;++i){const Vec3 v{i<150?1.5f:0,0,0};b.heroVelocity=v;b.hero+=v*dt;if(i==150)b.hero={2,1,0};in.update(dt,b,room,0);}
+            check(in.pose().play-plays<26&&in.pose().position.y<.3f,"jumping about in a room");}}
+        // The floor's rays miss now and then: no hop for that.
+        {struct Holes:World{const City* c{};mutable int n{};std::optional<RayHit> raycast(Vec3 o,Vec3 d,float r)const override{return ++n%7<3?std::nullopt:c->raycast(o,d,r);}
+            bool exists(std::uint64_t)const override{return true;}MoveResult sweep(Vec3,Vec3 to,float)const override{return {to,{},false};}} holes;holes.c=&city;
+         a.hero={0,1,0};a.heroVelocity={};for(int i=0;i<600;++i)both();for(int i=0;i<900;++i){one.update(dt,a,holes,0);check(one.pose().position.y<.05f,"a hop for a ray that missed");}}
         // Rays that stop at bodies: the hero's and his own are no floor and no wall.
         {struct Crowd:World{const City* c{};std::vector<Vec3> men;std::optional<RayHit> raycast(Vec3 o,Vec3 d,float r)const override{auto best=c->raycast(o,d,r);
                 for(const auto& m:men)for(float t=0;t<r;t+=.03f){const auto p=o+d*t;if(p.y<m.y+1.8f&&p.y>m.y&&length(Vec3{p.x-m.x,0,p.z-m.z})<.35f){if(t>0&&(!best||t<length(best->point-o)))best=RayHit{p,d*-1.f,5,false};break;}}return best;}
+            std::optional<RayHit> cityRaycast(Vec3 o,Vec3 d,float r)const override{return c->raycast(o,d,r);}
             bool exists(std::uint64_t)const override{return true;}MoveResult sweep(Vec3,Vec3 to,float)const override{return {to,{},false};}} crowd;crowd.c=&city;
          for(int i=0;i<900;++i){const Vec3 v{0,0,i<500?4.f:0.f};a.heroVelocity=v;a.hero+=v*dt;crowd.men={a.hero-Vec3{0,1,0},one.pose().position,two.pose().position};one.update(dt,a,crowd,0);two.update(dt,a,crowd,0);check(one.pose().position.y<.02f,"he climbs on somebody");}
          check(stood(one)&&length(one.pose().position-a.hero)<5,"lost among the bodies");a.heroVelocity={};a.hero={0,1,0};for(int i=0;i<900;++i)both();}
@@ -28083,7 +28107,7 @@ int main() {
             c.asks = asks;
             check(game_swing::valid(c), "a command with the tie's click, a zip or a dodge was refused (2001)");
         }
-        c.asks = 4096;
+        c.asks = game_swing::allAsks + 1;
         check(!game_swing::valid(c), "an unknown ask was accepted");
     });
     // Web lines (web_line.hpp): both hands' webs on surfaces, hands together, the click.

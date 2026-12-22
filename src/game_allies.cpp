@@ -62,7 +62,7 @@ constexpr const char* names[allies::count] = {"Raimi suit", "Amazing suit"};
 // The game's names for his moves, the first that he has.
 constexpr const char* moves[static_cast<size_t>(Clip::count)][3] = {
     {"Idle", "Performance_Idle", "LedgePerch_Idle"},
-    {"Idle_Fidget", "Idle", "Performance_Idle"},
+    {"Performance_Idle", "Idle", "LedgePerch_Idle"},
     {"Move", "Idle", "Performance_Idle"},
     {"Move", "Idle", "Performance_Idle"},
     {"Move", "Idle", "Performance_Idle"},
@@ -112,7 +112,18 @@ bool ready{}, gadgetHooked{}, movieHooked{}, archiveHooked{};
 using Archive = uintptr_t(__fastcall*)(uintptr_t, uint64_t, int32_t, int32_t);
 Archive originalArchive{};
 std::atomic<bool> petersThings{};
-std::atomic<uint32_t> swapped{};
+std::atomic<uint32_t> swapped{}, archiveAsked{};
+std::atomic<uintptr_t> archiveTable{};
+// The entries of that table that were changed, as they were.
+struct Entry {
+    unsigned char bytes[12];
+};
+struct Changed {
+    uintptr_t at{};
+    Entry was{};
+};
+Changed changed[2 * std::size(home_decor::swaps)];
+unsigned changedCount{};
 home_decor::Lease lease;
 bool home{};
 uint32_t thingHandles[std::size(home_decor::things)]{};
@@ -166,7 +177,7 @@ int chosen[static_cast<size_t>(Clip::count)]{};
 uint64_t askedMs{}, talkMs{};
 uint32_t blowsHeard{}, fightsHeard{}, finishersHeard{}, stepSeen{};
 uint64_t stepMs{};
-unsigned faults{}, told{};
+unsigned faults{}, told{}, blowNotes{};
 SRWLOCK webLock = SRWLOCK_INIT;
 game_allies::Web webLines[2];
 unsigned webCount{};
@@ -204,7 +215,52 @@ uintptr_t __fastcall movie(uintptr_t system, uint16_t* slot, const char* path, c
     }
     return drone ? 0 : originalMovie(system, slot, path, config, a, b, c, d, e);
 }
+// Where an asset's entry is in the archives' table: its groups are {first,
+// count} pairs at +0, the ids at +8 (sorted within a group), the entries of
+// 12 bytes at +20.
+uintptr_t entryOf(uintptr_t table, unsigned group, uint64_t id) {
+    const auto span = value<uint64_t>(value<uintptr_t>(table) + 8ull * group);
+    const auto ids = value<uintptr_t>(table + 8);
+    uint64_t low = span & 0xffffffffu, high = low + (span >> 32);
+    const uint64_t end = high;
+    while (low < high) {
+        const auto middle = (low + high) / 2;
+        if (value<uint64_t>(ids + middle * 8) < id)
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    return low < end && value<uint64_t>(ids + low * 8) == id ? value<uintptr_t>(table + 0x20) + low * 12 : 0;
+}
+// Norman's entries say where Peter's things are, or their own again. In
+// memory alone. False: the table is not as it should be.
+bool swapEntries(bool peters) {
+    __try {
+        for (; changedCount; --changedCount) {
+            const auto& c = changed[changedCount - 1];
+            std::memcpy(reinterpret_cast<void*>(c.at), &c.was, sizeof(Entry));
+        }
+        const auto table = archiveTable.load();
+        if (!peters || !table)
+            return !peters;
+        for (const auto& s : home_decor::swaps)
+            for (const unsigned group : {0u, 3u}) { // the asset, and its largest pictures
+                const auto from = entryOf(table, group, s.peters), to = entryOf(table, group, s.his);
+                if (!from || !to || changedCount >= std::size(changed))
+                    continue;
+                auto& c = changed[changedCount++];
+                c.at = to;
+                std::memcpy(&c.was, reinterpret_cast<const void*>(to), sizeof(Entry));
+                std::memcpy(reinterpret_cast<void*>(to), reinterpret_cast<const void*>(from), sizeof(Entry));
+            }
+        return changedCount != 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
 uintptr_t __fastcall archive(uintptr_t table, uint64_t id, int32_t kind, int32_t language) {
+    archiveTable.store(table, std::memory_order_relaxed);
+    archiveAsked.fetch_add(1, std::memory_order_relaxed);
     if (petersThings.load(std::memory_order_relaxed))
         if (const auto other = home_decor::instead(id); other != id)
             if (const auto found = originalArchive(table, other, kind, language)) {
@@ -284,6 +340,12 @@ void choose(uintptr_t anim, const char* key, const char* which) {
     at<bool(__fastcall*)(uintptr_t, uint32_t, uint32_t)>(setChoiceRva)(anim, nameHash(key), nameHash(which));
 }
 void play(uintptr_t anim, Clip clip) {
+    // He stands and walks upright (stand_idle), in a fight as well: never in
+    // the crouch.
+    if (clip == Clip::idle || clip == Clip::fidget || allies::strides(clip)) {
+        choose(anim, "kElevation", "kElevationStand");
+        choose(anim, "kAwareness", "kAwarenessPassive");
+    }
     if (allies::strides(clip))
         choose(anim, "kSpeed", gaits[static_cast<unsigned>(clip) - static_cast<unsigned>(Clip::walk)]);
     else if (clip == Clip::idle || clip == Clip::fidget)
@@ -330,8 +392,8 @@ void stepThings(uint64_t now) {
                 matrixOf(pose, 0, m);
                 handle = create(asset, m);
                 char line[128];
-                std::snprintf(line, sizeof(line), "home: thing %u %s (%08x), %u of his things swapped", i,
-                              handle ? "is out" : "could not be made", handle, swapped.load());
+                std::snprintf(line, sizeof(line), "home: thing %u %s (%08x), %u of his things swapped, %u asked for", i,
+                              handle ? "is out" : "could not be made", handle, swapped.load(), archiveAsked.load());
                 game_fp::note(line);
             }
         } else if (!up && handle) {
@@ -361,6 +423,12 @@ void press() {
     askedMs = 0;
 }
 void talk(const allies::Exchange& e, uint64_t now) {
+    if (e.blows != blowsHeard && blowNotes < 60) {
+        ++blowNotes;
+        char line[96];
+        std::snprintf(line, sizeof(line), "allies: blow %u, he had %.0f left", e.blows, e.left);
+        game_fp::note(line);
+    }
     const bool struck = e.blows != blowsHeard, ended = e.fightsOver != fightsHeard,
                finished = e.finishers != finishersHeard;
     finishersHeard = e.finishers;
@@ -624,7 +692,8 @@ void game_allies::install(uintptr_t gameBase) {
 }
 void game_allies::uninstall() {
     ready = false;
-    petersThings = false;
+    if (petersThings.exchange(false))
+        swapEntries(false);
     if (archiveHooked)
         MH_DisableHook(reinterpret_cast<void*>(base + archiveCheck.rva));
     archiveHooked = false;
@@ -641,12 +710,19 @@ void game_allies::minds(unsigned long(__stdcall* call)(void*)) {
 void game_allies::goingHome() {
     lease.ask(GetTickCount64());
     swapped = 0;
+    archiveAsked = 0;
     petersThings = true;
+    const bool done = swapEntries(true);
+    char line[112];
+    std::snprintf(line, sizeof(line), "home: %s, %u entries (hook %s, table %s)", done ? "Peter's things go up" : "no swap",
+                  changedCount, archiveHooked ? "on" : "off", archiveTable.load() ? "known" : "unknown");
+    game_fp::note(line);
 }
 void game_allies::atHome(bool now) {
     lease.see(now, GetTickCount64());
     home = now;
-    petersThings = lease.on;
+    if (!lease.on && petersThings.exchange(false))
+        swapEntries(false);
 }
 bool game_allies::fight(const foes::Fight& f) {
     if (!ready || !exchange.load() || fightOn.waves || !comers.empty())

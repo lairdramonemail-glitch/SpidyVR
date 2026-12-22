@@ -128,7 +128,8 @@ BodyFilter currentBody() {
     const uint64_t word = bodyWord.load(std::memory_order_relaxed);
     return {static_cast<uint32_t>(word), static_cast<uint32_t>(word >> 32)};
 }
-uint32_t queryOne(void* world, const void* nativeQuery, const Ray& ray, Hit& result, bool bodyOnly = false) {
+uint32_t queryOne(void* world, const void* nativeQuery, const Ray& ray, Hit& result, bool bodyOnly = false,
+                  bool cityOnly = false) {
     result.ray = ray;
     const BodyFilter body = bodyOnly ? currentBody() : BodyFilter{};
     alignas(16) uint8_t query[0x70]{};
@@ -171,6 +172,19 @@ uint32_t queryOne(void* world, const void* nativeQuery, const Ray& ray, Hit& res
             return 2104;
         if (!meets(body, get<uint32_t>(hit, 0x78)))
             continue;
+        if (cityOnly) {
+            // Only what stays where it is, and cars: somebody's body is no
+            // floor and no wall (the other Spider-Men's own among them).
+            if (fraction > result.fraction)
+                continue;
+            Hit one;
+            one.count = 1;
+            one.bodyId = get<uint32_t>(hit, 0x48);
+            one.filter = get<uint32_t>(hit, 0x78);
+            bodyMetadata(reinterpret_cast<uintptr_t>(world), one);
+            if (!fixedSurface(one) && !vehicleBody(reinterpret_cast<uintptr_t>(world), one))
+                continue;
+        }
         ++taken;
         if (fraction > result.fraction)
             continue;
@@ -199,6 +213,9 @@ class Context final : public QueryContext {
     }
     std::optional<RayHit> bodyRaycast(Vec3 origin, Vec3 direction, float distance) const override {
         return castOne(origin, direction, distance, true);
+    }
+    std::optional<RayHit> cityRaycast(Vec3 origin, Vec3 direction, float distance) const override {
+        return castOne(origin, direction, distance, true, true);
     }
     bool exists(uint64_t id) const override {
         if (id > UINT32_MAX)
@@ -237,7 +254,7 @@ class Context final : public QueryContext {
     }
 
   private:
-    std::optional<RayHit> castOne(Vec3 origin, Vec3 direction, float distance, bool body) const {
+    std::optional<RayHit> castOne(Vec3 origin, Vec3 direction, float distance, bool body, bool city = false) const {
         if (distance >= 0 && distance < .01f)
             return {};
         if (!enabled || GetTickCount64() >= deadline) {
@@ -258,7 +275,7 @@ class Context final : public QueryContext {
             check.rays[0] = *ray;
         }
         Hit hit;
-        if (const auto code = queryOne(world_, query_, check.rays[0], hit, body)) {
+        if (const auto code = queryOne(world_, query_, check.rays[0], hit, body, city)) {
             error_ = code;
             return {};
         }

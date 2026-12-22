@@ -634,6 +634,9 @@ struct AimData {
 static_assert(sizeof(Aim) == 32 && sizeof(AimData) == 128);
 constexpr float gazeRange = 150;
 constexpr uint32_t aimLeaseMs = 250;
+// Every bit of Command::asks there is (input() has the newest: 4096 lock, 8192 pin,
+// 16384 pull). One past it ends VR (2001): on December 22, 12:54, those three did.
+constexpr uint32_t allAsks = 32767;
 inline bool valid(const Command& c) {
     const auto& t = c.tilt;
     const float tilt = t.x * t.x + t.y * t.y + t.z * t.z + t.w * t.w;
@@ -643,7 +646,7 @@ inline bool valid(const Command& c) {
           (c.version == 6 && c.bytes == sizeof(c))) ||
         !std::isfinite(c.leap) || c.leap < 0 || c.leap > 1 || !finite(c.look) || length(c.look) > 1.01f ||
         !c.serial || c.focused > 1 || c.jump > 1 || c.leaseMs > 250 || (c.focused && !c.leaseMs) ||
-        !finite(c.move) || length(c.move) > 1.001f || !std::isfinite(c.trackingYaw) || c.asks > 4095 ||
+        !finite(c.move) || length(c.move) > 1.001f || !std::isfinite(c.trackingYaw) || c.asks > allAsks ||
         !std::isfinite(c.sampleSeconds) || c.sampleSeconds <= 0 || c.sampleSeconds > .1f ||
         (c.focused && !c.sampleTimeNs) || !std::isfinite(tilt) || tilt < .99f || tilt > 1.01f)
         return false;

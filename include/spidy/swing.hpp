@@ -43,6 +43,11 @@ class WorldQueries {
     virtual std::optional<RayHit> bodyRaycast(Vec3 origin, Vec3 direction, float distance) const {
         return raycast(origin, direction, distance);
     }
+    // The same for what does not walk about: the city, and cars. Whoever
+    // stands in the way, the one it is asked for among them, is passed.
+    virtual std::optional<RayHit> cityRaycast(Vec3 origin, Vec3 direction, float distance) const {
+        return bodyRaycast(origin, direction, distance);
+    }
     virtual bool exists(std::uint64_t surface) const = 0;
     // The vehicle a surface belongs to, standing or on its way; none for
     // buildings, people and loose things.

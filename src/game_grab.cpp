@@ -1639,7 +1639,7 @@ SRWLOCK allyLock = SRWLOCK_INIT;
 allies::Exchange allyData;
 allies::Ally allyMinds[allies::count]{allies::Ally(0), allies::Ally(1)};
 bool allyFight{};
-float allyQuiet{};
+float allyQuiet{}, allyLeft{};
 void stepAllies(float dt, const WorldQueries& world) {
     AcquireSRWLockShared(&allyLock);
     const auto wanted = allyData.wanted;
@@ -1707,7 +1707,26 @@ void stepAllies(float dt, const WorldQueries& world) {
                 for (const auto& e : enemies)
                     if (e.id == b->id)
                         hit.damage = std::max(60.f, e.left + 10);
-            const bool struck = blow(b->id, 0, b->point, b->direction, hit);
+            // In the hero's name: the game counts for nothing what comes from
+            // nobody, and the enemy did not so much as look round (December
+            // 22, 12:55: 42 such blows, none felt). His own blows' kind, too,
+            // and not held back by the pause between a thrown body's (blow()).
+            native_bodies::Damage d;
+            d.victim = b->id;
+            d.damager = hero;
+            d.point = b->point;
+            d.direction = b->direction;
+            d.normal = d.direction * -1.f;
+            d.amount = hit.damage;
+            d.type = b->heavy ? 7 : 1;
+            d.knockback = hit.knockback;
+            d.knockbackAmount = b->heavy ? knockAmount : 3.f;
+            if (b->heavy)
+                d.impulse = knockImpulse;
+            const bool struck = hero && native_bodies::damage(d) != 0;
+            for (const auto& e : enemies)
+                if (e.id == b->id)
+                    allyLeft = e.left;
             landed += struck;
             finished += struck && b->finisher;
         }
@@ -1733,6 +1752,7 @@ void stepAllies(float dt, const WorldQueries& world) {
         }
     allyData.blows += landed;
     allyData.finishers += finished;
+    allyData.left = allyLeft;
     allyData.fightsOver += over;
     ++allyData.step;
     ReleaseSRWLockExclusive(&allyLock);
