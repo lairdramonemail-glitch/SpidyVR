@@ -1508,6 +1508,7 @@ DWORD WINAPI run(void*) {
         Unmask unmask;
         game_extras::Done extrasBefore;
         home_spots::Press homePress;
+        home_spots::Leap homeLeap;
         bool peter{}; // he is out of the suit, in the shirt
         // And the moments it slows by itself (a finisher, a called blow, a
         // thug pulled in the air, a perfect dodge).
@@ -4425,6 +4426,12 @@ DWORD WINAPI run(void*) {
                             used != home_spots::Spot::none) {
                             game_extras::use(used);
                             runtime.haptic(0, .6f, .08f);
+                        }
+                        // Off its balcony: down in the city.
+                        if (homeLeap.update(immersive && swingFresh && game_extras::atHome(), swingState.position,
+                                            swingState.owned, frame.seconds)) {
+                            game_extras::use(home_spots::Spot::elevator);
+                            message(3, 0, "Penthouse: off the balcony, back to the city");
                         }
                         walk.interact = offerUse.update(
                             frame.seconds,

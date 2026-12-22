@@ -1,5 +1,6 @@
 #pragma once
 #include "math.hpp"
+#include <algorithm>
 #include <cstdint>
 
 // Peter's penthouse (game_extras.hpp): the places in it where Y does something
@@ -63,6 +64,31 @@ class Press {
 
   private:
     bool held_ = true, taken_{};
+};
+// Off the balcony (the player, December 22: "once the player jumps off the
+// building it automatically activates the back to city option"): he is under
+// the apartment's floor. On a web of his own he is let swing first, unless he
+// is far down. Asked again each second while he still falls there.
+class Leap {
+  public:
+    // chest: where he is; webbed: a web carries him. True: take him to the city.
+    bool update(bool home, Vec3 chest, bool webbed, float seconds) {
+        wait_ = std::max(0.f, wait_ - seconds);
+        const float under = finite(chest) ? floorY - chest.y : 0;
+        if (!home || under < drop || (webbed && under < deep)) {
+            below_ = 0;
+            return false;
+        }
+        below_ += seconds;
+        if (below_ < settle || wait_ > 0)
+            return false;
+        wait_ = 1;
+        return true;
+    }
+
+  private:
+    static constexpr float drop = 2, deep = 15, settle = .12f;
+    float below_{}, wait_{};
 };
 // The lighting modes in the game's order (LightingModeGame); the bed goes
 // through all but the blackout, which is a mission's.

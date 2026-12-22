@@ -14986,6 +14986,11 @@ int main() {
             check(home_spots::at(p.at+Vec3{0,8,0})==Spot::none&&home_spots::at(p.at+Vec3{0,-40,0})==Spot::none,"another floor is at it");
             for(const char* c=p.name;*c;++c)check(drawable(*c)||*c==' ',"a name the font has not");
             for(const char* c=p.does;*c;++c)check(drawable(*c)||*c==' ',"a letter the font has not");}
+        {Leap l;const auto falls=[&](float y,bool home,bool webbed,int n){int k=0;for(int i=0;i<n;++i)k+=l.update(home,{360,y,-1300},webbed,1.f/90);return k;};
+         check(falls(222.8f,true,false,200)==0&&falls(221,true,false,200)==0,"sent off the floor");
+         check(falls(150,false,false,200)==0,"sent from the city's own streets");
+         check(falls(219,true,true,200)==0&&falls(200,true,true,20)==1,"on a web");
+         check(falls(222.8f,true,false,120)==0&&falls(219,true,false,30)==1&&falls(210,true,false,60)==0&&falls(200,true,false,30)==1,"off the balcony");}
         check(home_spots::at({349.2f,222.7f,-1331.1f})==Spot::elevator&&home_spots::at({350,222,-1340})==Spot::none,"where he arrives");
         Press y;check(y.update(Spot::bed,true)==Spot::none,"a Y held as he came counted");y.update(Spot::bed,false);
         check(y.update(Spot::bed,true)==Spot::bed&&y.taken()&&y.update(Spot::bed,true)==Spot::none&&y.taken(),"one press is not one use");
