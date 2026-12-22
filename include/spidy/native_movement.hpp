@@ -13,7 +13,7 @@ struct Config {
 };
 // Peter out of the suit: his share of the game's own steps along the ground
 // (the player, December 22: half was "to slow", "keep it the same as Spidey but
-// tune it down slightly", 85%; he can "still jump and climb"); up and down they stay as they are. SpidyMotionPace sets
+// tune it down slightly", then "keep Spidey and Peter speed the same": 1); up and down they stay as they are. SpidyMotionPace sets
 // it, for paceMs at a time.
 constexpr float slowestPace = .1f;
 constexpr uint32_t paceMs = 300;
