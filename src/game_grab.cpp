@@ -99,6 +99,8 @@ struct Tracked {
     // People of the crowd: held or falling, placed by Spidy (carry()), as they
     // were turned when the hand took them.
     bool carried{};
+    // On his feet in a hand: since he was last staggered (grip()).
+    float handStill = 1e3f;
     float facing[16]{};
     Vec3 flight{};
     float airborne{};
@@ -408,14 +410,22 @@ class Targets final : public TargetQueries {
     bool limbRoot(std::uint64_t id, std::uint32_t limb, Vec3& root, float& reach) const override {
         const auto* t = track(id);
         Bones b;
-        if (!t || t->gone || limb < 1 || limb > limbs::limbCount || !bones(t->who, b))
+        if (!t || t->gone || limb < 1 || limb > limbs::partCount || !bones(t->who, b))
             return false;
-        const auto& chain = b.joints.limb[limb - 1];
+        if (limb == limbs::skull) {
+            if (b.joints.chest < 0 || b.joints.head < 0)
+                return false;
+            root = b.at(b.joints.chest);
+            reach = length(limbs::headCentre(root, b.at(b.joints.head)) - root);
+            return finite(root) && std::isfinite(reach) && reach < 3;
+        }
+        const bool middle = limb > limbs::limbCount;
+        const auto& chain = b.joints.limb[(limb - 1) % limbs::limbCount];
         if (chain.root < 0 || chain.mid < 0 || chain.end < 0)
             return false;
         root = b.at(chain.root);
         const Vec3 mid = b.at(chain.mid);
-        reach = length(mid - root) + length(b.at(chain.end) - mid);
+        reach = length(mid - root) + (middle ? 0.f : length(b.at(chain.end) - mid));
         return finite(root) && std::isfinite(reach) && reach < 3;
     }
     std::optional<GrabTarget> find(std::uint64_t id) const override {
@@ -1021,6 +1031,18 @@ void hold(Tracked& t, const TargetCommand& c, const Tie& tie, float dt, const Wo
 // is only dragged by his mover.
 constexpr float handRegrip = .7f, handKnock = .1f;
 constexpr unsigned handTries = 2;
+constexpr float stillEvery = 1.1f, stillDamage = .01f;
+void stagger(const Tracked& t) {
+    native_bodies::Damage d;
+    d.victim = t.who.record;
+    d.damager = hero;
+    d.point = t.position;
+    const Vec3 away = t.position - heroBody.position;
+    d.direction = length(away) > .1f ? normalized(away) : Vec3{0, 0, 1};
+    d.normal = d.direction * -1.f;
+    d.amount = stillDamage; // kMelee, as Damage has it: a stagger, no flight
+    native_bodies::damage(d);
+}
 void grip(Tracked& t, const TargetCommand& c, float dt, const WorldQueries& world, bool flung, Vec3 gravity) {
     t.free = -1;
     if (flung) {
@@ -1057,12 +1079,22 @@ void grip(Tracked& t, const TargetCommand& c, float dt, const WorldQueries& worl
         native_bodies::fling(t.who.machine, t.who.record, t.launch);
         t.flingAsked = true;
     }
-    // Only by a limb with slack in it: he does as he likes.
+    // On his feet in a hand he does nothing of his own: a stagger, as a light
+    // blow gives, ends what he is at, and his mover keeps him there (the
+    // player, December 22: "when grabbed can the enemy stop whatever animation
+    // ... and then back on when released").
+    if (!(t.who.traits & game_targets::civilian) && (t.handStill += dt) >= stillEvery) {
+        t.handStill = 0;
+        stagger(t);
+    }
     if (c.slack) {
-        if (t.steering) {
-            steer(t, false, {});
-            t.steering = false;
-        }
+        if (t.flew && t.knocked <= handRegrip)
+            return;
+        Vec3 none{};
+        t.grounded = guard(t, none, dt, world);
+        steer(t, true, none);
+        t.steering = true;
+        t.falling = false;
         return;
     }
     // Down from a flight: he lies until the next lift.
@@ -1889,11 +1921,8 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
                 h.limb[i] = g.limb;
                 h.at[i] = g.limbAt;
             }
-            // Held by a limb with slack in it he is on his own feet and does as he likes.
-            const bool loose = std::any_of(commands.begin(), commands.end(), [&](const TargetCommand& c) {
-                return c.id == t.who.record && c.slack;
-            });
-            h.stiff = mine && (t.flying || t.carried || !loose);
+            h.stiff = mine;
+            h.awake = mine && (t.who.kind != Kind::bot || game_targets::up(base, t.who));
             h.limp = (mine && t.flying) || (!mine && t.free >= 0 && t.free < freeFlightSeconds);
             if (mine || h.limp)
                 holds[n++] = h;
@@ -1928,7 +1957,7 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
     // An arm wrenched: what its hand holds comes out, the way it was pulled.
     for (unsigned i = 0; i < 2; ++i) {
         const auto& g = core.grabs()[i];
-        const bool arm = g.phase != GrabPhase::None && g.byHand && (g.limb == limbs::leftArm || g.limb == limbs::rightArm);
+        const bool arm = g.phase != GrabPhase::None && g.byHand && limbs::isArm(g.limb);
         const Vec3 hand = g.wrist - heroBody.position;
         const Vec3 moving = arm ? (hand - wristBefore[i]) / dt : Vec3{};
         wristBefore[i] = hand;

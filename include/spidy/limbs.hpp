@@ -10,8 +10,23 @@
 // Engine independent (tests/core_tests.cpp). The game side finds the joints
 // (native_body), and which limb a hand is at (game_grab).
 namespace spidy::limbs {
-enum Limb : std::uint32_t { none = 0, leftArm = 1, rightArm = 2, leftLeg = 3, rightLeg = 4 };
-constexpr unsigned limbCount = 4;
+// What a hand can have of him. An arm or a leg by its end (the wrist, the
+// ankle) or by its middle (the elbow, the knee), or his head; by his neck or
+// his trunk it has him whole (none).
+enum Limb : std::uint32_t {
+    none = 0, leftArm = 1, rightArm = 2, leftLeg = 3, rightLeg = 4,
+    leftElbow = 5, rightElbow = 6, leftKnee = 7, rightKnee = 8, skull = 9
+};
+constexpr unsigned limbCount = 4, headPart = 8, partCount = 9;
+// The middle of the head over the joint it turns on, against that joint's
+// height over the chest.
+constexpr float headOver = .3f;
+inline Vec3 headCentre(Vec3 chest, Vec3 head) {
+    return head + (head - chest) * headOver;
+}
+inline bool isArm(std::uint32_t limb) {
+    return limb == leftArm || limb == rightArm || limb == leftElbow || limb == rightElbow;
+}
 // The joints by number, for a module that only reads them. -1: not there.
 struct Joints {
     struct Chain {
@@ -137,17 +152,28 @@ inline float toSegment(Vec3 p, Vec3 a, Vec3 b, float& along) {
 template <class At> Touch touch(const Joints& joints, Vec3 hand, At at) {
     Touch best;
     float s{};
-    constexpr float trunk = .17f, skull = .12f, arm = .06f, leg = .09f;
+    constexpr float trunk = .17f, round = .12f, neck = .07f, arm = .06f, leg = .09f;
     if (joints.pelvis >= 0 && joints.chest >= 0) {
         const Vec3 low = at(joints.pelvis), high = at(joints.chest);
         best.gap = toSegment(hand, low, high, s) - trunk;
         best.toHand = fromSkin(hand, low + (high - low) * s, trunk);
     }
-    if (joints.head >= 0)
-        if (const float gap = length(hand - at(joints.head)) - skull; gap < best.gap) {
-            best.gap = gap;
-            best.toHand = fromSkin(hand, at(joints.head), skull);
+    if (joints.head >= 0 && joints.chest >= 0) {
+        const Vec3 chest = at(joints.chest), head = at(joints.head), centre = headCentre(chest, head);
+        // The neck stands out of the shoulders: at it, it is the neck.
+        if (const float gap = toSegment(hand, chest, head, s) - neck; s > .45f && gap < std::max(best.gap, .06f)) {
+            best.gap = std::min(gap, best.gap);
+            best.toHand = fromSkin(hand, chest + (head - chest) * s, neck);
         }
+        if (const float gap = length(hand - centre) - round; gap < best.gap) {
+            best.gap = gap;
+            best.toHand = fromSkin(hand, centre, round);
+            best.limb = skull;
+            best.root = chest;
+            best.end = centre;
+            best.reach = length(centre - chest);
+        }
+    }
     for (unsigned i = 0; i < limbCount; ++i) {
         const auto& c = joints.limb[i];
         if (c.root < 0 || c.mid < 0 || c.end < 0)
@@ -156,19 +182,21 @@ template <class At> Touch touch(const Joints& joints, Vec3 hand, At at) {
         const float thick = i < 2 ? arm : leg;
         // Near the shoulder or the hip it is the trunk the hand has.
         const float upper = toSegment(hand, root, mid, s) - thick;
-        const bool nearRoot = s < .5f;
+        const bool nearRoot = s < .5f, highMid = s > .55f;
         const Vec3 onUpper = root + (mid - root) * s;
         const float lower = toSegment(hand, mid, end, s) - thick;
         const Vec3 onLower = mid + (end - mid) * s;
+        const bool lowMid = s < .2f;
         const float gap = std::min(upper, lower);
         if (!(gap < best.gap))
             continue;
         best.gap = gap;
         best.toHand = fromSkin(hand, upper < lower ? onUpper : onLower, thick);
-        best.limb = upper < lower && nearRoot ? none : static_cast<Limb>(i + 1);
+        const bool middle = upper < lower ? highMid : lowMid;
+        best.limb = upper < lower && nearRoot ? none : static_cast<Limb>(i + (middle ? 5 : 1));
         best.root = root;
-        best.end = end;
-        best.reach = length(mid - root) + length(end - mid);
+        best.end = middle ? mid : end;
+        best.reach = length(mid - root) + (middle ? 0.f : length(end - mid));
     }
     return best;
 }
@@ -192,7 +220,7 @@ template <class At> Vec3 outOf(const Joints& joints, Vec3 hand, Vec3 eyes, At at
     if (joints.pelvis >= 0 && joints.chest >= 0)
         part(at(joints.pelvis), at(joints.chest), .17f);
     if (joints.head >= 0)
-        part(at(joints.head), at(joints.head), .13f);
+        part(at(joints.head), joints.chest >= 0 ? headCentre(at(joints.chest), at(joints.head)) : at(joints.head), .12f);
     for (const auto& c : joints.limb)
         if (c.root >= 0 && c.mid >= 0 && c.end >= 0) {
             part(at(c.root), at(c.mid), .07f);
@@ -210,6 +238,9 @@ struct Hold {
     // In a hand: he keeps the pose he was taken in, and only what a hand moves
     // moves, and drops when it is let go of (the player, December 22: "sturdy but only move when I move them").
     std::uint32_t stiff{};
+    // Awake: he struggles a little meanwhile, everybody the same way (the
+    // player, December 22, of a pose alone: "may leave them looking solid").
+    std::uint32_t awake{};
 };
 // The motion of one enemy's limbs, kept from pose to pose.
 struct State {
@@ -218,9 +249,9 @@ struct State {
         bool set{};
     };
     std::array<Swing, limbCount> swings{};
-    std::array<float, limbCount> held{};  // 0..1: how far each limb is in the hand
-    std::array<Vec3, limbCount> at{};     // where, world
-    float limp{}, stiff{};
+    std::array<float, partCount> held{};  // 0..1: how far each part (Limb - 1) is in the hand
+    std::array<Vec3, partCount> at{};     // where, world
+    float limp{}, stiff{}, awake{}, time{};
     std::vector<float> kept; // the pose a stiff one keeps
     // Moved by a hand and let go of while he is still held: it drops, and hangs.
     std::array<bool, limbCount> dropped{};
@@ -229,7 +260,7 @@ struct State {
     }
 };
 constexpr float holdRise = .08f, holdFall = .25f, limpRise = .2f, limpFall = .35f, stiffRise = .06f,
-                stiffFall = .15f;
+                stiffFall = .15f, awakeRise = .4f, awakeFall = .2f;
 constexpr float gravity = 9.81f, drag = 1.6f, dropDrag = 4;
 
 // Poses him for `dt` more seconds. False, and the joints as they were, when
@@ -239,26 +270,32 @@ inline bool pose(float* joints, const Rig& rig, const Hold* hold, const Place& p
     const auto ease = [dt](float& w, bool on, float rise, float fall) {
         w = std::clamp(w + (on ? dt / rise : -dt / fall), 0.f, 1.f);
     };
-    std::array<bool, limbCount> now{};
+    std::array<bool, partCount> now{};
     const bool stiff = hold && hold->stiff;
     if (hold)
         for (int h = 0; h < 2; ++h)
-            if (const auto l = hold->limb[h]; l >= 1 && l <= limbCount && finite(hold->at[h])) {
+            if (const auto l = hold->limb[h]; l >= 1 && l <= partCount && finite(hold->at[h])) {
                 now[l - 1] = true;
                 s.at[l - 1] = hold->at[h];
             }
-    for (unsigned i = 0; i < limbCount; ++i)
+    for (unsigned i = 0; i < partCount; ++i)
         ease(s.held[i], now[i], holdRise, holdFall);
     ease(s.limp, hold && hold->limp, limpRise, limpFall);
     ease(s.stiff, stiff, stiffRise, stiffFall);
+    ease(s.awake, stiff && hold->awake, awakeRise, awakeFall);
+    // Nobody in step with another.
+    if (s.awake <= 0)
+        s.time = hold ? static_cast<float>(hold->record / 64 % 97) * .37f : 0.f;
+    s.time += dt;
     if (s.stiff <= 0) {
         s.kept.clear();
         s.dropped = {};
     }
     for (unsigned i = 0; i < limbCount; ++i) {
-        if (stiff && !now[i] && s.held[i] > 0) {
+        const unsigned mid = i + limbCount;
+        if (stiff && !now[i] && !now[mid] && (s.held[i] > 0 || s.held[mid] > 0)) {
             s.dropped[i] = true;
-            s.held[i] = 0;
+            s.held[i] = s.held[mid] = 0;
         }
         if (s.held[i] >= 1)
             s.dropped[i] = false;
@@ -293,10 +330,11 @@ inline bool pose(float* joints, const Rig& rig, const Hold* hold, const Place& p
     if (rig.hasLegs && !rig.all.empty() && off > 0)
         for (unsigned i = 2; i < limbCount; ++i) {
             const Vec3 hip = at(joints, rig.legs[i - 2].upper);
-            const Vec3 up = s.at[i] - place.toWorld(hip);
-            if (s.held[i] <= 0 || length(up) < .05f)
+            const unsigned by = s.held[i] > 0 ? i : i + limbCount;
+            const Vec3 up = s.at[by] - place.toWorld(hip);
+            if (s.held[by] <= 0 || length(up) < .05f)
                 continue;
-            const float over = off * guard_pose::smooth01(s.held[i]) *
+            const float over = off * guard_pose::smooth01(s.held[by]) *
                                guard_pose::smooth01((up.y / length(up) - .2f) / .5f);
             if (over <= 0)
                 continue;
@@ -314,10 +352,56 @@ inline bool pose(float* joints, const Rig& rig, const Hold* hold, const Place& p
         guard_pose::turn(joints, rig.body.belowHead, Quat::around(frame.left, .45f * limp),
                          at(joints, rig.body.head));
     }
+    const float awake = guard_pose::smooth01(s.awake) * guard_pose::smooth01(s.stiff), t = s.time;
+    const float headHeld = guard_pose::smooth01(s.held[headPart]);
+    if (awake > 0) {
+        // He twists and breathes, and looks about.
+        const float w = awake * (1 - .7f * headHeld);
+        guard_pose::turn(joints, rig.body.belowChest,
+                         Quat::around(frame.up, (.09f * std::sin(1.9f * t) + .05f * std::sin(3.1f * t + 1)) * w) *
+                             Quat::around(frame.left, .05f * std::sin(2.4f * t) * w),
+                         frame.chest);
+        guard_pose::turn(joints, rig.body.belowHead,
+                         Quat::around(frame.up, (.2f * std::sin(.9f * t) + .08f * std::sin(2.3f * t)) * w),
+                         at(joints, rig.body.head));
+    }
+    if (headHeld > 0) {
+        // His head goes with the hand: most of it in his back, the rest in
+        // his neck, neither further than it bends.
+        const auto toward = [&](const std::vector<std::int16_t>& list, Vec3 pivot, float share, float most) {
+            const Vec3 centre = headCentre(at(joints, rig.body.chest), at(joints, rig.body.head));
+            const Vec3 from = centre - pivot, to = place.toModel(s.at[headPart]) - pivot;
+            const float angle = std::acos(std::clamp(dot(from, to) / std::max(length(from) * length(to), 1e-6f), -1.f, 1.f));
+            if (!(angle > 1e-3f))
+                return;
+            guard_pose::turn(joints, list, guard_pose::partial(guard_pose::between(from, to),
+                                                               headHeld * std::min(share, most / angle)), pivot);
+        };
+        toward(rig.body.belowChest, at(joints, rig.body.chest), .6f, .5f);
+        toward(rig.body.belowHead, at(joints, rig.body.head), 1.f, .7f);
+    }
+    const Vec3 breast = at(joints, rig.body.chest);
     for (unsigned i = 0; i < limbCount; ++i) {
         if (!rig.has(i))
             continue;
         const auto& limb = rig.limb(i);
+        const unsigned middle = i + limbCount;
+        if (awake > 0 && !s.dropped[i] && s.held[i] <= 0 && s.held[middle] <= 0) {
+            // His free hands half up before him, his legs treading the air.
+            const float side = i % 2 == 0 ? 1.f : -1.f, beat = t * (i < 2 ? 2.7f : 3.3f) + (i % 2) * 2.6f;
+            const Vec3 from = at(joints, limb.upper);
+            const float span = length(at(joints, limb.lower) - from) + length(at(joints, limb.hand) - at(joints, limb.lower));
+            if (i < 2)
+                guard_pose::reach(joints, limb,
+                                  breast + (frame.forward * (.36f + .04f * std::sin(beat)) + frame.left * (side * (.2f + .03f * std::sin(beat * .7f))) +
+                                            frame.up * (.02f + .05f * std::sin(beat + 1))) * frame.scale,
+                                  frame.up * -1.f + frame.left * (side * .7f), awake * .85f);
+            else if (off > 0)
+                guard_pose::reach(joints, limb,
+                                  from + frame.up * (-span * (.88f + .05f * std::sin(beat))) +
+                                      frame.forward * (span * .16f * std::sin(beat + 1.2f)),
+                                  frame.forward, awake * off * .85f);
+        }
         const Vec3 root = at(joints, limb.upper), mid = at(joints, limb.lower), end = at(joints, limb.hand);
         const Vec3 rootWorld = place.toWorld(root), endWorld = place.toWorld(end);
         const float reach = length(place.toWorld(mid) - rootWorld) + length(endWorld - place.toWorld(mid));
@@ -353,8 +437,31 @@ inline bool pose(float* joints, const Rig& rig, const Hold* hold, const Place& p
         const float hang = std::max(limp * .9f, s.dropped[i] ? guard_pose::smooth01(s.stiff) : 0.f);
         if (hang > 0 && s.held[i] < 1)
             guard_pose::reach(joints, limb, place.toModel(w.end), pole, hang);
-        if (s.held[i] > 0)
-            guard_pose::reach(joints, limb, place.toModel(s.at[i]), pole, guard_pose::smooth01(s.held[i]));
+        const float midHeld = guard_pose::smooth01(s.held[middle]);
+        if (midHeld > 0) {
+            // By the elbow or the knee: that goes to the hand, and below it he
+            // hangs if he hangs at all.
+            const Vec3 pivot = at(joints, limb.upper);
+            guard_pose::turn(joints, limb.belowUpper,
+                             guard_pose::partial(guard_pose::between(at(joints, limb.lower) - pivot,
+                                                                     place.toModel(s.at[middle]) - pivot), midHeld), pivot);
+            const float below = midHeld * std::max(limp, s.dropped[i] ? 1.f : .6f * off);
+            const Vec3 joint = at(joints, limb.lower);
+            guard_pose::turn(joints, limb.belowLower,
+                             guard_pose::partial(guard_pose::between(at(joints, limb.hand) - joint,
+                                                                     place.way({0, -1, 0})), below), joint);
+        }
+        if (s.held[i] > 0) {
+            // With his elbow in the other hand, it bends that way.
+            const Vec3 to = place.toModel(s.at[i]), from = at(joints, limb.upper);
+            const Vec3 by = midHeld > 0 ? place.toModel(s.at[middle]) - (from + to) * .5f : pole;
+            guard_pose::reach(joints, limb, to, by, guard_pose::smooth01(s.held[i]));
+        }
+        if (midHeld > 0 || (awake > 0 && !s.dropped[i] && s.held[i] <= 0)) {
+            // Let go, it falls from where it is now.
+            w.end = place.toWorld(at(joints, limb.hand));
+            w.velocity = {};
+        }
     }
     for (size_t i = 0; i < floats; ++i)
         if (i % 16 != 15 && !std::isfinite(joints[i])) {

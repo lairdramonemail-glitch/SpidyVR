@@ -14883,7 +14883,11 @@ int main() {
         check(touch({.7f,1.5f,0}).limb==limbs::leftArm&&touch({.7f,1.5f,0}).gap<.05f,"the left wrist");
         check(touch({-.55f,1.4f,.05f}).limb==limbs::rightArm,"the right forearm");
         check(touch({.12f,.15f,.05f}).limb==limbs::leftLeg&&touch({-.12f,.4f,.05f}).limb==limbs::rightLeg,"the legs");
-        check(touch({0,1.2f,.2f}).limb==limbs::none&&touch({0,1.65f,.1f}).limb==limbs::none&&touch({.2f,1.5f,.05f}).limb==limbs::none,"the trunk, the head, the shoulder");
+        check(touch({0,1.2f,.2f}).limb==limbs::none&&touch({0,1.7f,.14f}).limb==limbs::skull&&touch({.2f,1.5f,.05f}).limb==limbs::none,"the trunk, the head, the shoulder");
+        check(touch({.46f,1.5f,.03f}).limb==limbs::leftElbow&&touch({-.42f,1.4f,.03f}).limb==limbs::rightElbow,"the elbows");
+        check(touch({.1f,.5f,.12f}).limb==limbs::leftKnee&&touch({-.1f,.55f,.12f}).limb==limbs::rightKnee,"the knees");
+        const auto neck=touch({.09f,1.53f,0});check(neck.limb==limbs::none&&neck.gap<.03f&&length(neck.toHand)<.03f,"the neck");
+        near(touch({.46f,1.5f,.03f}).reach,.28f,.001f);near(touch({0,1.7f,.14f}).reach,.351f,.001f);
         near(touch({.7f,1.5f,0}).reach,.56f,.001f);
     });
     test("limbs: a held arm bends to the hand and comes back; a man held by the leg hangs head down, loose", [] {
@@ -14939,6 +14943,36 @@ int main() {
         // Let go: the game's own pose is back.
         for(int i=0;i<90;++i){flail(5);const auto game=p;limbs::pose(p.data(),man.rig,nullptr,place,dt,s);if(i>60)check(p==game,"he stayed stiff");}
         check(s.idle()&&s.kept.empty(),"the pose was not forgotten");
+    });
+    test("limbs: by the elbow, the knee or the head, that goes to the hand", [] {
+        const Man man;const float dt=1.f/90;limbs::Place place;place.at={5,0,2};std::vector<float> p;
+        const auto j=[&](int i){return guard_pose::at(p.data(),i);};
+        const auto run=[&](const limbs::Hold& h,limbs::State& s,int n){float jump=0;Vec3 was{};for(int i=0;i<n;++i){p=man.rest;limbs::pose(p.data(),man.rig,&h,place,dt,s);
+            if(i>40)jump=std::max(jump,length(j(8)-was));was=j(8);for(float v:p)check(std::isfinite(v),"a joint is no number");}return jump;};
+        limbs::State s;limbs::Hold h{1};h.stiff=1;h.limb[0]=limbs::leftElbow;const Vec3 up=Vec3{.18f,1.45f,0}+normalized(Vec3{.5f,.6f,.4f})*.28f;h.at[0]=place.toWorld(up);
+        run(h,s,60);check(length(j(7)-up)<.01f,"the elbow is not in the hand");near(length(j(8)-j(7)),.28f,.002f);
+        // The wrist in the other hand too.
+        h.limb[1]=limbs::leftArm;const Vec3 wrist=up+Vec3{0,-.2f,.15f};h.at[1]=place.toWorld(wrist);run(h,s,60);
+        check(length(j(8)-wrist)<.02f&&length(j(7)-up)<.06f,"elbow and wrist are not in the two hands");
+        h.limb[0]=h.limb[1]=0;run(h,s,300);check(j(8).y<.96f,"let go of, the arm did not drop");
+        // By the knee, a metre up: head down.
+        s={};h={1};h.stiff=h.limp=1;h.limb[0]=limbs::rightKnee;h.at[0]=place.toWorld({-.1f,1.34f,0});run(h,s,200);
+        check(j(5).y<j(2).y-.4f&&length(place.toWorld(j(16))-h.at[0])<.05f,"he does not hang by the knee");
+        // His head, turned aside.
+        s={};h={1};h.stiff=1;h.limb[0]=limbs::skull;h.at[0]=place.toWorld({.15f,1.65f,0});run(h,s,60);
+        check(limbs::headCentre(j(4),j(5)).x>.08f&&j(5).x<.12f&&std::abs(j(17).x+.1f)<1e-3f,"his head did not go with the hand");
+    });
+    test("limbs: held awake he struggles a little, without a jump, and what a hand has stays in it", [] {
+        const Man man;const float dt=1.f/90;limbs::Place place;place.at={5,0,2};limbs::State s;limbs::Hold h{640};h.stiff=h.limp=h.awake=1;
+        h.limb[1]=limbs::rightArm;const Vec3 want{-.4f,1.3f,.3f};h.at[1]=place.toWorld(want);
+        std::vector<float> p,was;float jump=0,low=9,high=-9;
+        for(int i=0;i<900;++i){p=man.rest;limbs::pose(p.data(),man.rig,&h,place,dt,s);
+            for(float v:p)check(std::isfinite(v),"a joint is no number");
+            if(i>90){for(int k=0;k<18;++k)jump=std::max(jump,length(guard_pose::at(p.data(),k)-guard_pose::at(was.data(),k)));
+                check(length(guard_pose::at(p.data(),11)-want)<.01f,"the wrist slipped");const float y=guard_pose::at(p.data(),8).y;low=std::min(low,y);high=std::max(high,y);}
+            was=p;}
+        check(jump<.012f,"he jerks");check(high-low>.03f&&high-low<.25f,"his free hand does not move, or flails");
+        check(guard_pose::at(p.data(),8).z>.15f,"his free hand is not before him");
     });
     test("limbs: a hand inside him is drawn at his skin, on the player's side", [] {
         const Man man;const auto at=[&](int j){return guard_pose::at(man.rest.data(),j);};
