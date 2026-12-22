@@ -2455,7 +2455,12 @@ DWORD WINAPI run(void*) {
                         !gadgetWheel.open() && values.flips && !values.controlledFlips &&
                         !values.realisticFlips && flipAir && length(hold.normal) < .5f;
                     const auto& zipHand = controller.hands[1];
-                    const bool zipPriority = flipZipPriority.update(flipZipPlay, zipHand.valid,
+                    // Turned over already, the stick is the turn's all the way round,
+                    // up as well (the player, December 22: free rotation, as in
+                    // Project Demigods); level, up is the zip's.
+                    const auto& over = motion.swing.tilt;
+                    const bool turnedOver = over.x * over.x + over.y * over.y + over.z * over.z > .01f;
+                    const bool zipPriority = flipZipPriority.update(flipZipPlay && !turnedOver, zipHand.valid,
                         zipHand.stickX, zipHand.stickY);
                     if (zipPriority || (flipZipPlay && zipPress.active())) {
                         controller.hands[1].stickX = controller.hands[1].stickY = 0;

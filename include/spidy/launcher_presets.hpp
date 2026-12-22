@@ -13,6 +13,7 @@ inline constexpr std::string_view personalProfileSettings[] = {
     "snap_turn",
     "smooth_turn",
     "comfort_vignette",
+    "aim_help",
     "haptics",
     "reel_haptics",
     "swing_haptics",
