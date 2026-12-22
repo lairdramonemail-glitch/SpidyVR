@@ -177,6 +177,7 @@ float predictedDt{};
 uint64_t predictedStep{};
 // The rope a web has to spare while the game walks the player (Swing::payOut), m.
 constexpr float groundSlack = .1f, civilianPace = 1;
+bool paced{};
 SwingTakeoff takeoffTransition;
 // The same jump for a player who goes up onto a wall from the ground or out
 // of the game's crawl (Swing::mounting): the wall takes the body as it leaves.
@@ -1102,10 +1103,13 @@ void visit(const native_rays::QueryContext& world) {
     // A press aimed at something a web can catch belongs to the grab: the
     // swing gets the input without that hand's grip.
     auto swingInput = focused ? game_grab::forSwing(in) : in;
-    // Peter goes at Spider-Man's own pace (civilianPace).
-    if (paceMotion && in.civilian) {
-        float pace = civilianPace;
-        paceMotion(&pace);
+    // On foot, as fast as the stick is pushed (game_pad::LinearPace); Peter as
+    // Spider-Man.
+    if (paceMotion) {
+        float pace = std::min(civilianPace, game_grab::pace());
+        if (pace < 1 || paced)
+            paceMotion(&pace);
+        paced = pace < 1;
     }
     if (handCrawl) {
         // Do not let the outdoor solver attach a second wall or jump out of

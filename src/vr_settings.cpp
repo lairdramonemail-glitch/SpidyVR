@@ -52,7 +52,7 @@ constexpr int eyeAimSteps[] = {0, eyeAimShots, eyeAimZips, eyeAimShots | eyeAimZ
 constexpr const char* eyeAimChoices[] = {"OFF", "WEB BALLS", "ZIPS", "BOTH"};
 static_assert(std::size(eyeAimChoices) == std::size(eyeAimSteps));
 // HEIGHT: AUTO, then the player's own.
-constexpr const char* heightChoices[] = {"AUTO",   "150 CM", "160 CM", "165 CM", "170 CM",
+constexpr const char* heightChoices[] = {"AUTO",   "150 CM", "160 CM", "165 CM", "173 CM",
                                          "175 CM", "180 CM", "185 CM", "190 CM"};
 static_assert(std::size(heightChoices) == std::size(heights));
 // The realistic flips' rows (RealisticFlipSettings).

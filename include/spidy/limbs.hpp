@@ -149,7 +149,9 @@ inline float toSegment(Vec3 p, Vec3 a, Vec3 b, float& along) {
     return length(p - (a + d * along));
 }
 // `at`: a joint's place in the world by its number.
-template <class At> Touch touch(const Joints& joints, Vec3 hand, At at) {
+// `easy`: a limb is this much thicker to reach for than it is, so that a hand
+// near an arm has the arm and not the trunk behind it.
+template <class At> Touch touch(const Joints& joints, Vec3 hand, At at, float easy = 0) {
     Touch best;
     float s{};
     constexpr float trunk = .17f, round = .12f, neck = .07f, arm = .06f, leg = .09f;
@@ -188,9 +190,9 @@ template <class At> Touch touch(const Joints& joints, Vec3 hand, At at) {
         const Vec3 onLower = mid + (end - mid) * s;
         const bool lowMid = s < .2f;
         const float gap = std::min(upper, lower);
-        if (!(gap < best.gap))
+        if (!(gap - easy < best.gap))
             continue;
-        best.gap = gap;
+        best.gap = gap - easy;
         best.toHand = fromSkin(hand, upper < lower ? onUpper : onLower, thick);
         const bool middle = upper < lower ? highMid : lowMid;
         best.limb = upper < lower && nearRoot ? none : static_cast<Limb>(i + (middle ? 5 : 1));
@@ -549,6 +551,9 @@ struct Calls {
     // How far each of the player's hands is to be drawn from where it is, to
     // stop at an enemy's skin instead of going into him; again each step.
     void (*skin)(const Vec3 push[2]){};
+    // How far each empty palm is from the nearest person or thing it could take
+    // hold of, metres; again each step.
+    void (*nearby)(const float gap[2]){};
     // A line for the session's log.
     void (*note)(const char* text){};
 };

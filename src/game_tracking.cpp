@@ -236,7 +236,7 @@ Input trackedSwingInput(const XrFrame& f, const Rig& rig, bool triggerWebs) {
         }
     }
     const auto& move = f.hands[0];
-    if (stickValid(move) && std::hypot(move.stickX, move.stickY) > .2f) {
+    if (stickValid(move) && std::hypot(move.stickX, move.stickY) > .08f) {
         // Ahead of the player as they stand, a flip's tilt aside.
         const auto forward = horizontal(Quat::yaw(rig.yaw).rotate(f.head.orientation.rotate({0, 0, -1})));
         input.move = limited(cross(forward, {0, 1, 0}) * move.stickX + forward * move.stickY, 1);

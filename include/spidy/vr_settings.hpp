@@ -358,7 +358,7 @@ inline constexpr int flipSpeeds[] = {90, 120, 150, 180, 240, 300, 360, 480};
 inline constexpr int nearClips[] = {10, 15, 20, 30, 50, 75, 100};
 // HEIGHT's steps, centimetres: AUTO, then 150 to 190 (a row takes nine
 // choices at most: five apart where most players are, ten at the ends).
-inline constexpr int heights[] = {0, 150, 160, 165, 170, 175, 180, 185, 190};
+inline constexpr int heights[] = {0, 150, 160, 165, 173, 175, 180, 185, 190};
 // Real gravity, m/s^2: a weight of 100% falls at it.
 inline constexpr float realGravity = 9.81f;
 // The swing's gravity for a weight, m/s^2.

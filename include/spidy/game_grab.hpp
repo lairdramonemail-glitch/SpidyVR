@@ -107,6 +107,8 @@ bool due(float& dt);
 // One grab step, of the length due() gave. player: the player's actor
 // record, who deals the web's blows.
 void step(float dt, const WorldQueries&, uint64_t player);
+// The share of the game's own steps the player goes on foot now (SpidyAllies).
+float pace();
 // Lets every web go; a bot on a flight the web steered is handed to the game.
 void cancel();
 // A fist landed on this bot: one the web was bringing to a player in the air

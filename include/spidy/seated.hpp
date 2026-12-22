@@ -122,4 +122,40 @@ inline XrFrame raised(XrFrame f, float lift) {
     }
     return f;
 }
+// A headset whose floor is set too high has a standing player's eyes too low, and
+// Spider-Man small with his knees bent (December 22: 1.30 m for a player of 1.73
+// m on his feet, "feel small"). With HEIGHT set and SEATED off, what is missing
+// under the highest his eyes have been is put back, slowly, once.
+class FloorLift {
+  public:
+    static constexpr float ignore = .07f, most = .6f, learnSeconds = 3, rate = .15f;
+    float update(float seconds, bool on, bool play, float headY, float standing, bool recentered) {
+        const float dt = std::isfinite(seconds) ? std::clamp(seconds, 0.f, .1f) : 0.f;
+        if (recentered)
+            top_ = time_ = 0;
+        if (play && std::isfinite(headY) && headY > .7f && headY < 2.4f) {
+            time_ += dt;
+            top_ = headY > top_ ? (top_ <= 0 ? headY : top_ + (headY - top_) * std::min(1.f, dt * 3)) : top_;
+        }
+        if (!on)
+            want_ = 0;
+        else if (time_ > learnSeconds) {
+            const float missing = standing - top_;
+            want_ = std::isfinite(missing) && missing > ignore ? std::min(missing, most) : 0.f;
+        }
+        now_ += std::clamp(want_ - now_, -rate * dt, rate * dt);
+        return now_;
+    }
+    float top() const {
+        return top_;
+    }
+
+  private:
+    float top_{}, time_{}, want_{}, now_{};
+};
+// A shoulder to its wrist, metres, for a height: for an arm no calibration
+// measured, or one measured with the eyes too low to be standing.
+inline float armFor(float eye) {
+    return eye / eyeShare * .332f;
+}
 } // namespace spidy::seated

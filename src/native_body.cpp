@@ -40,6 +40,7 @@ SRWLOCK lifecycle = SRWLOCK_INIT, commandLock = SRWLOCK_INIT, solveLock = SRWLOC
 // The player's live fingers (native_body::fingers), and when they were given.
 Fingers liveFingers[2]{};
 uint64_t fingersAt{};
+std::atomic<bool> crouchingNow{};
 Command command{};
 uint64_t commandDeadline{};
 // The probe's joint roles for a rig of `overrideJoints` joints (0: none).
@@ -436,6 +437,7 @@ void solveHero(float* out, uintptr_t job, uintptr_t instance) {
             t.floor = standing ? toModel.rotate(wanted.floor) : Vec3{};
             if (t.wallRun) t.floor = toModel.rotate(wanted.floor);
             t.kneel = standing && (wanted.flags & native_body::kneel);
+            t.low = t.kneel && crouchingNow.load(std::memory_order_relaxed);
             t.kick = native_body::kickCommand(wanted) && finite(wanted.kick);
             t.kickAt = t.kick ? toModel.rotate(wanted.kick) : Vec3{};
             t.surfaceHands = wanted.version >= 10 && (wanted.flags & native_body::ventHands);
@@ -888,6 +890,9 @@ void native_body::guardPose(uint64_t enemyRecord, uint32_t move, float strength)
     if (posts >= 4 && !guardMatched.load(std::memory_order_relaxed) && !guardWarned.exchange(1))
         game_fp::note("guard pose: four cues and no pose job has had an enemy's joints (the body hook may be "
                       "off, or an enemy's joints are not where a pose job has them)");
+}
+void native_body::crouching(bool on) {
+    crouchingNow = on;
 }
 void native_body::fingers(const Fingers (&hands)[2]) {
     AcquireSRWLockExclusive(&fingerLock);

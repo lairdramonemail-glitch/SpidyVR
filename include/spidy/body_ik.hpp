@@ -216,6 +216,9 @@ struct Targets {
     // along the floor behind him, where a squat folded them up in front of
     // his eyes. Standing tall enough, kneeling is standing.
     bool kneel{};
+    // Kneeling so in the open, by a crouch of his own: low, the trunk leans on
+    // ahead of the hips. Not in a vent, whose pose is its own.
+    bool low{};
     // A dive (web_strike.hpp's): the player's flight takes him at an enemy
     // feet first. The legs kick out from the hips toward `kickAt` (model
     // space), the right one straight and the left a little bent, the knees

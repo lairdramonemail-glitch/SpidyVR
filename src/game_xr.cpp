@@ -734,6 +734,17 @@ struct LayerSwitches {
 SRWLOCK skinLock = SRWLOCK_INIT;
 Vec3 skinPush[2]{};
 uint64_t skinAt{};
+// How far each empty palm is from somebody or something (limbs::Calls::nearby).
+std::atomic<float> palmGap[2]{99.f, 99.f};
+std::atomic<uint64_t> palmGapAt{};
+void palmsNear(const float gap[2]) {
+    palmGap[0] = gap[0];
+    palmGap[1] = gap[1];
+    palmGapAt = GetTickCount64();
+}
+float gapOf(unsigned hand) {
+    return GetTickCount64() - palmGapAt.load() < 120 ? palmGap[hand].load() : 99.f;
+}
 void handSkin(const Vec3 push[2]) {
     AcquireSRWLockExclusive(&skinLock);
     skinPush[0] = push[0];
@@ -1418,6 +1429,12 @@ DWORD WINAPI run(void*) {
         // within a fist's reach.
         HandPoser fingers[2];
         FingerPoser fingersLive[2];
+        TouchFeel touchFeel[2];
+        game_pad::LinearPace linearPace;
+        Crouch crouch;
+        seated::FloorLift floorLift;
+        float floorTold{};
+        bool lowNow{}, ceilingHeld{}, ceilingKey{}, ceilingTook{}, aHeldBefore{};
         Fingers liveHands[2];
         HandFeel handFeel[2];
         Vec3 gripsBefore[2]{};
@@ -2049,6 +2066,17 @@ DWORD WINAPI run(void*) {
                             frame.buttons &= ~static_cast<uint32_t>(buttonX | buttonA);
                         }
                     }
+                    // A on a ceiling he holds, or stands on, is the ceiling's.
+                    if (!frame.jump)
+                        ceilingTook = false;
+                    else if (ceilingHeld && !ceilingTook && !aHeldBefore) {
+                        ceilingTook = ceilingKey = true;
+                    }
+                    aHeldBefore = frame.jump;
+                    if (ceilingTook) {
+                        frame.jump = false;
+                        frame.buttons &= ~static_cast<uint32_t>(buttonA);
+                    }
                     if (!frame.jump)
                         jumpFromScreen = false;
                     else if (wasScreen)
@@ -2061,10 +2089,35 @@ DWORD WINAPI run(void*) {
                     // the body's height, a T-pose calibration - measured from where
                     // the player sits in VR play, again after a recenter.
                     const float seatStanding = seated::standingEye(values.heightCm, calibratedEye, seated::defaultEye);
-                    const float seatRaise =
-                        seatLift.update(frame.seconds, values.seated,
-                                        viewing && gameplay && !flatScreen && validTrackedPose(frame.head),
-                                        frame.head.position.y, frame.recentered, seatStanding);
+                    const bool standsHere = viewing && gameplay && !flatScreen && validTrackedPose(frame.head);
+                    const float seatedRaise = seatLift.update(frame.seconds, values.seated, standsHere,
+                                                              frame.head.position.y, frame.recentered, seatStanding);
+                    const float floorRaise = floorLift.update(
+                        frame.seconds, values.heightCm != 0 && !values.seated && !calibrationInput, standsHere,
+                        frame.head.position.y, seated::eyeHeight(values.heightCm), frame.recentered);
+                    // CROUCH (hand_feel.hpp): a click of the right stick alone.
+                    const bool crouchClick = frame.hands[1].stickClick && !frame.hands[0].stickClick &&
+                                             !values.webTie && !values.webLines && !padLayer.latched() &&
+                                             !phone.open() && !calibrationInput &&
+                                             !(namedPress.claimed() & game_pad::NamedPress::rightClick);
+                    const int crouchWas = crouch.stage();
+                    const float crouchDrop = crouch.update(
+                        frame.seconds, crouchClick, standsHere && !frame.jump && !wasOnSurface,
+                        swingState.grounded && !swingState.owned && !swingState.webs[0].attached &&
+                            !swingState.webs[1].attached,
+                        frame.head.position.y + seatedRaise + floorRaise, std::max(standingEye, 1.2f));
+                    if (crouch.stage() != crouchWas) {
+                        runtime.haptic(1, .35f, .03f);
+                        game_fp::note(crouch.stage() == 1 ? "crouch: down" : crouch.stage() == 2 ? "crouch: hands and knees" : "crouch: up");
+                    }
+                    const float seatRaise = seatedRaise + floorRaise - crouchDrop;
+                    if (std::abs(floorRaise - floorTold) > .05f) {
+                        floorTold = floorRaise;
+                        char line[128];
+                        sprintf_s(line, "Floor: your eyes are %.2f m up at the most; raised %.2f m for a height of %d cm",
+                                  floorLift.top(), floorRaise, values.heightCm);
+                        message(3, 0, line);
+                    }
                     if (seatLift.measures() != seatMeasuresBefore) {
                         seatMeasuresBefore = seatLift.measures();
                         char line[128];
@@ -2529,7 +2582,18 @@ DWORD WINAPI run(void*) {
                         // On a wall B turns him to stand on it, and back.
                         const bool wall = motion.active && !flatScreen && swingFresh && values.handClimb &&
                                           !hold.vent && length(hold.normal) > .5f && std::abs(hold.normal.y) < .5f;
-                        offWall = wall ? 0.f : offWall + std::clamp(frame.seconds, 0.f, .1f);
+                        // On a ceiling it is A: his feet on it and his head down, and
+                        // back (the player, December 22).
+                        ceilingHeld = motion.active && !flatScreen && swingFresh && values.handClimb && !hold.vent &&
+                                      length(hold.normal) > .5f && hold.normal.y < -.6f;
+                        if (ceilingTook && ceilingKey) {
+                            wallStand = !wallStand;
+                            runtime.haptic(0, .6f, .06f);
+                            runtime.haptic(1, .6f, .06f);
+                            game_fp::note(wallStand ? "ceiling: stands on it, head down" : "ceiling: off it again");
+                        }
+                        ceilingKey = false;
+                        offWall = wall || ceilingHeld ? 0.f : offWall + std::clamp(frame.seconds, 0.f, .1f);
                         if (offWall > .5f)
                             wallStand = false;
                         const bool b = key && !lockTakes;
@@ -4885,6 +4949,9 @@ DWORD WINAPI run(void*) {
                                 run_update::curveStick(walk.right, walk.forward, values.runCurve);
                             const auto runAt = run_update::nativeRunThresholds(values.nativeRunPercent);
                             nativeRun.thresholds(runAt.onAbove, runAt.offBelow);
+                            // Left at its default, the run takes over where the jog ends.
+                            if (values.nativeRunPercent == vr_settings::Values{}.nativeRunPercent)
+                                nativeRun.thresholds(linearPace.sprintAt(), linearPace.sprintAt() - .06f);
                             bool runAllowed = game_pad::nativeRunAllowed(runGate, walk);
                             // STEADY STATES (off by default): RT comes back only once
                             // everything has allowed it for a moment (ground_state::
@@ -4911,8 +4978,16 @@ DWORD WINAPI run(void*) {
                                                  !runGate.onCrawl && runGate.gameOwnsGround && !nativeRun.held() &&
                                                  !fightLately,
                                              walk.right, walk.forward,
-                                             std::hypot(swingState.velocity.x, swingState.velocity.z) *
-                                                 (peter ? 2.f : 1.f)); // the game's own pace for him
+                                             std::hypot(swingState.velocity.x, swingState.velocity.z) /
+                                                 linearPace.share(), // the game's own pace for him
+                                             linearPace.jogAt(runGate.setting));
+                            game_allies::pace(linearPace.update(
+                                frame.seconds,
+                                runGate.playing && !runGate.calibrating && !runGate.padLayer && !runGate.mounting &&
+                                    !runGate.ventCrawl && !runGate.onSurface && !runGate.onCrawl &&
+                                    runGate.gameOwnsGround && !fightLately,
+                                walkStick.walking(), nativeRun.held(), runGate.setting, stickTilt,
+                                std::hypot(swingState.velocity.x, swingState.velocity.z)));
                             // RUN LOGS (off by default): what running did, in the
                             // session's timeline (run_update::RunLog). Changes nothing.
                             if (values.runLogs) {
@@ -5824,7 +5899,7 @@ DWORD WINAPI run(void*) {
                         stereoScene = !code;
                         return true;
                     }
-                    if (const float h = frame.head.position.y + seatRaise; std::isfinite(h) && h > .8f && h < 2.4f)
+                    if (const float h = frame.head.position.y + seatRaise + crouchDrop; std::isfinite(h) && h > .8f && h < 2.4f)
                         standingEye = standingEye <= 0 ? h
                                       : h > standingEye
                                           ? standingEye + (h - standingEye) * std::min(1.f, frame.seconds * 4)
@@ -5837,7 +5912,12 @@ DWORD WINAPI run(void*) {
                         // Under a roof that holds the head below the player's
                         // own: the legs kneel rather than fold up in front of
                         // his eyes.
-                        const bool kneels = (motion.standing || crawlsFloor) && motion.headDrop > .05f;
+                        // And down low by himself, on the ground: his feet stay on it.
+                        const float eyesUp = frame.head.position.y + seatRaise;
+                        const float tall = std::max(standingEye, 1.2f);
+                        lowNow = swingState.grounded && !swingState.owned && !motion.standing &&
+                                 eyesUp < tall * (lowNow ? .76f : .7f);
+                        const bool kneels = ((motion.standing || crawlsFloor) && motion.headDrop > .05f) || lowNow;
                         kneelFrames += kneels;
                         // Standing on a wall or a ceiling - Spidy's own or the
                         // game's crawl - the body stands on it with the player,
@@ -5846,7 +5926,7 @@ DWORD WINAPI run(void*) {
                                      native_body::handTurn |
                                      (swingState.owned && !motion.standing ? native_body::airborne : 0u) |
                                      (calibratedEye > 0 || values.heightCm ? native_body::calibrated : 0u) |
-                                     (motion.standing || crawlsFloor ? native_body::standing : 0u) |
+                                     (motion.standing || crawlsFloor || lowNow ? native_body::standing : 0u) |
                                      (kneels ? native_body::kneel : 0u);
                         pose.standUp = motion.standUp;
                         pose.floor = motion.floor;
@@ -5910,6 +5990,7 @@ DWORD WINAPI run(void*) {
                                          (motion.eyes[0][14] + motion.eyes[1][14]) / 2} -
                                     motion.anchor;
                         pose.facing = motion.headPose.orientation;
+                        float touchSpeed[2]{};
                         for (unsigned i = 0; i < 2; ++i) {
                             const auto& hand = frame.hands[i];
                             const bool tracked = hand.valid && validTrackedPose(hand.grip);
@@ -5964,13 +6045,42 @@ DWORD WINAPI run(void*) {
                             pose.hands[i] = {motion.grips[i].position + skinNow[i] - motion.anchor, motion.grips[i].orientation,
                                              tracked ? 1u : 0u, fingered.fist};
                             pose.shoot[i] = fingered.shoot;
+                            touchSpeed[i] = speed;
                         }
+                        // The hands are solid to each other, but on one web or one man.
+                        const bool together = webTaken[0] || webTaken[1] || onStrandBefore[0] || onStrandBefore[1] ||
+                                              (grabState.hands[0].phase && grabState.hands[1].phase &&
+                                               grabState.hands[0].target == grabState.hands[1].target);
+                        const Vec3 between = !together && pose.hands[0].tracked && pose.hands[1].tracked
+                                                 ? handsApart(pose.hands[0].grip, pose.hands[1].grip)
+                                                 : Vec3{};
+                        pose.hands[0].grip += between;
+                        pose.hands[1].grip -= between;
+                        // And what they touch is felt: walls, floors and ceilings,
+                        // people and things, and each other.
+                        if (immersive)
+                            for (unsigned i = 0; i < 2; ++i) {
+                                const bool has = grabState.hands[i].phase != 0 || attachedBefore[i];
+                                const float gap = gapOf(i);
+                                const bool touching = pose.hands[i].tracked && !has &&
+                                                      ((motion.wallTouches & (1u << i)) || gap < .015f || length(between) > 0);
+                                if (const auto p = touchFeel[i].update(frame.seconds, touching, touchSpeed[i],
+                                                                       !has && gap < .3f);
+                                    p.strength > 0)
+                                    runtime.haptic(i, p.strength, p.seconds);
+                            }
                         // The player's size: HEIGHT when set, else the T-pose
                         // calibration's, else the headset's running height.
                         pose.height = values.heightCm ? seated::eyeHeight(values.heightCm)
                                       : calibratedEye > 0 ? calibratedEye
                                                           : standingEye;
-                        pose.armLength = calibratedArm;
+                        // Never smaller than he stands: his feet reach the ground.
+                        if (standingEye > pose.height)
+                            pose.height = std::min(standingEye, pose.height * 1.2f);
+                        // An arm measured with the eyes that low was measured short.
+                        pose.armLength = calibratedArm > 0 && calibratedEye < seated::lowestStandingEye
+                                             ? std::max(calibratedArm, seated::armFor(pose.height))
+                                             : calibratedArm;
                         pose.trackingYaw = motion.swing.trackingYaw;
                         // A flip's tilt in world axes: the body turns with the player.
                         // Standing on a surface, the body already stands along it:
@@ -5988,6 +6098,7 @@ DWORD WINAPI run(void*) {
                             pose.tilt = yaw * tilt * yaw.conjugate();
                         }
                         native_body::fingers(liveHands);
+                        native_body::crouching(lowNow && !motion.ventCrawl);
                         native_body::submit(pose);
                     }
                     // Keep publishing tracking while the engine renders earlier
@@ -6999,6 +7110,7 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyXrStart(void* input) {
         calls.disarm = &game_extras::disarm;
         calls.skin = &handSkin;
         calls.note = &game_fp::note;
+        calls.nearby = &palmsNear;
         grabLimbs(&calls);
     }
     sampleTie = reinterpret_cast<BridgeCall>(GetProcAddress(rays, "SpidyTieSample"));

@@ -684,6 +684,21 @@ Result solve(Pose& pose, const Rig& rig, const Targets& targets, const Config& c
     const Vec3 headTarget = t.eyes - eyeOffset * s - up * eyeLift;
     pose.move(bodyJoints, (headTarget - pose.position(rig.head)) * w);
     r.headError = length(pose.position(rig.head) - headTarget);
+    // Down low on his knees the hips would be in the floor under an upright
+    // trunk: it leans ahead of them, to hands and knees with the head lowest.
+    if (t.low && t.kneel && t.plant && !t.crawl && !t.wallRun && !t.surfaceHands) {
+        const Vec3 head = pose.position(rig.head), trunk = pose.position(legs[0].upper) * .5f + pose.position(legs[1].upper) * .5f - head;
+        const float tall = length(trunk), over = dot(head - t.floor, up);
+        const float hipsAt = c.kneeHeight * s + (rig.thigh[0] + rig.thigh[1]) * .5f * s * .8f;
+        if (tall > .1f) {
+            const float now = std::acos(std::clamp(-dot(trunk, up) / tall, -1.f, 1.f));
+            const float want = std::acos(std::clamp((over - hipsAt) / tall, .12f, 1.f));
+            if (want > now) {
+                pose.turn(bodyJoints, axisAngle(left, (want - now) * w), head);
+                pose.turn(rig.below[rig.head], partial(headTurn(), w), head);
+            }
+        }
+    }
     Quat runLean;
     Vec3 runUp = up, runForward = forward;
     if (t.wallRun) {

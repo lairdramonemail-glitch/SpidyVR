@@ -6615,7 +6615,7 @@ int main() {
         f.predictedDisplayTime=3;f.head.orientation={};f.hands[0].stickY=.5f;
         out=rig.update(f,{},{0,0,-1},true);
         near(out.walkRight,0);near(out.walkForward,.5f);
-        f.predictedDisplayTime=4;f.hands[0].stickY=.1f;
+        f.predictedDisplayTime=4;f.hands[0].stickY=.05f;
         out=rig.update(f,{},{0,0,-1},true);
         check(!out.walkRight&&!out.walkForward&&!out.nativeKeys,"resting stick walked");
     });
@@ -9248,6 +9248,34 @@ int main() {
         {HandFeel h;float behind=0;for(int i=0;i<300;++i){const Vec3 head{i*dt*3,1.7f,0},at=head+Vec3{0,-.4f,-.4f};behind=std::max(behind,length(h.update(dt,{at,{}},head,2,1).position-at));}check(behind<.001f,"he lags the player's own walk");}
         {HandFeel one,two;float a=0,b=0;Vec3 end;for(int i=0;i<260;++i){const Vec3 at{std::min(1.f,std::max(0,i-90)*dt*1.5f),1.3f,-.4f};a=std::max(a,length(one.update(dt,{at,{}},{0,1.7f,0},2,.8f).position-at));end=two.update(dt,{at,{}},{0,1.7f,0},2,.4f).position;b=std::max(b,length(end-at));}
          check(a>.08f&&a<=.151f&&b>.03f&&b<a*.7f&&length(end-Vec3{1,1.3f,-.4f})<.01f,"no weight in him, or he never comes");}
+    });
+    test("hands: what they touch is felt, a tap as hard as it was and a grain drawn along; they do not go through each other", [] {
+        const float dt=1.f/90;const auto tap=[&](float v){TouchFeel t;for(int i=0;i<30;++i)t.update(dt,false,v,false);return t.update(dt,true,v,false).strength;};
+        check(tap(.1f)>.1f&&tap(1)>tap(.1f)+.1f&&tap(3)>tap(1)+.2f&&tap(9)<=1,"every tap alike");
+        TouchFeel t;int ticks=0;for(int i=0;i<90;++i)ticks+=t.update(dt,true,0,false).strength>0;check(ticks==1,"a buzz without end from a hand at rest");
+        ticks=0;for(int i=0;i<90;++i)ticks+=t.update(dt,true,.5f,false).strength>0;check(ticks>8&&ticks<18,"no grain, or a buzz");
+        ticks=0;for(int i=0;i<200;++i)ticks+=t.update(dt,false,0,i>60).strength>0;check(ticks==1,"in reach was not felt once");
+        const Vec3 off=handsApart({.02f,1,0},{-.02f,1,0});near(length(Vec3{.02f,1,0}+off-(Vec3{-.02f,1,0}-off)),.085f,1e-4f);check(length(handsApart({.1f,1,0},{-.1f,1,0}))==0,"hands far apart were moved");
+    });
+    test("crouch: a click down, another to hands and knees, a third up; a jump or a fall ends it; a floor set too high is put right", [] {
+        const float dt=1.f/90;Crouch c;float d=0;const auto run=[&](bool ground=true,bool play=true){for(int i=0;i<90;++i)d=c.update(dt,false,play,ground,1.62f,1.62f);};
+        const auto click=[&]{c.update(dt,true,true,true,1.62f,1.62f);run();};
+        run();check(d==0,"down by itself");click();near(1.62f-d,1.62f*.56f,.01f);click();near(1.62f-d,1.62f*.36f,.01f);click();near(d,0,.01f);
+        click();run(false);near(d,0,.01f);check(!c.stage(),"crouched in the air");click();run(true,false);near(d,0,.01f);
+        // He is down there on his own knees already: no lower for it.
+        {Crouch k;k.update(dt,true,true,true,.8f,1.62f);for(int i=0;i<90;++i)d=k.update(dt,false,true,true,.8f,1.62f);check(d==0,"through the floor");}
+        // A headset whose floor is 32 cm too high: his 1.62 m again, and a crouch of his own changes nothing of it.
+        seated::FloorLift f;float up=0;for(int i=0;i<900;++i)up=f.update(dt,true,true,1.30f,1.62f,false);near(up,.32f,.01f);for(int i=0;i<900;++i)up=f.update(dt,true,true,.7f+.1f,1.62f,false);near(up,.32f,.01f);
+        seated::FloorLift right;for(int i=0;i<900;++i)up=right.update(dt,true,true,1.6f,1.62f,false);check(up==0,"a right floor was moved");
+        seated::FloorLift off;for(int i=0;i<900;++i)up=off.update(dt,false,true,1.3f,1.62f,false);check(up==0,"moved with HEIGHT on AUTO");near(seated::armFor(seated::eyeHeight(173)),.574f,.002f);
+    });
+    test("body: low on the ground he kneels, then goes on hands and knees: the feet on the floor, nothing under it", [] {
+        for(const bool odd:{false,true}){auto b=testBody(odd);float before=2;
+            for(const float eyes:{1.2f,1.f,.85f,.7f,.6f}){body::Targets t;t.head=t.plant=t.kneel=t.low=true;t.eyes={0,eyes,0};body::State s;body::Result r;const auto pose=solved(b,t,s,{},1,&r);
+                check(r.solved&&r.headError<.002f,"the head is not at the eyes");
+                for(int i=0;i<2;++i){const auto& leg=b.rig.legs[i];const float hip=b.at(pose,leg.upper).y,knee=b.at(pose,leg.lower).y,foot=b.at(pose,leg.foot).y;
+                    check(hip>.25f&&knee>.0f&&foot>.0f&&foot<.22f,"a hip, a knee or a foot under the floor, or a foot off it");}
+                const float hips=b.at(pose,b.rig.legs[0].upper).y;check(hips<=before+.01f,"the hips went up");before=hips;}}
     });
     test("hands: a palm pushed into somebody shoves him back, both together further; a blow or a touch does not", [] {
         using namespace limbs;const float dt=1.f/60;
@@ -14929,6 +14957,18 @@ int main() {
             go(.5f,300);check(speed>1&&speed<2.4f,"back to a walk");
         }
         game_pad::WalkStick w;float r=.3f,f=.4f;w.update(.01f,false,r,f,0);check(r==.3f&&f==.4f,"changed where not allowed");
+    });
+    test("on foot he goes as fast as the stick is pushed: slow, a jog, a run, each push its speed, whatever the gaits' own are", [] {
+        for(const float own:{1.f,1.15f,.9f})for(const bool sprints:{false,true}){game_pad::WalkStick w;game_pad::LinearPace p;game_pad::NativeRun run;float speed=0;const float top=own*(sprints?9.f:5.3f);
+            const auto go=[&](float tilt,int n){for(int i=0;i<n;++i){float r=0,f=tilt;run.thresholds(p.sprintAt(),p.sprintAt()-.06f);run.update(sprints,r,f);w.update(1.f/90,!run.held(),r,f,speed/p.share(),p.jogAt(sprints));
+                    const float natural=own*(run.held()?9.f:f<.24f?0.f:f<.5f?1.6f:5.3f);const float share=p.update(1.f/90,true,w.walking(),run.held(),sprints,tilt,speed);check(share>=.3f&&share<=1,"a share the module refuses");speed+=(natural*share-speed)*.12f;}};
+            for(int warm=0;warm<2;++warm){go(.2f,600);go(.45f,600);go(1,700);}
+            // Up and down again: a straight line, no flat place and no jump.
+            float last=0;for(int k=1;k<=10;++k){go(k*.1f,500);const float line=.5f+(top-.5f)*std::clamp((k*.1f-.06f)/.89f,0.f,1.f);check(std::abs(speed-line)<.12f*top,"off the line");check(speed>last+.02f||k==10,"a push that changed nothing");last=speed;}
+            for(int k=9;k>=1;--k){go(k*.1f,500);check(speed<last+.01f,"faster for a stick let go");last=speed;}
+            for(int i=0;i<60;++i)p.update(1.f/90,false,false,false,sprints,1,speed);check(p.share()==1,"slowed in a fight");}
+        // The least push moves him; a stick at rest does not.
+        {game_pad::WalkStick w;float r=0,f=.07f;w.update(.01f,true,r,f,0);check(f>.2f,"nothing for a small push");f=.04f;w.update(.01f,true,r,f,0);check(f==.04f,"a stick at rest walks");}
     });
     test("the palm is where the web shooter's place says", [] {
         for(unsigned i=0;i<2;++i){const Pose grip{{1,2,3},Quat::around(normalized(Vec3{2,3,-1}),.9f)};
@@ -26680,7 +26720,7 @@ int main() {
         // The turn of a second's hundredth at half and at full, round the clock.
         for(int k=0;k<16;++k){const float a=k*.3926991f;float turned[2]{};
             for(int full=0;full<2;++full){FlipMotion f;FlipMotion::Sample s;s.airborne=true;s.seconds=.01f;for(int i=0;i<30;++i)f.update(s);
-                const float r=full?.9f:.55f;s.stickX=std::cos(a)*r;s.stickY=std::sin(a)*r;f.update(s);const float first=f.turned();f.update(s);near(f.turned(),2*first,1e-4f);turned[full]=first;}
+                const float r=full?FlipMotion::stickFull:(FlipMotion::stickFull+FlipMotion::stickDeadZone)*.5f;s.stickX=std::cos(a)*r;s.stickY=std::sin(a)*r;f.update(s);const float first=f.turned();f.update(s);near(f.turned(),2*first,1e-4f);turned[full]=first;}
             near(turned[0]*2,turned[1],1e-3f);near(turned[1],FlipMotion{}.steeringRate()*.01f,1e-3f);}
         struct Open:World{std::optional<RayHit> raycast(Vec3,Vec3,float)const override{return {};}bool exists(std::uint64_t)const override{return true;}MoveResult sweep(Vec3,Vec3 to,float)const override{return {to,{},false};}} open;
         for(const float push:{.25f,.5f,1.f})for(int k=0;k<8;++k){const float a=k*.7853982f;const Vec3 way{std::cos(a),0,std::sin(a)};

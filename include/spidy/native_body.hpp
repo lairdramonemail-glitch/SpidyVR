@@ -274,6 +274,8 @@ bool limbJoints(uint64_t address, limbs::Joints* out);
 // The player's fingers, live, by hand; again each frame, or the command's fists
 // are the hands' again. Any thread.
 void fingers(const Fingers (&hands)[2]);
+// The command's kneeling is a crouch of the player's own (body::Targets::low).
+void crouching(bool on);
 void limbHolds(const limbs::Hold* holds, uint32_t count);
 
 // MODEL FOREARM web aim (vr_settings::Values::webAimSource; web_aim::

@@ -184,16 +184,17 @@ class NativeRun {
 // up; once it walked him it goes no higher.
 class WalkStick {
   public:
-    static constexpr float dead = .1f, runAbove = .62f, walkBelow = .55f, walkFast = 2.4f, walkSlow = .8f;
+    static constexpr float dead = .06f, runAbove = .62f, walkBelow = .55f, walkFast = 2.4f, walkSlow = .8f;
     // right, forward: the stick, changed to what the game gets. speed: his, across the ground.
-    void update(float seconds, bool allowed, float& right, float& forward, float speed) {
+    // line: the tilt he runs from (LinearPace::jogAt), a little less to walk again.
+    void update(float seconds, bool allowed, float& right, float& forward, float speed, float line = runAbove) {
         const float tilt = std::hypot(right, forward);
         if (!allowed || !std::isfinite(tilt) || tilt <= dead) {
             walking_ = true;
             time_ = 0;
             return;
         }
-        walking_ = walking_ ? tilt < runAbove : tilt < walkBelow;
+        walking_ = walking_ ? tilt < line : tilt < line - std::min(runAbove - walkBelow, line * .2f);
         float out = std::clamp(.85f + .15f * (tilt - walkBelow) / (.95f - walkBelow), .85f, 1.f);
         if (walking_) {
             const float dt = std::isfinite(seconds) ? std::clamp(seconds, 0.f, .1f) : 0.f;
@@ -224,6 +225,59 @@ class WalkStick {
   private:
     float stick_ = .45f, time_{};
     bool walking_ = true, found_{};
+};
+// How fast he goes on foot, as far as the stick is pushed (the player, December
+// 22: "how Spidey moves, walk, sprint, how he maneuvers", "it should be linear"):
+// the game has three gaits, each at a speed of its own; he takes the one at or
+// over what the stick asks, and its steps carry him the share of it that is asked
+// (SpidyMotionPace). What each gait does by itself is measured as he goes.
+class LinearPace {
+  public:
+    static constexpr float slowest = .5f, least = .3f, dead = .06f, full = .95f;
+    // The share, .3 to 1. walking: the walk (WalkStick). running: the game's run (NATIVE RUN), which
+    // `sprints` says is his to have. tilt: the player's own stick. speed: his across
+    // the ground.
+    float update(float seconds, bool allowed, bool walking, bool running, bool sprints, float tilt, float speed) {
+        const float dt = std::isfinite(seconds) ? std::clamp(seconds, 0.f, .1f) : 0.f;
+        if (!allowed || !std::isfinite(tilt) || tilt < dead) {
+            share_ = std::min(1.f, share_ + dt * 5);
+            time_ = 0;
+            return share_;
+        }
+        const int gait = running ? 2 : walking ? 0 : 1;
+        time_ = gait == gait_ ? time_ + dt : 0.f;
+        gait_ = gait;
+        if (time_ > 1.2f && std::isfinite(speed) && speed > .5f)
+            own_[gait] = std::clamp(own_[gait] + (speed / share_ - own_[gait]) * dt, first[gait] * .7f, first[gait] * 1.4f);
+        const float pushed = std::clamp((tilt - dead) / (full - dead), 0.f, 1.f);
+        const float top = sprints ? own_[2] : own_[1];
+        wanted_ = slowest + (top - slowest) * pushed;
+        const float to = std::clamp(wanted_ / own_[gait], least, 1.f);
+        share_ += std::clamp(to - share_, -3 * dt, 3 * dt);
+        return share_;
+    }
+    // The tilts at which the next gait has to take over: the walk's end, the jog's.
+    float jogAt(bool sprints) const {
+        return at(own_[0] * 1.02f, sprints);
+    }
+    float sprintAt() const {
+        return at(own_[1] * .98f, true);
+    }
+    float share() const {
+        return share_;
+    }
+    float wanted() const {
+        return wanted_;
+    }
+
+  private:
+    float at(float speed, bool sprints) const {
+        const float top = sprints ? own_[2] : own_[1];
+        return std::clamp(dead + (full - dead) * (speed - slowest) / std::max(top - slowest, .5f), .1f, .9f);
+    }
+    static constexpr float first[3]{1.6f, 5.3f, 9.f};
+    float own_[3]{1.6f, 5.3f, 9.f}, share_ = 1, time_{}, wanted_{};
+    int gait_ = -1;
 };
 // NATIVE RUN's gate, in one place (game_xr builds it each frame): every
 // state in which the game's RT may go out for its run on the ground. The

@@ -126,6 +126,7 @@ struct Exchange {
     // For ledge_care.hpp: in, where the player's stick goes; out, the drop there.
     Vec3 heading{};
     float ledge = 99;
+    float pace = 1; // in: the share of the game's own steps he goes (game_pad::LinearPace)
 };
 struct Enemy {
     std::uint64_t id{};

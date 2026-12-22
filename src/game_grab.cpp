@@ -167,6 +167,9 @@ std::vector<Shield> shields;
 GrabConfig easier() {
     GrabConfig c;
     c.aimCone = .1f;
+    // And to take hold of: a hand near it has it ("the grab point is pushed out
+    // slightly further", December 22).
+    c.handReach = .34f;
     return c;
 }
 WebGrab core{easier()};
@@ -397,7 +400,7 @@ class Targets final : public TargetQueries {
             if (s.core == TargetKind::Character && gap < reach + 1) {
                 Bones b;
                 if (bones(c, b)) {
-                    const auto t = limbs::touch(b.joints, hand, [&](int joint) { return b.at(joint); });
+                    const auto t = limbs::touch(b.joints, hand, [&](int joint) { return b.at(joint); }, .07f);
                     if (std::isfinite(t.gap) && t.gap < 1e3f) {
                         touched = t;
                         gap = t.gap;
@@ -1646,6 +1649,7 @@ bool game_grab::holds(unsigned hand) {
 namespace {
 SRWLOCK allyLock = SRWLOCK_INIT;
 allies::Exchange allyData;
+std::atomic<uint64_t> paceAt{};
 allies::Ally allyMinds[allies::count]{allies::Ally(0), allies::Ally(1)};
 bool allyFight{};
 float allyQuiet{}, allyLeft{};
@@ -1788,6 +1792,14 @@ void stepAllies(float dt, const WorldQueries& world) {
     ReleaseSRWLockExclusive(&allyLock);
 }
 } // namespace
+float game_grab::pace() {
+    if (GetTickCount64() - paceAt.load() > 200)
+        return 1;
+    AcquireSRWLockShared(&allyLock);
+    const float share = allyData.pace;
+    ReleaseSRWLockShared(&allyLock);
+    return share >= .3f && share <= 1 ? share : 1.f;
+}
 extern "C" __declspec(dllexport) DWORD WINAPI SpidyAllies(void* inout) {
     auto* e = static_cast<allies::Exchange*>(inout);
     if (!e || e->bytes != sizeof(*e))
@@ -1799,6 +1811,8 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyAllies(void* inout) {
     allyData.calls = e->calls;
     allyData.callAt = e->callAt;
     allyData.heading = e->heading;
+    allyData.pace = e->pace;
+    paceAt = GetTickCount64();
     *e = allyData;
     ReleaseSRWLockExclusive(&allyLock);
     return 0;
@@ -2117,6 +2131,7 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
         // How fast each palm goes, against the player's own way.
         static Vec3 palmBefore[2]{};
         Vec3 palmSpeed[2]{};
+        float gaps[2]{99, 99};
         for (unsigned i = 0; i < 2; ++i) {
             const Vec3 from = palms[i] - heroBody.position;
             if (dt > 0 && palmsKnown[i] && length(from - palmBefore[i]) < .5f)
@@ -2140,6 +2155,7 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
                     if (hands[i] && !std::any_of(core.grabs().begin(), core.grabs().end(), [&](const Grab& g) {
                             return g.phase != GrabPhase::None && g.target == c.record;
                         })) {
+                        gaps[i] = std::min(gaps[i], length(palms[i] - at - Vec3{0, shape(c).lift, 0}) - .26f);
                         const Vec3 out = limbs::outOfBall(palms[i], at + Vec3{0, shape(c).lift, 0}, .26f, eyes);
                         if (length(out) > length(push[i]))
                             push[i] = out;
@@ -2151,7 +2167,10 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
                 continue;
             for (unsigned i = 0; i < 2; ++i)
                 if (hands[i]) {
-                    const Vec3 out = limbs::outOf(b.joints, palms[i], eyes, [&](int joint) { return b.at(joint); });
+                    const auto where = [&](int joint) { return b.at(joint); };
+                    if (const float gap = limbs::touch(b.joints, palms[i], where).gap; std::isfinite(gap))
+                        gaps[i] = std::min(gaps[i], gap);
+                    const Vec3 out = limbs::outOf(b.joints, palms[i], eyes, where);
                     if (length(out) > length(push[i]))
                         push[i] = out;
                     // Pushed, slower than a blow: he goes back, further from both hands.
@@ -2175,6 +2194,8 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
                 limbCalls.note(shove.both ? "hands: he is shoved with both" : "hands: he is shoved");
         }
         limbCalls.skin(push);
+        if (limbCalls.nearby)
+            limbCalls.nearby(gaps);
     }
     // An arm wrenched: what its hand holds comes out, the way it was pulled.
     for (unsigned i = 0; i < 2; ++i) {

@@ -191,7 +191,7 @@ int chosen[static_cast<size_t>(Clip::count)]{};
 uint64_t askedMs{}, talkMs{};
 uint32_t callsTold{};
 uint64_t backMs{};
-std::atomic<float> wayX{}, wayZ{}, ledgeNow{99.f};
+std::atomic<float> wayX{}, wayZ{}, ledgeNow{99.f}, paceNow{1.f};
 std::atomic<uint64_t> ledgeMs{};
 bool awayTold{}, fightersNear{};
 std::atomic<bool> sceneOn{};
@@ -594,6 +594,7 @@ bool step(bool inGame, bool street) {
         e.calls = calls.load();
         e.callAt = callAt.load();
         e.heading = {wayX.load(), 0, wayZ.load()};
+        e.pace = paceNow.load();
         if (e.calls != callsTold) {
             callsTold = e.calls;
             say(wanted == 3 ? static_cast<unsigned>(now & 1) : wanted ? wanted - 1 : 0, fight1 + static_cast<unsigned>(now / 16 % 5));
@@ -793,6 +794,9 @@ void game_allies::scene(bool on) {
 void game_allies::heading(Vec3 way) {
     wayX = way.x;
     wayZ = way.z;
+}
+void game_allies::pace(float share) {
+    paceNow = share;
 }
 float game_allies::ledge() {
     return GetTickCount64() - ledgeMs.load() < 250 ? ledgeNow.load() : 99.f;

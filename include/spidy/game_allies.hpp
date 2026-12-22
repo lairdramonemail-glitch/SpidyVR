@@ -30,6 +30,7 @@ bool here();
 // (ledge_care.hpp). Any thread.
 void heading(Vec3 way);
 float ledge();
+void pace(float share);
 void atHome(bool now);
 // Their webs, for the headset: from a hand to where it holds. How many.
 struct Web {

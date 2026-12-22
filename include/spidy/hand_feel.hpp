@@ -67,4 +67,88 @@ class HandFeel {
     float weight_{};
     bool primed_{};
 };
+// What a hand touches is felt (the player, December 22: "haptic feedback for
+// everything that I can touch"): a tap as hard as it was, and drawn along it a
+// fine grain, a tick for each few centimetres.
+struct Pulse {
+    float strength{}, seconds{};
+};
+class TouchFeel {
+  public:
+    static constexpr float grain = .035f, apart = .1f;
+    // speed: the hand's against the head, m/s. inReach: within reach of something
+    // to take hold of, felt as a light tick once.
+    Pulse update(float seconds, bool touching, float speed, bool inReach) {
+        const float dt = std::isfinite(seconds) ? std::clamp(seconds, 0.f, .1f) : 0.f;
+        speed = std::isfinite(speed) ? std::clamp(speed, 0.f, 6.f) : 0.f;
+        fast_ = std::max(speed, fast_ * std::exp(-dt / .06f));
+        Pulse out;
+        off_ = touching ? 0.f : off_ + dt;
+        if (touching && !on_) {
+            on_ = true;
+            drawn_ = 0;
+            out = {std::clamp(.14f + .28f * fast_, 0.f, 1.f), .02f + .008f * fast_};
+        } else if (touching) {
+            if (speed > .08f && (drawn_ += speed * dt) > grain) {
+                drawn_ = 0;
+                out = {.05f + .06f * std::min(speed, 2.5f), .01f};
+            }
+        } else if (off_ > apart)
+            on_ = false;
+        away_ = inReach ? 0.f : away_ + dt;
+        if (inReach && !near_ && !on_)
+            out = {.1f, .012f};
+        if (inReach)
+            near_ = true;
+        else if (away_ > .25f)
+            near_ = false;
+        return out;
+    }
+
+  private:
+    float fast_{}, off_ = 1, drawn_{}, away_ = 1;
+    bool on_{}, near_{};
+};
+// The player's own hands do not go through each other: how far each is to be
+// drawn from where it is, half each.
+inline Vec3 handsApart(Vec3 left, Vec3 right, float thick = .085f) {
+    const Vec3 d = left - right;
+    const float far = length(d);
+    if (!finite(d) || far >= thick)
+        return {};
+    return (far > 1e-3f ? d / far : Vec3{0, 1, 0}) * ((thick - far) * .5f);
+}
+// CROUCH: a click of the right stick takes the eyes down to a crouch, another to
+// hands and knees, a third back up; a jump, a web or a fall ends it. For who
+// plays sitting, or would rather not kneel on the floor.
+class Crouch {
+  public:
+    static constexpr float low = .56f, lowest = .36f;
+    // eyes: how high they are; standing: how high they are standing. How far to
+    // take them down now, metres.
+    float update(float seconds, bool click, bool play, bool ground, float eyes, float standing) {
+        const float dt = std::isfinite(seconds) ? std::clamp(seconds, 0.f, .1f) : 0.f;
+        air_ = ground ? 0.f : air_ + dt;
+        if (!play || air_ > .15f)
+            stage_ = 0;
+        else if (click && !down_)
+            stage_ = (stage_ + 1) % 3;
+        down_ = click;
+        const float want = !stage_ || !std::isfinite(eyes) || !(standing > .5f)
+                               ? 0.f
+                               : std::clamp(eyes - standing * (stage_ == 1 ? low : lowest), 0.f, 1.4f);
+        now_ += (want - now_) * (1 - std::exp(-dt * 11));
+        if (std::abs(now_) < .002f && want == 0)
+            now_ = 0;
+        return now_;
+    }
+    int stage() const {
+        return stage_;
+    }
+
+  private:
+    float now_{}, air_{};
+    int stage_{};
+    bool down_{};
+};
 } // namespace spidy
