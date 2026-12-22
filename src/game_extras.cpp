@@ -459,36 +459,45 @@ constexpr uint32_t penthouseIn = 0x4701a16e,  // CHK_NORMANAPT_Penthouse
     penthouseOut = 0x857c3cd6;                // CHK_NORMAN_APT_ABANDON, the roof beside it
 constexpr uintptr_t warpRva = 0x7121b0, warpSystem = 0x5d96af0, loadSystemAt = 0x7c37560, regionNowRva = 0x1f70660,
                     missionsAt = 0x7c4bbb0, missionsOn = 0x7c8c1a8, missionCountRva = 0x201ef30,
-                    missionAtRva = 0x201efa0, missionStateRva = 0x201f800;
+                    missionAtRva = 0x201efa0, missionStateRva = 0x201f800,
+                    // The missions as the game's own fast travel asks for them (715ff4).
+                    missionSystem = 0x6efc1a0, missionNowRva = 0x1fa5f90;
 const Check warpChecks[] = {
     {warpRva, {0x48, 0x89, 0x6c, 0x24, 0x18, 0x56, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xec}},
     {0x1f707e0, {0x48, 0x8b, 0x05, 0x79, 0x6d, 0xcc, 0x05, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc}},
     {regionNowRva, {0x48, 0x83, 0xec, 0x28, 0xe8, 0x07, 0x2f, 0xf9, 0xff, 0x48, 0x85, 0xc0, 0x74, 0x0b, 0x8b, 0x80}},
+    {missionNowRva, {0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x41, 0x56, 0x48, 0x83, 0xec, 0x20}},
     {missionCountRva, {0x8b, 0x81, 0x08, 0x01, 0x00, 0x00, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc}},
     {missionAtRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xec, 0x20, 0x33}},
     {missionStateRva, {0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x6c, 0x24, 0x18, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48}},
 };
 std::atomic<bool> warps{}, visitWanted{};
 std::atomic<uint8_t> visitDone{};
-// As the game's "Any Mission Active" asks: one of them in state 2.
-bool missionActive() {
+// As the game's "Any Mission Active" asks: with its newer list switched on,
+// one of those in state 2; off, as it is in this game (the player's session,
+// December 22: refused in free roam while that was taken for a mission), the
+// name of the one its own fast travel asks for, 0 for none.
+uint32_t missionNow() {
+    if (!value<uint8_t>(base + missionsOn))
+        return reinterpret_cast<uint32_t(__fastcall*)(uintptr_t)>(base + missionNowRva)(base + missionSystem);
     const auto list = value<uintptr_t>(base + missionsAt);
-    if (!value<uint8_t>(base + missionsOn) || !list)
-        return true; // not told: better not
+    if (!list)
+        return 0;
     const int count = reinterpret_cast<int(__fastcall*)(uintptr_t)>(base + missionCountRva)(list);
     for (int i = 0; i < count && i < 4096; ++i) {
         alignas(16) unsigned char one[64]{};
         reinterpret_cast<void*(__fastcall*)(uintptr_t, void*, int)>(base + missionAtRva)(list, one, i);
         if (reinterpret_cast<int(__fastcall*)(uintptr_t, const void*)>(base + missionStateRva)(list, one) == 2)
-            return true;
+            return 1;
     }
-    return false;
+    return 0;
 }
 void stepVisit() {
     if (!visitWanted.exchange(false))
         return;
     auto to = game_extras::Visit::unavailable;
     int region = -1;
+    uint32_t mission{};
     __try {
         const auto loads = value<uintptr_t>(base + loadSystemAt), level = loads ? value<uintptr_t>(loads + 0x18) : 0;
         if (level && hero.load(std::memory_order_relaxed)) {
@@ -499,7 +508,7 @@ void stepVisit() {
         const auto busy = value<int8_t>(base + warpSystem + 0x18);
         if (busy != 0 && busy != 6)
             to = game_extras::Visit::unavailable;
-        if (to == game_extras::Visit::in && missionActive())
+        if (to == game_extras::Visit::in && (mission = missionNow()) != 0)
             to = game_extras::Visit::mission;
         if (to == game_extras::Visit::in || to == game_extras::Visit::out)
             reinterpret_cast<void(__fastcall*)(uintptr_t, uint32_t)>(base + warpRva)(
@@ -509,13 +518,13 @@ void stepVisit() {
         warps = false; // not again this session
     }
     char line[128];
-    std::snprintf(line, sizeof(line), "penthouse: %s (from region %d, warp state %d)",
+    std::snprintf(line, sizeof(line), "penthouse: %s (from region %d, warp state %d, mission %08x)",
                   to == game_extras::Visit::in          ? "going in"
                   : to == game_extras::Visit::out       ? "going out"
                   : to == game_extras::Visit::mission   ? "not during a mission"
                   : to == game_extras::Visit::elsewhere ? "not from another interior"
                                                         : "not now",
-                  region, value<int8_t>(base + warpSystem + 0x18));
+                  region, value<int8_t>(base + warpSystem + 0x18), mission);
     game_fp::note(line);
     visitDone = static_cast<uint8_t>(to);
 }
