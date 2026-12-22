@@ -2,6 +2,7 @@
 #include "spidy/game_allies.hpp"
 #include "spidy/allies.hpp"
 #include "spidy/game_fp.hpp"
+#include "spidy/home_decor.hpp"
 #include "spidy/voice_pool.hpp"
 #include <algorithm>
 #include <atomic>
@@ -50,6 +51,9 @@ constexpr Check checks[] = {
 };
 constexpr Check movieCheck{movieRva,
                            {0x48, 0x89, 0x5c, 0x24, 0x18, 0x48, 0x89, 0x4c, 0x24, 0x08, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41}};
+// The archives' table: an asset's place by its id (table, id, kind, language).
+constexpr Check archiveCheck{0x16d7990,
+                             {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x20, 0x4d, 0x63, 0xc0, 0x48, 0x8b, 0xd9}};
 constexpr const char* doublePath = "characters/npc/npc_spiderman_proxy/npc_spiderman_proxy.actor";
 constexpr const char* traversalPath = "characters/hero/hma_master/spiderman_traversal.animset";
 constexpr const char* modelPaths[allies::count] = {"characters/hero/hero_spiderman_raimi/hero_spiderman_raimi.model",
@@ -104,7 +108,15 @@ constexpr uint32_t nameHash(const char* s) {
 static_assert(nameHash("Stand_Jump") == 0x40a66ef2u);
 
 uintptr_t base{};
-bool ready{}, gadgetHooked{}, movieHooked{};
+bool ready{}, gadgetHooked{}, movieHooked{}, archiveHooked{};
+using Archive = uintptr_t(__fastcall*)(uintptr_t, uint64_t, int32_t, int32_t);
+Archive originalArchive{};
+std::atomic<bool> petersThings{};
+std::atomic<uint32_t> swapped{};
+home_decor::Lease lease;
+bool home{};
+uint32_t thingHandles[std::size(home_decor::things)]{};
+uint64_t thingsAskedMs{};
 std::atomic<uint32_t> presses{};
 std::atomic<unsigned long(__stdcall*)(void*)> exchange{};
 using Gadget = uintptr_t(__fastcall*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
@@ -191,6 +203,15 @@ uintptr_t __fastcall movie(uintptr_t system, uint16_t* slot, const char* path, c
         drone = false;
     }
     return drone ? 0 : originalMovie(system, slot, path, config, a, b, c, d, e);
+}
+uintptr_t __fastcall archive(uintptr_t table, uint64_t id, int32_t kind, int32_t language) {
+    if (petersThings.load(std::memory_order_relaxed))
+        if (const auto other = home_decor::instead(id); other != id)
+            if (const auto found = originalArchive(table, other, kind, language)) {
+                swapped.fetch_add(1, std::memory_order_relaxed);
+                return found;
+            }
+    return originalArchive(table, id, kind, language);
 }
 // The lines: resources of this module, 100 on for the first, 200 for the second.
 enum Line : unsigned { join1, join2, fight1, fight2, fight3, fight4, fight5, praise, over, goodbye };
@@ -286,6 +307,39 @@ void play(uintptr_t anim, Clip clip) {
             return;
     }
     chosen[c] = 0;
+}
+// The suit on the floor and the rest, while he is home.
+void stepThings(uint64_t now) {
+    const bool up = home && petersThings.load(std::memory_order_relaxed);
+    if (up && now - thingsAskedMs > 1500) {
+        thingsAskedMs = now;
+        for (unsigned i = 0; i < std::size(home_decor::things); ++i)
+            if (!actorOf(thingHandles[i]))
+                ask(home_decor::things[i].actor);
+    }
+    for (unsigned i = 0; i < std::size(home_decor::things); ++i) {
+        auto& handle = thingHandles[i];
+        const bool there = actorOf(handle) != 0;
+        if (up && !there) {
+            const auto& thing = home_decor::things[i];
+            if (const auto asset = assetOf(thing.actor)) {
+                allies::Pose pose;
+                pose.position = thing.at;
+                pose.forward = thing.forward;
+                alignas(16) float m[16];
+                matrixOf(pose, 0, m);
+                handle = create(asset, m);
+                char line[128];
+                std::snprintf(line, sizeof(line), "home: thing %u %s (%08x), %u of his things swapped", i,
+                              handle ? "is out" : "could not be made", handle, swapped.load());
+                game_fp::note(line);
+            }
+        } else if (!up && handle) {
+            if (there)
+                at<void(__fastcall*)(uint32_t)>(removeRva)(handle);
+            handle = 0;
+        }
+    }
 }
 void remove(Double& d) {
     if (d.handle)
@@ -427,8 +481,10 @@ bool step(bool inGame, bool street) {
             // A loading screen: what was there goes with its level.
             comers.clear();
             fightOn = {};
+            std::fill(std::begin(thingHandles), std::end(thingHandles), 0u);
             return true;
         }
+        stepThings(now);
         for (auto n = presses.exchange(0); n; --n)
             press();
         allies::Exchange e;
@@ -560,11 +616,18 @@ void game_allies::install(uintptr_t gameBase) {
         gadgetHooked = hook(gadgetRva, reinterpret_cast<void*>(gadget), originalGadget);
     if (!movieHooked && (originalMovie || same(movieCheck)))
         movieHooked = hook(movieRva, reinterpret_cast<void*>(movie), originalMovie);
+    if (!archiveHooked && (originalArchive || same(archiveCheck)))
+        archiveHooked = hook(archiveCheck.rva, reinterpret_cast<void*>(archive), originalArchive);
+    game_fp::note(archiveHooked ? "home: Peter's things can be put up" : "home: Norman's things stay");
     game_fp::note(gadgetHooked ? "allies: the drone gadget calls the other two Spider-Men"
                                : "allies: not this game version, the gadget is as it was");
 }
 void game_allies::uninstall() {
     ready = false;
+    petersThings = false;
+    if (archiveHooked)
+        MH_DisableHook(reinterpret_cast<void*>(base + archiveCheck.rva));
+    archiveHooked = false;
     exchange = nullptr;
     if (gadgetHooked)
         MH_DisableHook(reinterpret_cast<void*>(base + gadgetRva));
@@ -574,6 +637,16 @@ void game_allies::uninstall() {
 }
 void game_allies::minds(unsigned long(__stdcall* call)(void*)) {
     exchange = call;
+}
+void game_allies::goingHome() {
+    lease.ask(GetTickCount64());
+    swapped = 0;
+    petersThings = true;
+}
+void game_allies::atHome(bool now) {
+    lease.see(now, GetTickCount64());
+    home = now;
+    petersThings = lease.on;
 }
 bool game_allies::fight(const foes::Fight& f) {
     if (!ready || !exchange.load() || fightOn.waves || !comers.empty())

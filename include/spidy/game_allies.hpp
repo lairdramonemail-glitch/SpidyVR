@@ -19,6 +19,10 @@ void update(bool inGame, bool street);
 // Starts a place's fight around him; false: one is on, or it cannot be. Main
 // thread.
 bool fight(const foes::Fight&);
+// The penthouse with Peter's things (home_decor.hpp): as a visit there is asked
+// for, and whether he is in it. Main thread.
+void goingHome();
+void atHome(bool now);
 // Their webs, for the headset: from a hand to where it holds. How many.
 struct Web {
     Vec3 hand{}, anchor{};

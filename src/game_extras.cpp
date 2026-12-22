@@ -556,6 +556,8 @@ void stepVisit() {
             to = game_extras::Visit::unavailable;
         if (to == game_extras::Visit::in && (mission = missionNow()) != 0)
             to = game_extras::Visit::mission;
+        if (to == game_extras::Visit::in && venue == 0)
+            game_allies::goingHome(); // before the warp loads the place
         if (to == game_extras::Visit::in || to == game_extras::Visit::out)
             reinterpret_cast<void(__fastcall*)(uintptr_t, uint32_t)>(base + warpRva)(
                 base + warpSystem, to == game_extras::Visit::in ? home_spots::venues[venue].in : home_spots::venues[venue].out);
@@ -669,6 +671,7 @@ void stepHome() {
         }
         venueNow = std::max(-1, home_spots::venueAt(region, regions));
         inCity = home_spots::venueAt(region, regions) == -1;
+        game_allies::atHome(venueNow == 0);
         __try {
             busyWithMission = missionNow() != 0;
         } __except (EXCEPTION_EXECUTE_HANDLER) {

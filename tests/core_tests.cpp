@@ -17,6 +17,7 @@
 #include "spidy/frame_stats.hpp"
 #include "spidy/gadget_wheel.hpp"
 #include "spidy/allies.hpp"
+#include "spidy/home_decor.hpp"
 #include "spidy/home_spots.hpp"
 #include "spidy/phone.hpp"
 #include "spidy/reel_haptics.hpp"
@@ -15061,6 +15062,16 @@ int main() {
         check(ones>650&&ones<950&&twos>130&&twos<270,"the odds");
         Street s;for(int i=0;i<500;++i)check(!s.update(.1f,true,2,static_cast<unsigned>(i))&&!s.update(.1f,false,9,static_cast<unsigned>(i)),"for two thugs, or on a mission");
         for(const auto* f:{&foes::fiskFight,&foes::barFight,&foes::demonFight}){check(f->waves>0&&f->waves<=foes::wavesMost,"no waves");for(int w=0;w<f->waves;++w)check(f->size[w]>0&&f->size[w]<=foes::waveSize,"an empty wave");}
+    });
+    test("Peter's things: one for each of Norman's, never one in place of another swap; up from the visit asked for until he has left", [] {
+        using namespace home_decor;
+        static_assert(assetId("characters/hero/hero_spiderman_raimi/hero_spiderman_raimi.model")==13101293873981252377ull);
+        // As the game's own table has them.
+        check(swaps[0].his==13797152247340829305ull&&swaps[0].peters==9430111957641222999ull&&swaps[3].peters==10264345154478571979ull&&swaps[16].his==11728414392838937087ull&&swaps[16].peters==12489325269618583091ull&&swaps[12].peters==12211510688496076648ull,"an id is another's");
+        for(const auto& s:swaps){check(instead(s.his)==s.peters&&instead(s.peters)==s.peters,"a swap of a swap");int n=0;for(const auto& t:swaps)n+=t.his==s.his;check(n==1,"twice");}
+        check(instead(5)==5,"somebody else's thing");
+        Lease l;l.see(true,5);check(!l.on,"the story's own visit");l.ask(1000);l.see(false,90000);check(l.on,"gone while it loads");l.see(true,100000);l.see(false,110000);check(l.on,"at once");l.see(false,121000);check(!l.on,"for ever");l.ask(1);l.see(false,130000);check(!l.on,"a visit that never came");
+        for(const auto& t:things)check(std::abs(t.at.y-home_spots::floorY)<.05f&&std::abs(length(t.forward)-1)<.05f,"not on the floor");
     });
     test("the penthouse's places: one at a time, each within reach, and a Y at one is only that place's", [] {
         using namespace home_spots;
