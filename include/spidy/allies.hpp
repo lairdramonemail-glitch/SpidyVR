@@ -78,7 +78,7 @@ struct Pose {
     Vec3 forward{0, 0, 1}, up{0, 1, 0};
     Clip clip{};
     std::uint32_t play{}; // changes with each clip begun
-    std::uint32_t webbed{};
+    std::uint32_t webbed{}; // 1: on a web by the right hand, 2: by the left
     Vec3 anchor{};
 };
 // Between the two modules: in, who is wanted; out, where they are, and how
@@ -150,16 +150,30 @@ class Ally {
         target_ = 0;
         upFor_ = speed_ = fallSpeed_ = 0;
         fists_ = 0;
+        chase_ = away_ = shunLeft_ = 0;
+        shunned_ = 0;
         watch(0, a, world);
         pose_.play++;
-        behind(a, world, 16);
+        // On his feet beside a hero who stands, indoors or out (the player,
+        // December 22: from up in the air they came down on the wrong side of
+        // a ceiling).
+        if (heroUp())
+            behind(a, world, 16);
+        else
+            arrive(a, world);
     }
     // One step; a blow to strike now, or none.
     std::optional<Blow> update(float dt, const Around& a, const WorldQueries& world, std::uint64_t othersTarget) {
         if (!here_ || !(dt > 0) || !finite(a.hero))
             return {};
-        if (!finite(pose_.position) || length(pose_.position - a.hero) > lostAt)
+        if (!finite(pose_.position) || length(pose_.position - a.hero) > lostAt) {
+            // The hero is elsewhere: so is his floor.
+            floor_.reset();
+            watch(0, a, world);
             behind(a, world, 30);
+        }
+        if ((shunLeft_ = std::max(0.f, shunLeft_ - dt)) <= 0)
+            shunned_ = 0;
         const Enemy* enemy = choose(a, othersTarget);
         if (called_ && (callLeft_ -= dt) <= 0)
             called_ = 0;
@@ -174,6 +188,18 @@ class Ally {
             } else
                 called_ = 0; // down already
         }
+        // One he cannot get to (behind a wall, below the street): he leaves him.
+        if (!enemy || enemy->id != chased_ || near(*enemy)) {
+            chased_ = enemy ? enemy->id : 0;
+            chase_ = 0;
+        } else if ((chase_ += dt) > 5) {
+            shunned_ = enemy->id;
+            shunLeft_ = 8;
+            called_ = target_ = chased_ = 0;
+            chase_ = 0;
+            flying_ = false;
+            enemy = nullptr;
+        }
         const Vec3 before = pose_.position;
         std::optional<Blow> out;
         hop_ = std::max(0.f, hop_ - dt);
@@ -185,6 +211,9 @@ class Ally {
             out = fight(dt, *enemy, a, world);
         else
             follow(dt, a, world);
+        // On from one swing into the next without a frame's stop.
+        if (flying_ && released_ && !(t_ > 0))
+            fly(dt, a, world, enemy);
         if (flying_)
             speed_ = 0;
         pose_.velocity = (pose_.position - before) * (1 / dt);
@@ -271,13 +300,37 @@ class Ally {
     }
     void behind(const Around& a, const WorldQueries& world, float away) {
         const Vec3 f = looking(a), s{f.z, 0, -f.x};
+        const Vec3 off = s * (side_ * 4) - f * away + Vec3{0, 12, 0};
+        // Not from the other side of a wall or a ceiling.
+        const auto wall = solid(a.hero, normalized(off), world, length(off));
+        if (wall && !heroUp()) {
+            arrive(a, world);
+            return;
+        }
         pose_.position = a.hero - f * away + s * (side_ * 4) + Vec3{0, 12, 0};
-        if (const auto g = ground(pose_.position + Vec3{0, 60, 0}, world, 80); g && g->y > pose_.position.y)
+        if (wall)
+            pose_.position = a.hero + (wall->point - a.hero) * .6f - Vec3{0, middle, 0};
+        else if (const auto g = ground(pose_.position + Vec3{0, 60, 0}, world, 80); g && g->y > pose_.position.y)
             pose_.position.y = g->y + 1; // a roof there: on it
         pose_.forward = f;
         flying_ = false;
         target_ = 0;
         start(heroUp() ? place(a, world) : slot(a, world), a, world, false);
+    }
+    // There at once: beside the hero, on the hero's own floor.
+    void arrive(const Around& a, const WorldQueries& world) {
+        pose_.forward = looking(a);
+        settle(slot(a, world));
+        target_ = 0;
+        hop_ = fallSpeed_ = speed_ = away_ = 0;
+        moving_ = calm_ = false;
+        rest_ = .3f;
+        clip(Clip::land);
+    }
+    // Within arm's reach, whatever he stands on: a kerb, a car, a step.
+    bool near(const Enemy& e) const {
+        const Vec3 to = e.feet - pose_.position;
+        return length(flat(to)) < 1.9f && std::abs(to.y) < 2.4f;
     }
     // Beside the hero, on what is under it; where he hangs or swings, in the air.
     // `ahead`: where that will be in so many seconds.
@@ -302,7 +355,7 @@ class Ally {
         float nearest = 1e9f;
         for (int pass = 0; pass < 2 && !best; ++pass)
             for (const auto& e : a.enemies) {
-                if (!finite(e.feet) || length(e.feet - a.hero) > fightReach || (!pass && e.id == others))
+                if (!finite(e.feet) || e.id == shunned_ || length(e.feet - a.hero) > fightReach || (!pass && e.id == others))
                     continue;
                 // The one he is at already, for as long as it stands.
                 const float away = length(e.feet - pose_.position) - (e.id == target_ ? 6.f : 0.f);
@@ -336,19 +389,32 @@ class Ally {
             if (dip > 1) {
                 swings_ = true;
                 height_ = -dip;
-                pose_.anchor = half + Vec3{0, far * .55f + 9, 0} + Vec3{pose_.forward.z, 0, -pose_.forward.x} * (side_ * 3);
+                pose_.anchor = half + Vec3{0, far * .55f + 9, 0} + Vec3{pose_.forward.z, 0, -pose_.forward.x} * (arcs_ % 2 ? 5.f : -5.f);
             }
         }
+        // Off his feet: up first, whichever way he goes. A web's dip, or a
+        // place far below, took him straight into what he stood on, and he
+        // landed there again and again (December 22, 13:21).
+        if (const float climb = to_.y - from_.y + 4 * height_;
+            climb < 2 && ground(from_ + Vec3{0, 1, 0}, world, 1.8f, .3f)) {
+            swings_ = false;
+            height_ = std::max(height_, .5f + std::max(0.f, from_.y - to_.y) * .25f);
+        }
         flying_ = true;
-        pose_.webbed = swings_;
+        pose_.webbed = 0;
+        hand_ = arcs_ % 2 ? 1 : 2;
         ++arcs_;
-        clip(swings_ ? Clip::swing : leap ? Clip::jump : arcs_ % 3 == 0 ? Clip::flip : arcs_ % 3 == 1 ? Clip::jump : Clip::spin);
+        // From one web to the next he is in the air already, and stays in that move.
+        if (swings_ && released_)
+            return;
+        released_ = false;
+        clip(swings_ ? Clip::jump : leap ? Clip::jump : arcs_ % 3 == 0 ? Clip::flip : arcs_ % 3 == 1 ? Clip::jump : Clip::spin);
     }
     void settle(Vec3 at) {
         pose_.position = at;
         pose_.up = {0, 1, 0};
         pose_.webbed = 0;
-        flying_ = false;
+        flying_ = released_ = false;
         bumps_ = 0;
     }
     void fly(float dt, const Around& a, const WorldQueries& world, const Enemy* enemy) {
@@ -359,7 +425,28 @@ class Ally {
         if (bumps_ == 0 && length(goal - to_) < 60)
             to_ += (goal - to_) * std::min(1.f, dt * 3);
         t_ = std::min(1.f, t_ + dt / seconds_);
-        Vec3 next = from_ + (to_ - from_) * t_ + Vec3{0, height_ * 4 * t_ * (1 - t_), 0};
+        // On a web he is a weight on a string (the player, December 22: "look
+        // more natural"): slow at the top, fast through the bottom, level where
+        // one swing goes over into the next, and out to the side his web is on.
+        constexpr float pi = 3.14159265f;
+        const float f = swings_ ? t_ - .42f * std::sin(2 * pi * t_) / (2 * pi) : t_;
+        const float sag = std::sin(pi * f) * std::sin(pi * f);
+        Vec3 next = from_ + (to_ - from_) * f + Vec3{0, swings_ ? height_ * sag : height_ * 4 * t_ * (1 - t_), 0};
+        if (swings_) {
+            const Vec3 on = flat(to_ - from_);
+            if (length(on) > 1)
+                next += normalized(Vec3{on.z, 0, -on.x}) * (hand_ == 1 ? 1.4f : -1.4f) * sag;
+            // The web takes him a moment in, and he lets go on the way up.
+            if (t_ > .1f && t_ < .8f) {
+                pose_.webbed = hand_;
+                released_ = false;
+                clip(Clip::swing);
+            } else if (t_ >= .8f && !released_) {
+                pose_.webbed = 0;
+                released_ = true;
+                clip(arcs_ % 4 == 1 ? Clip::flip : arcs_ % 4 == 3 ? Clip::spin : Clip::jump);
+            }
+        }
         const Vec3 way = next - pose_.position;
         const float step = length(way);
         if (step > 1e-4f && bumps_ < 5) {
@@ -393,11 +480,13 @@ class Ally {
                 next.y = std::max(next.y, g->y);
         pose_.position = next;
         face(way, std::min(1.f, dt * 10));
-        const Vec3 lean = swings_ ? normalized(pose_.anchor - next) : Vec3{0, 1, 0};
+        const Vec3 lean = pose_.webbed ? normalized(pose_.anchor - next) : Vec3{0, 1, 0};
         pose_.up = normalized(pose_.up + (lean - pose_.up) * std::min(1.f, dt * 8));
         if (t_ < 1)
             return;
-        const bool bumped = bumps_ > 0 && bumps_ < 5;
+        // On from the top of the wall; there already, he comes down (he hopped
+        // on the spot beside a thug on a roof for good).
+        const bool bumped = bumps_ > 0 && bumps_ < 5 && length(goal - next) > 2.5f;
         flying_ = false;
         pose_.webbed = 0;
         if (bumped) {
@@ -553,7 +642,8 @@ class Ally {
                 if (const auto g = ground(next + Vec3{0, 1.1f, 0}, world, 2.2f, .3f))
                     pose_.position = *g;
             }
-            if (was < landsAt_ && blowAt_ >= landsAt_ && far < (finishing_ ? 3.4f : 2.6f)) {
+            if (was < landsAt_ && blowAt_ >= landsAt_ && std::abs(to.y) < 2.8f &&
+                length(flat(to)) < (finishing_ ? 3.4f : 2.6f)) {
                 Blow b;
                 b.id = e.id;
                 b.finisher = finishing_ && !e.boss;
@@ -568,7 +658,7 @@ class Ally {
             }
             return {};
         }
-        if (far > 1.9f) {
+        if (!near(e)) {
             // At him: on foot along the ground, or a leap now and then.
             const bool level = std::abs(to.y) < 1.4f;
             if (!level || far > 15 || (far > 4 && called_) || (far > 5 && (blows_ + which_) % 3 == 1)) {
@@ -635,6 +725,12 @@ class Ally {
             return;
         }
         const float along = length(flat(to)), heroSpeed = length(flat(a.heroVelocity));
+        // Shut out, or in between something, while the hero stands: beside him.
+        away_ = !up && heroSpeed < 3 && (along > 6 || std::abs(to.y) > 2.5f) ? away_ + dt : 0;
+        if (away_ > 4) {
+            arrive(a, world);
+            return;
+        }
         // Too far or too high to walk to, or the hero is off on his webs.
         if (rest_ <= 0 && hop_ <= 0 &&
             (along > 26 || std::abs(to.y) > 2.2f + along * .6f || (up && far > 9 && cruising(a)))) {
@@ -658,7 +754,10 @@ class Ally {
     float upFor_{}, speed_{}, fallSpeed_{}, blocked_{}, hop_{}, blowAt_{}, landsAt_{};
     Clip stride_ = Clip::walk;
     std::uint64_t last_{}, called_{};
-    float callLeft_{};
+    unsigned hand_ = 1;
+    bool released_{};
+    float callLeft_{}, chase_{}, away_{}, shunLeft_{};
+    std::uint64_t chased_{}, shunned_{};
     std::uint64_t target_{};
     Pose pose_{};
     Vec3 from_{}, to_{};

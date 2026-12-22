@@ -15116,6 +15116,9 @@ int main() {
         a.heroGrounded=false;a.heroVelocity={0,0,20};int webs=0;float worst=0;
         for(int i=0;i<600;++i){a.hero=Vec3{0,12,i*dt*20};both();webs+=one.pose().webbed;if(i>200)worst=std::max(worst,length(one.pose().position-a.hero));}
         check(webs>60&&worst<30,"he did not keep up on webs");
+        // As on a string: by either hand in turn, let go of between; faster below than above; and no jerk from one to the next.
+        {int by[3]{};float low=1e9f,high=0,jerk=0;Vec3 was=one.pose().velocity;for(int i=600;i<1500;++i){a.hero=Vec3{0,24,i*dt*20};both();const Vec3 v=one.pose().velocity;if(i>900){++by[one.pose().webbed];low=std::min(low,length(v));high=std::max(high,length(v));jerk=std::max(jerk,length(v-was));}was=v;}
+         check(by[0]>40&&by[1]>60&&by[2]>60,"not hand over hand");check(high>low*1.5f,"at one speed all the way");check(jerk<6,"a jerk between two swings");}
         a.hero.y=1;a.heroVelocity={};a.heroGrounded=true;for(int i=0;i<500;++i)both();
         check(length(one.pose().position-a.hero)<4&&stood(one)&&one.pose().position.y<.01f,"did not come down beside him");
         // Beyond a building 20 m high.
@@ -15137,6 +15140,24 @@ int main() {
          for(const std::uint64_t id:{32ull,33ull}){one.takedown(id);bool done=false;for(int i=0;i<330&&!done;++i)if(const auto b=one.update(dt,a,city,0)){check(b->id==id&&b->finisher==(id==32)&&b->heavy,"another, or a plain blow");done=true;}
             check(done&&!one.called(),"he never came");for(int i=0;i<200;++i)one.update(dt,a,city,0);}
          one.takedown(99);one.update(dt,a,city,0);check(!one.called(),"at nobody");}
+        // One up on a roof, one on a car, one far down below where they stand: got to, or left alone; never landing on the spot without end.
+        city.block=true;
+        for(int k=0;k<5;++k){a.heroVelocity={};a.hero=k==2?Vec3{0,21,-42}:Vec3{0,1,k?-22.f:-37.f};
+            const Enemy at[]{{41ull+k,k==0?Vec3{3,20,-44}:k==1?Vec3{6,1.6f,-20}:k==2?Vec3{4,0,-35}:k==3?Vec3{4,-6,-14}:Vec3{2,0,-45},200}};a.enemies={};
+            for(int i=0;i<700;++i)both();a.enemies=at;int blows=0;const auto plays=two.pose().play;
+            for(int i=0;i<900;++i){blows+=one.update(dt,a,city,0).has_value();blows+=two.update(dt,a,city,0).has_value();}
+            check(k>2||blows>2,k==0?"never up on the roof":k==1?"never at the one on the car":"never down in the street");if(k>2)check(two.pose().play-plays<40,"landing on the spot without end");}
+        city.block=false;a.hero={0,1,0};a.enemies={};for(int i=0;i<500;++i)both();
+        // Called in a room, or with the hero on the floor above: beside him at once, under the same ceiling.
+        {struct House:World{std::optional<RayHit> raycast(Vec3 o,Vec3 d,float r)const override{std::optional<RayHit> best;const auto take=[&](float t,Vec3 n){if(t>=0&&t<=r&&(!best||t<length(best->point-o)))best=RayHit{o+d*t,n,1,true};};
+                for(const float y:{0.f,3.f,6.f,30.f})if(std::abs(d.y)>1e-4f&&(d.y<0?o.y>=y:o.y<=y))take((y-o.y)/d.y,{0,d.y<0?1.f:-1.f,0});
+                for(const float w:{-5.f,5.f}){if(std::abs(d.x)>1e-4f)take((w-o.x)/d.x,{d.x>0?-1.f:1.f,0,0});if(std::abs(d.z)>1e-4f)take((w-o.z)/d.z,{0,0,d.z>0?-1.f:1.f});}return best;}
+            bool exists(std::uint64_t)const override{return true;}MoveResult sweep(Vec3,Vec3 to,float)const override{return {to,{},false};}} house;
+         for(unsigned w=0;w<2;++w){Ally in(w);Around b;b.hero={0,4,3.8f};b.heroGrounded=true;in.join(b,house);
+            const auto inside=[&](float floor){const auto p=in.pose().position;return std::abs(p.y-floor)<.05f&&std::abs(p.x)<5&&std::abs(p.z)<5;};
+            for(int i=0;i<600;++i){check(inside(3),"not in the room he was called to");in.update(dt,b,house,0);}
+            b.hero={0,1,0};for(int i=0;i<900;++i)in.update(dt,b,house,0);check(inside(0),"left on the floor above");
+            b.hero={0,200,0};b.heroGrounded=true;in.update(dt,b,house,0);b.hero={0,4,0};for(int i=0;i<60;++i)in.update(dt,b,house,0);check(inside(3),"not in with him after the journey");}}
         a.enemies={};for(int i=0;i<500;++i)both();check(length(one.pose().position-a.hero)<5&&length(two.pose().position-a.hero)<5&&!one.target(),"they stayed at the fight");
         one.leave();check(!one.here(),"he did not leave");
     });

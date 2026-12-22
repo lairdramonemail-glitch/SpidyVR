@@ -663,7 +663,7 @@ bool step(bool inGame, bool street) {
                 at<void(__fastcall*)(uintptr_t, const float*, uintptr_t)>(setMatrixRva)(instance, m, instance + 0x70);
             if (pose.webbed && d.dressed && finite(pose.anchor)) {
                 const Vec3 at{m[12], m[13], m[14]}, up{m[4], m[5], m[6]}, side{m[0], m[1], m[2]};
-                lines[count++] = {at + up * 2.05f + side * (i ? .12f : -.12f), pose.anchor};
+                lines[count++] = {at + up * 2.05f + side * (pose.webbed == 1 ? .16f : -.16f), pose.anchor};
             }
         }
         AcquireSRWLockExclusive(&webLock);
