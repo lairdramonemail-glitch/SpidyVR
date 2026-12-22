@@ -3420,6 +3420,23 @@ int main() {
             near(length(game_swing::crawlStick({}, view.walkForwardAxis, view.walkRightAxis)), 0);
         }
     });
+    test("a hand squeezed at a wall takes hold of it out of the air, clings and climbs; far off it does not", [] {
+        constexpr float dt=1.f/60;
+        for(int hand=0;hand<2;++hand)for(const bool near_:{true,false}) {
+            Building w;Swing s(walled());s.allowHandClimb(true);Input in;Body body{{4.1f,10,0},{0,-3,0},false};
+            auto& h=in.hands[hand];h.tracked=true;h.wallPosition={near_?4.9f:4.5f,10.3f,0};
+            h.aim.position=h.wallPosition;h.aim.orientation=arc({0,0,-1},{1,0,0});h.gripRelativeToHead={.4f,0,0};
+            const auto advance=[&]{const auto m=s.predictNativeStep(dt,in,w,body);check(m.valid,"no step");body={m.target,m.velocity,false};};
+            h.wallGrip=1;
+            if(!near_){check(!s.gripWall(hand,in,w).has_value()||s.wall().on,"took a wall out of reach");continue;}
+            advance();advance();
+            check(s.wall().on,"the hand did not take the wall");check(!s.webs()[hand].attached,"it shot a web");
+            advance();check(s.climbingHands()==(1u<<hand),"the hand that took it does not hold it");
+            const float y=body.position.y;for(int i=0;i<30;++i)advance();check(std::abs(body.position.y-y)<.05f,"it slid");
+            for(int i=0;i<10;++i){h.gripRelativeToHead.y-=.02f;advance();}check(body.position.y>y+.15f,"no climb");
+            h.wallGrip=0;for(int i=0;i<60;++i)advance();check(s.wall().on,"letting go dropped him");
+        }
+    });
     test("hand climbing: either grip pulls up, sideways and down without firing webs", [] {
         constexpr float dt = 1.f / 60;
         for (int hand = 0; hand < 2; ++hand) {
@@ -4397,7 +4414,9 @@ int main() {
             const auto old = baseline.update(f, feet, {0, 0, -1}, true, {0, 1, 0}, true, wall);
             near(length(view.handPush), 0, .0001f);
             near(length(view.headPose.position - old.headPose.position), 0, .0001f);
-            for (const auto& ray : rig.handCollisionRays(view.headPose.position)) near(ray.distance, 0);
+            // Off every wall the hands stay solid, and move no view.
+            for (const auto& ray : rig.handCollisionRays(view.headPose.position))
+                check((ray.distance > 0) == (mode == 0), "hand rays where there should be none, or none");
         }
     });
     test("recoil: a blow the guard stopped knocks the view back a little and it comes home", [] {
@@ -10043,7 +10062,7 @@ int main() {
         check(game_swing::valid(c) && !game_swing::input(c).fighting, "the web tie's click (bit 1) taken for a fight");
         c.asks = 7;
         check(game_swing::valid(c), "asks 7 refused");
-        c.asks = 512;
+        c.asks = 1024;
         check(!game_swing::valid(c), "an unknown asks bit accepted");
         c.asks = 1;
         check(!game_swing::input(c).fighting, "bit 0 read as a fight");
@@ -10127,7 +10146,7 @@ int main() {
         c.asks = 8;
         check(game_swing::valid(c) && game_swing::input(c).runJump && !game_swing::input(c).fighting,
               "asks bit 3 refused or lost");
-        c.asks = 512;
+        c.asks = 1024;
         check(!game_swing::valid(c), "an unknown asks bit accepted");
         vr_settings::Values values;
         check(values.spidyRunJump && vr_settings::defaultChoice(vr_settings::Item::spidyRunJump) == 1 &&
@@ -14641,6 +14660,29 @@ int main() {
             check(g.grabs()[0].byHand&&gap()<.01f&&gap()>-.04f,"it left the palm on the way");
         }
     });
+    test("near something a squeeze shoots no web, and takes what the hand then comes to", [] {
+        TestWorld world;world.anchor={0,20,-30};GrabConfig on;on.handGrab=on.handGrabCharacters=true;const float dt=1.f/90;
+        const auto press=[&](Vec3 at,bool grounded,bool up,TargetKind kind){
+            GrabTargets t;t.add(7,at,30,.4f,kind);WebGrab g(on);auto in=forward();Body p{{0,1,0},{},grounded};
+            if(up)in.hands[0].aim.orientation=Quat::around({1,0,0},1.3f);
+            const auto left=g.claim(dt,in,world,t,p);
+            return std::pair{g.grabs()[0].phase,left.hands[0].grip};};
+        const Vec3 hand=forward().hands[0].aim.position,close=hand+Vec3{.85f,0,0};
+        for(const auto kind:{TargetKind::Object,TargetKind::Character}){
+            const Vec3 at=kind==TargetKind::Object?close:close+Vec3{.4f,0,0};
+            const auto [phase,grip]=press(at,true,false,kind);
+            check(phase==GrabPhase::None&&grip==0,"a web went off near something");
+            check(press(at,true,true,kind).second>0,"aimed up, no web to swing from");
+            check(press(at,false,false,kind).second>0,"in the air, no web");}
+        check(press(hand+Vec3{3,0,0},true,false,TargetKind::Object).second>0,"far from anything, no web");
+        // Kept squeezed, the hand goes on to it and has it; let go short of it, the next press is a new one.
+        GrabTargets t;t.add(7,close,30,.4f);WebGrab g(on);auto in=forward();Body p{{0,1,0},{},true};
+        for(int i=0;i<40;++i){in.hands[0].aim.position.x+=.01f;g.claim(dt,in,world,t,p);}
+        check(g.grabs()[0].byHand,"the hand came to it and did not take it");
+        WebGrab o(on);in=forward();o.claim(dt,in,world,t,p);in.hands[0].grip=0;o.claim(dt,in,world,t,p);
+        for(int i=0;i<40;++i){in.hands[0].aim.position.x+=.01f;o.claim(dt,in,world,t,p);}
+        check(o.grabs()[0].phase==GrabPhase::None,"an open hand took it");
+    });
     test("limbs: what a hand takes of him is moved into the hand", [] {
         const auto at=[](int j){return j==0?Vec3{0,1.4f,0}:j==1?Vec3{.3f,1.4f,0}:Vec3{.6f,1.4f,0};};
         limbs::Joints j;j.limb[0]={0,1,2};
@@ -14648,8 +14690,37 @@ int main() {
         check(t.limb==limbs::leftArm&&length(t.toHand-Vec3{0,.14f,0})<1e-4f,"not to the hand");
         check(length(limbs::touch(j,Vec3{.5f,1.42f,0},at).toHand)<1e-6f,"a hand already on it moved it");
     });
+    test("A: a tap is a short jump at once, held a high one; the run is kept", [] {
+        const auto jump=[](int held,Vec3 stick,Vec3 run){
+            TestWorld w;w.enabled=false;Swing s(SwingConfig{});Input in;in.move=stick;Body b{{0,1,0},run,true};
+            float top=0,first=0;
+            for(int i=0;i<240;++i){in.hop=i<held;const auto m=s.predictNativeStep(1.f/60,in,w,b);check(m.valid,"no step");
+                if(!i)first=m.velocity.y;b={m.target,m.velocity,false};top=std::max(top,b.position.y-1);if(b.velocity.y<0)break;}
+            return std::array{first,top,std::hypot(b.velocity.x,b.velocity.z)};};
+        const auto tap=jump(4,{},{}),high=jump(60,{},{}),run=jump(4,{0,0,-1},{0,0,-9});
+        check(tap[0]>5&&high[0]>5,"not off the ground on the first step");
+        check(tap[1]>1.5f&&tap[1]<4,"a tap is no short jump");check(high[1]>9&&high[1]<15,"held is no high jump");
+        check(run[2]>8,"the run was lost");
+    });
+    test("the walking stick: a little tilt walks, more runs, wherever the game's own line is", [] {
+        for(const float line:{.35f,.5f,.7f}){ // the game runs from here
+            game_pad::WalkStick w;float speed=0;
+            const auto go=[&](float tilt,int n){float r=0,f=0;for(int i=0;i<n;++i){r=0;f=tilt;w.update(1.f/90,true,r,f,speed);
+                const float want=f<.24f?0:f<line?1.6f:6.5f;speed+=(want-speed)*.1f;}return f;};
+            go(.35f,400);check(speed>1&&speed<2.4f,"a little tilt does not walk");
+            go(1,60);check(speed>5,"full tilt does not run");
+            go(.5f,300);check(speed>1&&speed<2.4f,"back to a walk");
+        }
+        game_pad::WalkStick w;float r=.3f,f=.4f;w.update(.01f,false,r,f,0);check(r==.3f&&f==.4f,"changed where not allowed");
+    });
+    test("limbs: a hand inside him is drawn at his skin, on the player's side", [] {
+        const Man man;const auto at=[&](int j){return guard_pose::at(man.rest.data(),j);};
+        const Vec3 eyes{0,1.6f,1};const auto out=[&](Vec3 h){return h+limbs::outOf(man.rig.joints,h,eyes,at);};
+        for(const Vec3 h:{Vec3{0,1.2f,.05f},Vec3{.03f,1.2f,-.1f},Vec3{0,1.62f,0}})check(out(h).z>.08f,"left inside him or out of his back");
+        check(length(limbs::outOf(man.rig.joints,{0,1.2f,.3f},eyes,at))<1e-6f,"a hand outside was moved");
+    });
     test("the palm is where the web shooter's place says", [] {
-        for(unsigned i=0;i<2;++i){const Pose grip{{1,2,3},normalized(Quat{.2f,.3f,-.1f,.9f})};
+        for(unsigned i=0;i<2;++i){const Pose grip{{1,2,3},Quat::around(normalized(Vec3{2,3,-1}),.9f)};
             check(length(palmOfShooter(webShooter(grip,i),i).position-grip.position)<1e-5f,"not the grip");}
     });
     test("a hand grab reaches only what the hand touches, never a character, and only when on", [] {
@@ -14923,7 +14994,7 @@ int main() {
         check(fastest>8,"the reel did not drag the can in");
         check(behind<.6f,"the can slid past the hand toward the player");
     });
-    test("with WEB TIE a webbed enemy far off comes only on the pull gesture: no reel, no pull as the hand moves away", [] {
+    test("with WEB TIE a webbed enemy far off does not come as the hand moves away; the trigger reels him in", [] {
         check(!GrabConfig{}.yankOnlyCharacters,"an enemy comes only on the yank by default");
         TestWorld world;world.enabled=false;
         GrabTargets targets;targets.add(7,{0,1,-20},80,.45f,TargetKind::Character);
@@ -14933,10 +15004,9 @@ int main() {
         auto in=forward();in.hands[0].trigger=0;
         grab.claim(1.f/90,in,world,targets,player);
         check(grab.grabs()[0].phase==GrabPhase::Tethered,"the enemy was not webbed");
-        // The trigger held, the hand drawn slowly back 0.6 m and the player
+        // The hand drawn slowly back 0.6 m and the player
         // walking away 3 m: nothing brings him.
         in.hands[0].trigger=0;grab.claim(1.f/90,in,world,targets,player);
-        in.hands[0].trigger=1;
         std::vector<TargetCommand> out;
         bool pulled{};
         for(int frame=1;frame<=270;++frame) {
@@ -14954,6 +15024,11 @@ int main() {
         for(int i=1;i<=9;++i){in.hands[0].gripRelativeToHead={0,0,.6f-.033f*i};grab.claim(1.f/90,in,world,targets,player);}
         for(int i=1;i<=9;++i){in.hands[0].gripRelativeToHead={0,0,.3f+.033f*i};grab.claim(1.f/90,in,world,targets,player);if(events(grab,GrabEventKind::Yank))break;}
         check(grab.grabs()[0].phase==GrabPhase::Yanked,"the pull gesture did not yank the enemy");
+        // The trigger reels another in.
+        GrabTargets more;more.add(8,{0,1,-20},80,.45f,TargetKind::Character);WebGrab reel;reel.yankOnlyCharacters(true);
+        auto on=forward();on.hands[0].trigger=0;reel.claim(1.f/90,on,world,more,player);on.hands[0].trigger=1;
+        for(int i=0;i<900&&reel.grabs()[0].phase!=GrabPhase::Held;++i){reel.claim(1.f/90,on,world,more,player);out.clear();reel.step(1.f/90,world,more,out);more.apply(1.f/90,out);}
+        check(reel.grabs()[0].phase==GrabPhase::Held&&length(more.items[0].position-on.hands[0].aim.position)<3,"the trigger did not reel him in");
     });
     test("without WEB TIE a webbed enemy winds in on the trigger, as before", [] {
         TestWorld world;world.enabled=false;
@@ -27627,11 +27702,11 @@ int main() {
         c.serial = 1;
         c.focused = 1;
         c.tilt = Quat{};
-        for (uint32_t asks = 0; asks < 512; ++asks) {
+        for (uint32_t asks = 0; asks < 1024; ++asks) {
             c.asks = asks;
             check(game_swing::valid(c), "a command with the tie's click, a zip or a dodge was refused (2001)");
         }
-        c.asks = 512;
+        c.asks = 1024;
         check(!game_swing::valid(c), "an unknown ask was accepted");
     });
     // Web lines (web_line.hpp): both hands' webs on surfaces, hands together, the click.

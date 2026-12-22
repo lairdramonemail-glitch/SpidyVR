@@ -410,8 +410,17 @@ void Swing::senseWall(float dt, const Input& in, const WorldQueries& world) {
         // joystick run from support; walking on the floor never asks for a
         // mount jump. Clear pending mounts too when this option is enabled.
         if (handClimb_) {
-            mount_ = mountLeft_ = 0;
-            mountOffered_ = false;
+            // But a hand that takes hold of the wall lifts him onto it.
+            for (int i = 0; i < 2; ++i)
+                if (const auto wall = gripWall(i, in, world)) {
+                    mountWall_ = *wall;
+                    mountLeft_ = config_.mountHold;
+                    mountOffered_ = mounting_ = tookWall_[i] = true;
+                    return;
+                }
+            mount_ = 0;
+            mountLeft_ = mountOffered_ ? std::max(0.f, mountLeft_ - dt) : 0.f;
+            mountOffered_ = mountLeft_ > 0;
             return;
         }
         auto wall = walkedAt(.7f);
@@ -454,6 +463,17 @@ void Swing::senseWall(float dt, const Input& in, const WorldQueries& world) {
         leaveWall();
         return;
     }
+    // In the air, a hand that takes hold of a wall stops him on it.
+    if (!wall_.on)
+        for (int i = 0; i < 2; ++i)
+            if (const auto wall = gripWall(i, in, world)) {
+                body_.velocity = {};
+                joinWall(*wall);
+                if (wall_.on) {
+                    tookWall_[i] = true;
+                    return;
+                }
+            }
     if (wall_.on) {
         wall_.seconds += dt;
         const Vec3 n = wall_.normal;
@@ -630,6 +650,29 @@ std::optional<RayHit> Swing::wallContact(const HandInput& hand, const WorldQueri
         return hit;
     return {};
 }
+std::optional<RayHit> Swing::gripWall(int i, const Input& in, const WorldQueries& world) const {
+    if (i < 0 || i > 1 || !handClimb_ || !config_.walls || wall_.on || gameHolds_ || !in.focused ||
+        webs_[i].attached || sinceWallJump_ < .5f)
+        return {};
+    const auto& h = in.hands[i];
+    if (!h.tracked || !finite(h.wallPosition) || !std::isfinite(h.wallGrip) || h.wallGrip <= .65f)
+        return {};
+    // From the body level out to the hand and a little on: a wall the hand is
+    // at, or already in.
+    const Vec3 from{body_.position.x, h.wallPosition.y, body_.position.z};
+    const Vec3 out = h.wallPosition - from;
+    const float far = length(out);
+    if (!(far > .1f) || far > 1.5f)
+        return {};
+    const Vec3 way = out / far;
+    const auto hit = world.bodyRaycast(from, way, far + .22f);
+    if (!hit || !hit->fixed || !finite(hit->point) || !finite(hit->normal))
+        return {};
+    const Vec3 n = normalized(hit->normal);
+    if (length(n) < .5f || std::abs(n.y) > config_.wallSlope || dot(n, way) > -.2f)
+        return {};
+    return RayHit{hit->point, n, hit->surface, true};
+}
 bool Swing::wallHand(int i, const Input& in, const WorldQueries& world) const {
     if (i < 0 || i > 1 || !handClimb_ || !wall_.on || webs_[i].attached ||
         (finite(in.move) && length(in.move) > .2f))
@@ -659,7 +702,9 @@ void Swing::climbInputs(const Input& in, const WorldQueries& world) {
                            !(finite(in.move) && length(in.move) > .2f) && finite(h.gripRelativeToHead) &&
                            finite(h.wallPosition) && std::isfinite(h.wallGrip);
         const bool held = valid && h.wallGrip > (c.held ? .35f : .65f);
-        const bool press = held && !c.held;
+        const bool press = held && (!c.held || tookWall_[i]);
+        if (valid || !(h.wallGrip > .35f))
+            tookWall_[i] = false;
         c.held = valid ? held : true;
         if (!held || (c.attached && !world.exists(c.surface)))
             c.attached = false;
@@ -1015,6 +1060,23 @@ void Swing::inputs(float dt, const Input& in, const WorldQueries& world) {
     if (leap && !leapHeld_)
         leapQueued_ = std::min(in.leap, 1.f);
     leapHeld_ = leap;
+    if (in.hop && !hopHeld_ && body_.grounded && !wall_.on && !webs_[0].attached && !webs_[1].attached) {
+        const Vec3 run{body_.velocity.x, 0, body_.velocity.z};
+        const Vec3 stick = finite(in.move) ? limited(Vec3{in.move.x, 0, in.move.z}, 1) : Vec3{};
+        const float tilt = length(stick);
+        const Vec3 along = tilt > .1f ? stick / tilt * std::max(dot(run, stick / tilt), config_.hopForward * tilt) : Vec3{};
+        endGroundRun();
+        endLandCarry();
+        runJumpVelocity_ = limited(along, speedLimit()) + Vec3{0, config_.hopUp, 0};
+        runJump_ = runJumpSeconds;
+        hopLeft_ = config_.hopSeconds;
+        jumpQueued_ = leapHeld_ = false;
+        leapQueued_ = 0;
+        events_.push_back({EventKind::Leap, -1, .1f});
+    }
+    hopHeld_ = in.hop;
+    if (!in.hop)
+        hopLeft_ = 0;
     jumpHeld_ = in.jump;
     // BETTER CLIMBING finds the strand for both hands from this sample, before
     // either hand's grip changes anything (onStrand(int, const Input&)).
@@ -1524,6 +1586,14 @@ void Swing::step(float dt, const Input& in, const WorldQueries& world, const Wor
         body_.velocity = runJumpVelocity_;
         body_.grounded = false;
         jumpQueued_ = false;
+    }
+    // Held on, the jump goes higher.
+    if (hopLeft_ > 0) {
+        if (body_.grounded || wall_.on || webs_[0].attached || webs_[1].attached || body_.velocity.y <= 0)
+            hopLeft_ = 0;
+        else
+            body_.velocity.y += (config_.gravity + config_.hopLift) * std::min(dt, hopLeft_);
+        hopLeft_ = std::max(0.f, hopLeft_ - dt);
     }
     if (jumpQueued_) {
         if (wall_.on) {

@@ -47,6 +47,10 @@ struct SwingConfig {
     // least charge and leapUpFull for a full one (4 and 11.5 m high at real
     // gravity), and along the stick at up to leapForward.
     float leapUp = 9, leapUpFull = 15, leapForward = 12;
+    // Input::hop: up at hopUp (a tap: 2 m), and faster by hopLift m/s each
+    // second A is held, for hopSeconds (about 12 m); along the stick at
+    // hopForward, or as fast as he ran.
+    float hopUp = 6.4f, hopLift = 16, hopSeconds = .4f, hopForward = 6;
     float fixedStep = 1.0f / 120.0f;
     // A held web lets go only when something stays between the body and the
     // anchor this long. Hits this close to the anchor (or a tenth of the rope,
@@ -256,6 +260,8 @@ struct Input {
     // HANG (hang.hpp): he hangs from his web, its swing dying away, and goes
     // up it (1) or down it (-1).
     bool hanging{};
+    // A held since the ground: the swing's own jump, at once; held on, it goes higher.
+    bool hop{};
     int climb{};
 };
 // The tracking space's orientation in the world (Rig::orientation): hand
@@ -930,6 +936,10 @@ class Swing {
     Vec3 runJumpVelocity_{};
     // A leap's charge waiting for the next step, and whether one is held out.
     float leapQueued_{};
+    bool hopHeld_{};
+    float hopLeft_{};
+    // A hand that took hold of a wall from off it: it has the wall at once.
+    bool tookWall_[2]{};
     bool leapHeld_{};
     WallHold wall_{};
     struct ClimbingHand {
@@ -942,6 +952,12 @@ class Swing {
     float climbSeconds_{};
     void climbInputs(const Input&, const WorldQueries&);
     std::optional<RayHit> wallContact(const HandInput&, const WorldQueries&) const;
+
+  public:
+    // The wall a squeezed hand is at while the body is on none: it takes hold.
+    std::optional<RayHit> gripWall(int hand, const Input&, const WorldQueries&) const;
+
+  private:
     // The hand's aim meets the wall the body is on within gripAim of its palm.
     bool pointsAtWall(const HandInput&) const;
     // Time the wall's ray has missed, time since a wall jump (or a web took

@@ -178,6 +178,53 @@ class NativeRun {
     float on_{defaultOnAbove}, off_{defaultOffBelow};
     bool held_{};
 };
+// The left stick on the ground: a little tilt walks, more runs. The game sets
+// where its walk becomes a run in its own data, so the stick a walk gets is
+// found from how fast he goes: too fast for a walk, it comes down, not at all,
+// up; once it walked him it goes no higher.
+class WalkStick {
+  public:
+    static constexpr float dead = .1f, runAbove = .62f, walkBelow = .55f, walkFast = 2.4f, walkSlow = .8f;
+    // right, forward: the stick, changed to what the game gets. speed: his, across the ground.
+    void update(float seconds, bool allowed, float& right, float& forward, float speed) {
+        const float tilt = std::hypot(right, forward);
+        if (!allowed || !std::isfinite(tilt) || tilt <= dead) {
+            walking_ = true;
+            time_ = 0;
+            return;
+        }
+        walking_ = walking_ ? tilt < runAbove : tilt < walkBelow;
+        float out = std::clamp(.85f + .15f * (tilt - walkBelow) / (.95f - walkBelow), .85f, 1.f);
+        if (walking_) {
+            const float dt = std::isfinite(seconds) ? std::clamp(seconds, 0.f, .1f) : 0.f;
+            // A run needs a moment to come down to a walk.
+            if ((time_ += dt) > .5f && std::isfinite(speed)) {
+                if (speed > walkFast)
+                    stick_ -= .4f * dt;
+                else if (speed < walkSlow && !found_)
+                    stick_ += .4f * dt;
+                else if (speed >= walkSlow)
+                    found_ = true;
+                stick_ = std::clamp(stick_, .25f, .8f);
+            }
+            out = stick_;
+        } else {
+            time_ = 0;
+        }
+        right *= out / tilt;
+        forward *= out / tilt;
+    }
+    bool walking() const {
+        return walking_;
+    }
+    float stick() const {
+        return stick_;
+    }
+
+  private:
+    float stick_ = .45f, time_{};
+    bool walking_ = true, found_{};
+};
 // NATIVE RUN's gate, in one place (game_xr builds it each frame): every
 // state in which the game's RT may go out for its run on the ground. The
 // player's own (setting, playing, not calibrating, not in the pad layer), the

@@ -60,8 +60,8 @@ struct GrabConfig {
     // pull it, so a webbed thug stays on its feet until the hand pulls.
     float slack = .3f;
     // An enemy (a character) comes to the player only when the hand yanks
-    // him (the pull gesture): his web neither winds in on the trigger nor
-    // pulls as the hand or the player moves away - it pays out, staying slack
+    // him (the pull gesture): his web winds in on the trigger (this fork),
+    // but never pulls as the hand or the player moves away - it pays out, staying slack
     // (November 2: "a webbed enemy far away, caught on a second web, came
     // over to me by himself; pulling should only happen with the pull
     // gesture"). Props keep both. False (the default): as before. On with
@@ -132,6 +132,11 @@ struct GrabConfig {
     // liftMiss metres from where it holds him, or moves at liftSpeed.
     bool handGrabCharacters = false;
     float liftMiss = .25f, liftSpeed = 2, characterReach = 1.3f, characterSlip = 3;
+    // On his feet (or hanging from a web), a grip squeezed with the hand
+    // within handNear of something it could take shoots no web: kept squeezed,
+    // it takes the first thing the hand comes to. Aimed up, steeper than
+    // handNearUp (the sine), it is a web to swing from all the same.
+    float handNear = .6f, handNearUp = .7f;
     // Taken short of its surface, a thing comes into the palm: seatDig metres
     // into it, over seatSeconds at the most. One whose surface no ray finds
     // comes to seatBlind metres from its centre.
@@ -278,6 +283,7 @@ class WebGrab {
         // The palm, what is held is held in it, and its velocity.
         Vec3 palm{}, palmVelocity{};
         Vec3 offset{};   // the held object's centre from the palm, in the hand's axes
+        bool reaching{}; // squeezed near something: takes what it comes to
         // How long a thing taken has been coming into the palm; below 0: it is there.
         float seating = -1;
     };
@@ -286,6 +292,8 @@ class WebGrab {
     float holdLength(int hand) const;
     // The object within handReach of `hand`, if any: the nearest.
     std::optional<GrabTarget> touched(Vec3 hand, const TargetQueries&) const;
+    // Whether something it could take is close to it.
+    bool nearby(Vec3 hand, const TargetQueries&) const;
     // Brings a thing just taken into the palm: its surface, found by a ray.
     void seat(int hand, float dt, Vec3 centre, const WorldQueries&, const TargetQueries&);
     // Takes hold of a held object where it is now.

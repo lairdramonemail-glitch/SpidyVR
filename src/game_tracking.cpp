@@ -612,7 +612,7 @@ GameMotionFrame GameTrackingRig::update(const XrFrame& f, Vec3 feet, Vec3 gameFo
     wallRunning_ = wallRun;
     if (handClimb_ && !ventCrawl && holds && std::abs(held.y) < .5f) {
         const Vec3 face = normalized(Vec3{held.x, 0, held.z});
-        if ((!wallRun || !joystickRunCamera_) && length(climbNormal_) > .5f) {
+        if (!wallStand_ && (!wallRun || !joystickRunCamera_) && length(climbNormal_) > .5f) {
             // Carry the climbing view around a building's side without an
             // instantaneous quarter-turn or the wall-floor standing view.
             const float remaining = std::atan2(cross(climbNormal_, face).y, dot(climbNormal_, face));
@@ -625,7 +625,7 @@ GameMotionFrame GameTrackingRig::update(const XrFrame& f, Vec3 feet, Vec3 gameFo
     } else {
         climbNormal_ = {};
     }
-    if (!holds || !standOnWalls_ || (handClimb_ && (!wallRun || !joystickRunCamera_)))
+    if (!holds || (!wallStand_ && (!standOnWalls_ || (handClimb_ && (!wallRun || !joystickRunCamera_)))))
         standing_ = false;
     else if (handClimb_ || surface.crawl ||
              (std::isfinite(surface.speed) && surface.speed < (walks ? wallStrideSpeed : wallStandSpeed)))
@@ -838,7 +838,7 @@ GameMotionFrame GameTrackingRig::update(const XrFrame& f, Vec3 feet, Vec3 gameFo
         rawGrips[i] = placed.toWorld(f.hands[i].grip);
         tracked[i] = handValid(f.hands[i]);
     }
-    out.handPush = handCollision_.update(f.seconds, pressing, placed.toWorld(f.head), rawGrips, tracked);
+    out.handPush = handCollision_.update(f.seconds, pressing || (!holds && !ventCrawl) || (standing_ && wallStand_), placed.toWorld(f.head), rawGrips, tracked, pressing);
     placed.origin += out.handPush;
     // A blow the guard stopped knocks the view back a little, and it comes home (Recoil). The world's "back"
     // is not the way on a surface the view stands on or the player is held on, so there a kick in flight

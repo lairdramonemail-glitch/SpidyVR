@@ -379,6 +379,10 @@ class GameTrackingRig {
     void headroom(float metres) {
         headroom_ = std::isfinite(metres) && metres > 0 ? metres : 0.f;
     }
+    // The player asked (B) to stand on the wall he holds on to: it is his floor.
+    void wallStand(bool on) {
+        wallStand_ = on;
+    }
     void standOnWalls(bool on) {
         standOnWalls_ = on;
     }
@@ -500,7 +504,7 @@ class GameTrackingRig {
     Vec3 surfaceShift_{};
     bool standing_{}, standOnWalls_ = true;
     Quat viewTurn_{};
-    bool handClimb_{};
+    bool handClimb_{}, wallStand_{};
     unsigned wallHands_{};
     float runCameraDistance_ = .9f;
     struct MomentumView { float distance = .95f, tilt = .17453293f, bank = .85f, lean = .5f; } momentumView_;

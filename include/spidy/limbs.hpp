@@ -173,6 +173,34 @@ template <class At> Touch touch(const Joints& joints, Vec3 hand, At at) {
     return best;
 }
 
+// From a hand inside him out to his skin, on the side of `eyes`; none outside.
+template <class At> Vec3 outOf(const Joints& joints, Vec3 hand, Vec3 eyes, At at) {
+    Vec3 best;
+    const auto part = [&](Vec3 a, Vec3 b, float thick) {
+        float s{};
+        toSegment(hand, a, b, s);
+        const Vec3 axis = a + (b - a) * s;
+        Vec3 d = hand - axis;
+        if (!finite(d) || !(length(d) < thick))
+            return;
+        const Vec3 way = normalized(eyes - axis);
+        d -= way * dot(d, way);
+        const Vec3 push = axis + d + way * std::sqrt(std::max(thick * thick - dot(d, d), 0.f)) - hand;
+        if (finite(push) && length(push) > length(best))
+            best = push;
+    };
+    if (joints.pelvis >= 0 && joints.chest >= 0)
+        part(at(joints.pelvis), at(joints.chest), .17f);
+    if (joints.head >= 0)
+        part(at(joints.head), at(joints.head), .13f);
+    for (const auto& c : joints.limb)
+        if (c.root >= 0 && c.mid >= 0 && c.end >= 0) {
+            part(at(c.root), at(c.mid), .07f);
+            part(at(c.mid), at(c.end), .06f);
+        }
+    return limited(best, .4f);
+}
+
 // What the hands do to him now.
 struct Hold {
     std::uint64_t record{};
@@ -306,6 +334,9 @@ struct Calls {
     void (*hold)(const Hold* holds, std::uint32_t count){};
     // The weapon out of his hands, flying at `velocity` (game_extras).
     void (*disarm)(std::uint64_t record, Vec3 velocity){};
+    // How far each of the player's hands is to be drawn from where it is, to
+    // stop at an enemy's skin instead of going into him; again each step.
+    void (*skin)(const Vec3 push[2]){};
 };
 constexpr std::uint32_t most = 4;
 // A weapon comes out of the hand of an arm the player pulls: this far from

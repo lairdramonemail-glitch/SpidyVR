@@ -277,6 +277,9 @@ const Candidate* nearest(Vec3 origin, Vec3 direction, float distance, float cone
 // before it says: enemies are held whole then.
 limbs::Calls limbCalls{};
 limbs::Wrench wrenches[2];
+// The player's palms at the latest sample.
+Vec3 palms[2]{};
+bool palmsKnown[2]{};
 Vec3 wristBefore[2]{};
 struct Bones {
     limbs::Joints joints;
@@ -1419,6 +1422,10 @@ Input game_grab::claim(float inputSeconds, const Input& in, const WorldQueries& 
     if (inputSeconds > 0)
         watch.current(candidates);
     heroBody = player;
+    for (unsigned i = 0; i < 2; ++i) {
+        palms[i] = in.hands[i].palm.position;
+        palmsKnown[i] = in.hands[i].palmKnown && finite(palms[i]);
+    }
     auto out = core.claim(inputSeconds, in, world, targets, player, kept);
     count(0);
     counted = core.events().size();
@@ -1748,6 +1755,30 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
                 holds[n++] = h;
         }
         limbCalls.hold(holds, n);
+    }
+    // His skin stops a hand that is not holding him.
+    if (limbCalls.skin) {
+        Vec3 push[2]{};
+        const Vec3 eyes = heroBody.position + Vec3{0, .6f, 0};
+        for (const auto& c : candidates) {
+            Vec3 at{};
+            if (c.kind != Kind::bot || !game_targets::position(c, at))
+                continue;
+            const auto close = [&](unsigned i) {
+                return palmsKnown[i] && core.grabs()[i].phase == GrabPhase::None && length(palms[i] - at) < 2.6f;
+            };
+            const bool hands[2]{close(0), close(1)};
+            Bones b;
+            if ((!hands[0] && !hands[1]) || !game_targets::live(base, c) || !bones(c, b))
+                continue;
+            for (unsigned i = 0; i < 2; ++i)
+                if (hands[i]) {
+                    const Vec3 out = limbs::outOf(b.joints, palms[i], eyes, [&](int joint) { return b.at(joint); });
+                    if (length(out) > length(push[i]))
+                        push[i] = out;
+                }
+        }
+        limbCalls.skin(push);
     }
     // An arm wrenched: what its hand holds comes out, the way it was pulled.
     for (unsigned i = 0; i < 2; ++i) {

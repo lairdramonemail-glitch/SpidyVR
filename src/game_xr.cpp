@@ -725,6 +725,23 @@ struct LayerSwitches {
 // (vr_settings::tabOnlyText): beside the launcher's launcher.ini, so every
 // Spidy folder and every build finds them (this module runs from a copy
 // staged per build).
+// How far an enemy's skin keeps each hand out of him (limbs::Calls::skin), when.
+SRWLOCK skinLock = SRWLOCK_INIT;
+Vec3 skinPush[2]{};
+uint64_t skinAt{};
+void handSkin(const Vec3 push[2]) {
+    AcquireSRWLockExclusive(&skinLock);
+    skinPush[0] = push[0];
+    skinPush[1] = push[1];
+    skinAt = GetTickCount64();
+    ReleaseSRWLockExclusive(&skinLock);
+}
+Vec3 skinOf(unsigned hand) {
+    AcquireSRWLockShared(&skinLock);
+    const Vec3 out = GetTickCount64() - skinAt < 120 ? skinPush[hand] : Vec3{};
+    ReleaseSRWLockShared(&skinLock);
+    return finite(out) ? out : Vec3{};
+}
 std::wstring tabOnlyPath() {
     PWSTR folder{};
     std::wstring path;
@@ -1017,6 +1034,11 @@ DWORD WINAPI run(void*) {
         // its hand at the temple is the game's R3, its scan. leapOut: the
         // leap let go of, for the swing's next commands.
         game_pad::ChargeJump chargeJump;
+        bool hopping{}, hopKey{};
+        Vec3 skinNow[2]{};
+        game_pad::WalkStick walkStick;
+        bool wallStand{}, wallStandKey{};
+        float offWall{};
         // JUMP ALWAYS (v5): the game's A held for the moment the swing hands
         // back a body it ran on the ground (game_pad::JumpRelay), and a jump:
         // line in the diagnostics for every press: where it went, how late.
@@ -1114,6 +1136,7 @@ DWORD WINAPI run(void*) {
         values.bodyHaptics = static_cast<int>(config.bodyHaptics);
         // And those only the tab offers, as it left them (tabOnlyPath); all sanitized.
         values = vr_settings::withTabOnly(values, readTabOnly());
+        values.handClimb = true; // this build: on at each start, the tab's switch for the session
         std::string tabOnlySaved = vr_settings::tabOnlyText(values);
         game_menu::publish(values);
         {
@@ -2414,6 +2437,21 @@ DWORD WINAPI run(void*) {
                             game_fp::note(hang.on() ? "hang: on" : (std::string("hang: over, by ") + hang.why()).c_str());
                         }
                         rig.hang(hang.mode() == Hang::Mode::upsideDown);
+                        // On a wall B turns him to stand on it, and back.
+                        const bool wall = motion.active && !flatScreen && swingFresh && values.handClimb &&
+                                          !hold.vent && length(hold.normal) > .5f && std::abs(hold.normal.y) < .5f;
+                        offWall = wall ? 0.f : offWall + std::clamp(frame.seconds, 0.f, .1f);
+                        if (offWall > .5f)
+                            wallStand = false;
+                        const bool b = (frame.buttons & buttonB) != 0;
+                        if (b && !wallStandKey && wall && !hang.on() && !phone.open() && !padLayer.latched()) {
+                            wallStand = !wallStand;
+                            runtime.haptic(0, .5f, .05f);
+                            runtime.haptic(1, .5f, .05f);
+                            game_fp::note(wallStand ? "wall: stands on it" : "wall: beside it again");
+                        }
+                        wallStandKey = b;
+                        rig.wallStand(wallStand);
                     }
                     motion = rig.update(seated::raised(controller, seatRaise), feet, {camera[8], camera[9], camera[10]}, gameplay,
                                         swingState.owned ? Vec3{0, 1, 0} : heroUp, flipAir, hold,
@@ -2975,6 +3013,8 @@ DWORD WINAPI run(void*) {
                         // button (B) for a dodge on a line (bit 5).
                         if (values.webLines && input.focused && askingZip)
                             input.asks |= 16u;
+                        if (input.focused && hopping)
+                            input.asks |= 512u;
                         // HANG: up and down the web (bits 6 to 8); the stick steers no swing.
                         if (input.focused && hang.on()) {
                             input.asks |= 64u | (hang.climb() > 0 ? 128u : hang.climb() < 0 ? 256u : 0u);
@@ -4051,8 +4091,21 @@ DWORD WINAPI run(void*) {
                         (values.earlyJump == 2 && std::hypot(motion.walkRight, motion.walkForward) >= .5f);
                     const bool fightJump = values.combatResponsive &&
                                            (fightLately || moverTable == config.base + bridge::combatCamera);
+                    // A jumps at once, as the swing's own jump: a tap a short
+                    // one, held a high one (Input::hop). In a fight with COMBAT
+                    // RESPONSIVE it stays the game's.
+                    {
+                        const bool key = (keys & swingJumpKey) && !swingState.takeoff;
+                        if (key && !hopKey && standing && !fightJump) {
+                            hopping = true;
+                            runtime.haptic(1, .4f, .04f);
+                        }
+                        if (!key)
+                            hopping = false;
+                        hopKey = key;
+                    }
                     const auto leap =
-                        chargeJump.update(frame.seconds, (keys & swingJumpKey) && !swingState.takeoff,
+                        chargeJump.update(frame.seconds, (keys & swingJumpKey) && !hopping && !swingState.takeoff,
                                           standing, runningJump, fightJump);
                     if (!swingState.takeoff)
                         keys = (keys & ~swingJumpKey) | (leap.jump ? swingJumpKey : 0u);
@@ -4254,7 +4307,8 @@ DWORD WINAPI run(void*) {
                             // B is its B: the dodge, the way the stick points. Not
                             // while a web carries the player, nor while B skips the
                             // calibration.
-                            walk.dodge = (origins.play() & buttonB) && !calibrationInput;
+                            walk.dodge = (origins.play() & buttonB) && !calibrationInput &&
+                                         !(values.handClimb && offWall < .5f); // there it turns him
                         } else if (steering && !layerOn && !calibrationInput && swingFresh &&
                                    swingState.owned &&
                                    swingState.wall == static_cast<uint32_t>(game_swing::Surface::none) &&
@@ -4658,6 +4712,13 @@ DWORD WINAPI run(void*) {
                             nativeRun.update(runAllowed, walk.right, walk.forward);
                             if (nativeRun.held())
                                 walk.parkour = true;
+                            walkStick.update(frame.seconds,
+                                             runGate.playing && !runGate.calibrating && !runGate.padLayer &&
+                                                 !runGate.mounting && !runGate.ventCrawl && !runGate.onSurface &&
+                                                 !runGate.onCrawl && runGate.gameOwnsGround && !nativeRun.held() &&
+                                                 !fightLately,
+                                             walk.right, walk.forward,
+                                             std::hypot(swingState.velocity.x, swingState.velocity.z));
                             // RUN LOGS (off by default): what running did, in the
                             // session's timeline (run_update::RunLog). Changes nothing.
                             if (values.runLogs) {
@@ -5649,7 +5710,11 @@ DWORD WINAPI run(void*) {
                             doing.airFists = values.airFists;
                             ballShot[i] = false;
                             const auto fingered = fingers[i].update(seconds, doing);
-                            pose.hands[i] = {motion.grips[i].position - motion.anchor, motion.grips[i].orientation,
+                            // Quickly out to an enemy's skin, softly back from it.
+                            const Vec3 skin = skinOf(i);
+                            skinNow[i] += (skin - skinNow[i]) *
+                                          (1 - std::exp(-seconds * (length(skin) > length(skinNow[i]) ? 60.f : 18.f)));
+                            pose.hands[i] = {motion.grips[i].position + skinNow[i] - motion.anchor, motion.grips[i].orientation,
                                              tracked ? 1u : 0u, fingered.fist};
                             pose.shoot[i] = fingered.shoot;
                         }
@@ -6656,6 +6721,7 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyXrStart(void* input) {
         calls.joints = &native_body::limbJoints;
         calls.hold = &native_body::limbHolds;
         calls.disarm = &game_extras::disarm;
+        calls.skin = &handSkin;
         grabLimbs(&calls);
     }
     sampleTie = reinterpret_cast<BridgeCall>(GetProcAddress(rays, "SpidyTieSample"));

@@ -637,9 +637,17 @@ void visit(const native_rays::QueryContext& world) {
     InterlockedIncrement64(&SpidyClimbData.sequence);
     ReleaseSRWLockExclusive(&output);
     unsigned wallHands{};
+    // A hand that holds something takes no wall with it.
+    if (focused) {
+        const auto grab = game_grab::data();
+        for (unsigned i = 0; i < 2; ++i)
+            if (grab.hands[i].phase)
+                in.hands[i].wallGrip = 0;
+    }
     for (unsigned i = 0; i < 2; ++i)
         if (focused && (in.wallRotate || (handCrawl ? (crawlHands.hands() & (1u << i))
-                                                    : solver.wallHand(i, controllerAims(in), world)))) {
+                                                    : solver.wallHand(i, controllerAims(in), world) ||
+                                                          solver.gripWall(i, in, world).has_value()))) {
             wallHands |= 1u << i;
             in.hands[i].grip = in.hands[i].trigger = 0;
         }

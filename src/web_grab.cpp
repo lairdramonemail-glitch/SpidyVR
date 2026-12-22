@@ -168,6 +168,12 @@ std::optional<GrabTarget> WebGrab::touched(Vec3 hand, const TargetQueries& targe
         return {};
     return t;
 }
+bool WebGrab::nearby(Vec3 hand, const TargetQueries& targets) const {
+    if (!config_.handGrab || !finite(hand))
+        return false;
+    const auto t = targets.touching(hand, config_.handNear);
+    return t && (config_.handGrabCharacters || t->kind != TargetKind::Character) && t->mass <= config_.maxMass;
+}
 void WebGrab::anchorHand(int i, Vec3 centre) {
     auto& h = hands_[i];
     const auto& g = grabs_[i];
@@ -362,11 +368,12 @@ Input WebGrab::claim(float seconds, const Input& in, const WorldQueries& world, 
                 const bool shoot = held && !h.held;
                 h.held = held;
                 if (!held)
-                    h.owned = false;
+                    h.owned = h.reaching = false;
                 if (g.phase != GrabPhase::None && !held)
                     letGo(i, targets, player, releasing[1 - i]);
-                if (g.phase == GrabPhase::None && shoot && !(kept >> i & 1)) {
+                if (g.phase == GrabPhase::None && (shoot || h.reaching) && !(kept >> i & 1)) {
                     if (const auto object = touched(h.palm, targets)) {
+                        h.reaching = false;
                         g.phase = GrabPhase::Held;
                         g.byHand = true;
                         g.target = object->id;
@@ -377,19 +384,24 @@ Input WebGrab::claim(float seconds, const Input& in, const WorldQueries& world, 
                         g.length = length(object->position - h.wrist);
                         // A character comes into the hand by the part it is at, a
                         // thing by its surface (seat).
-                        const Vec3 near = finite(object->toHand) ? limited(object->toHand, config_.handReach) : Vec3{};
-                        anchorHand(i, object->position + near);
+                        const Vec3 snug = finite(object->toHand) ? limited(object->toHand, config_.handReach) : Vec3{};
+                        anchorHand(i, object->position + snug);
                         h.seating = object->kind == TargetKind::Character ? -1.f : 0.f;
                         g.limb = object->limb;
                         if (g.limb) {
                             // The limb's end goes to the hand and turns with it.
-                            g.limbAt = object->limbEnd + near;
-                            h.offset = h.turn.conjugate().rotate(limited(object->limbEnd + near - h.palm, .5f));
+                            g.limbAt = object->limbEnd + snug;
+                            h.offset = h.turn.conjugate().rotate(limited(object->limbEnd + snug - h.palm, .5f));
                         }
                         h.owned = true;
                         h.triggerReleased = h.reeling = h.yankUsed = false;
                         h.pullDistance = h.pullTime = h.obstructed = 0;
                         events_.push_back({GrabEventKind::Grab, i, object->id, .55f, {}});
+                    } else if (h.reaching) {
+                        // Not there yet.
+                    } else if ((player.grounded || in.hanging) && h.forward.y < config_.handNearUp &&
+                               nearby(h.palm, targets)) {
+                        h.reaching = h.owned = true;
                     } else if (const auto target = preview(hand.aim, world, targets)) {
                         g.phase = GrabPhase::Tethered;
                         g.target = target->id;
@@ -408,8 +420,7 @@ Input WebGrab::claim(float seconds, const Input& in, const WorldQueries& world, 
                 if (g.phase != GrabPhase::None) {
                     if (hand.trigger < .35f)
                         h.triggerReleased = true;
-                    h.reeling = g.phase == GrabPhase::Tethered && h.triggerReleased && hand.trigger > .65f &&
-                                !(config_.yankOnlyCharacters && g.kind == TargetKind::Character);
+                    h.reeling = g.phase == GrabPhase::Tethered && h.triggerReleased && hand.trigger > .65f;
                     // The zip gesture, aimed at a target instead of an anchor:
                     // fast and deliberate within a short window, measured from
                     // head-relative samples so travel and room-scale steps
@@ -694,8 +705,8 @@ void WebGrab::step(float dt, const WorldQueries& world, const TargetQueries& tar
         bool acts = false;
         switch (g.phase) {
         case GrabPhase::Tethered:
-            if (config_.yankOnlyCharacters && g.kind == TargetKind::Character) {
-                // Only a yank brings him: the web pays out, slack.
+            if (config_.yankOnlyCharacters && g.kind == TargetKind::Character && !h.reeling) {
+                // Only a yank or the trigger brings him: else the web pays out, slack.
                 g.length = std::max(g.length, distance + config_.slack);
                 acts = rope(0);
                 break;

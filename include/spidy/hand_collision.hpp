@@ -47,7 +47,7 @@ class HandCollision {
         }
     }
     Vec3 update(float seconds, bool enabled, Pose head, const std::array<Pose, 2>& grips,
-                std::array<bool, 2> tracked) {
+                std::array<bool, 2> tracked, bool pushes = true) {
         const float dt = std::isfinite(seconds) ? std::clamp(seconds, 0.f, .1f) : 0.f;
         active_ = enabled && dt > 0 && validTrackedPose(head);
         if (!active_) {
@@ -75,7 +75,8 @@ class HandCollision {
                                        dot(raw_[i].position + wanted - p.point, p.normal);
                     if (into > 0) wanted += p.normal * into;
                 }
-        wanted = limited(wanted, maxPush);
+        // Off a wall only the visible hand stops; the eyes stay where they are.
+        wanted = pushes ? limited(wanted, maxPush) : Vec3{};
         const float speed = length(wanted) > length(push_) ? pushSpeed : returnSpeed;
         push_ += limited(wanted - push_, speed * dt);
         for (auto& p : planes_) p.age += dt;

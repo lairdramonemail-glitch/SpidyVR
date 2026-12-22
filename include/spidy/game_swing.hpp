@@ -643,7 +643,7 @@ inline bool valid(const Command& c) {
           (c.version == 6 && c.bytes == sizeof(c))) ||
         !std::isfinite(c.leap) || c.leap < 0 || c.leap > 1 || !finite(c.look) || length(c.look) > 1.01f ||
         !c.serial || c.focused > 1 || c.jump > 1 || c.leaseMs > 250 || (c.focused && !c.leaseMs) ||
-        !finite(c.move) || length(c.move) > 1.001f || !std::isfinite(c.trackingYaw) || c.asks > 511 ||
+        !finite(c.move) || length(c.move) > 1.001f || !std::isfinite(c.trackingYaw) || c.asks > 1023 ||
         !std::isfinite(c.sampleSeconds) || c.sampleSeconds <= 0 || c.sampleSeconds > .1f ||
         (c.focused && !c.sampleTimeNs) || !std::isfinite(tilt) || tilt < .99f || tilt > 1.01f)
         return false;
@@ -816,6 +816,7 @@ inline Input input(const Command& c) {
     // Bit 3 (SPIDY RUN JUMP): A out of the swing's run is its own jump.
     out.runJump = (c.asks & 8u) != 0;
     out.hanging = (c.asks & 64u) != 0;
+    out.hop = (c.asks & 512u) != 0;
     out.climb = (c.asks & 128u) ? 1 : (c.asks & 256u) ? -1 : 0;
     out.move = c.move;
     out.trackingYaw = c.trackingYaw;
