@@ -702,6 +702,7 @@ int main() {
             // Nor PLAY STYLE (a preset is the settings, not one of them) or CUTSCENES (the launcher's
             // first_person_cutscenes, the personal choice a profile never held).
             const bool leftOut = row.item == Item::view || row.item == Item::calibrate ||
+                                 row.item == Item::penthouse ||
                                  row.item == Item::playStyle || row.item == Item::cutscenes ||
                                  row.item == Item::height || row.item == Item::recordingFov ||
                                  row.item == Item::eyeAim || row.item == Item::recordingSmoothing ||

@@ -33,6 +33,25 @@ bool wear(uint64_t heroRecord, bool civilian);
 void player(uint64_t heroRecord);
 // The weapon out of this enemy's hands, flying at `velocity`. Any thread.
 void disarm(uint64_t record, Vec3 velocity);
+// Peter's place: Norman Osborn's penthouse, an interior the game loads only for
+// its missions, by the game's own warp to a checkpoint (7121b0, what its
+// "Checkpoint Warp" script does: fade, region, hero, fade). From the city into
+// it, from it back to the roof beside the building. Any thread; done, or
+// refused (a mission is on, another interior, a warp under way), on the main
+// one: visited() says which, once.
+enum class Visit : uint8_t { none, in, out, mission, elsewhere, unavailable };
+void visit();
+Visit visited();
+// Where a warp goes from region `at` of a level of `regions`, by its index
+// there: only from the city (its tiles come first) and from the penthouse.
+constexpr int cityRegions = 740, penthouseFirst = 766, penthouseLast = 768, levelRegions = 1843;
+constexpr Visit way(int at, int regions) {
+    if (regions != levelRegions || at < 0)
+        return Visit::unavailable;
+    return at < cityRegions ? Visit::in
+           : at >= penthouseFirst && at <= penthouseLast ? Visit::out
+                                                         : Visit::elsewhere;
+}
 // Weapons that came out of a hand, and outfits put on, since the start.
 struct Done {
     uint32_t weapons{}, outfits{};

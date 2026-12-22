@@ -454,7 +454,74 @@ bool __fastcall drawnInAnyView(void* views, uint32_t instance) {
     ++keptNear;
     return true;
 }
+// Peter's place (game_extras.hpp). Checkpoints by the CRC of their names.
+constexpr uint32_t penthouseIn = 0x4701a16e,  // CHK_NORMANAPT_Penthouse
+    penthouseOut = 0x857c3cd6;                // CHK_NORMAN_APT_ABANDON, the roof beside it
+constexpr uintptr_t warpRva = 0x7121b0, warpSystem = 0x5d96af0, loadSystemAt = 0x7c37560, regionNowRva = 0x1f70660,
+                    missionsAt = 0x7c4bbb0, missionsOn = 0x7c8c1a8, missionCountRva = 0x201ef30,
+                    missionAtRva = 0x201efa0, missionStateRva = 0x201f800;
+const Check warpChecks[] = {
+    {warpRva, {0x48, 0x89, 0x6c, 0x24, 0x18, 0x56, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xec}},
+    {0x1f707e0, {0x48, 0x8b, 0x05, 0x79, 0x6d, 0xcc, 0x05, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc}},
+    {regionNowRva, {0x48, 0x83, 0xec, 0x28, 0xe8, 0x07, 0x2f, 0xf9, 0xff, 0x48, 0x85, 0xc0, 0x74, 0x0b, 0x8b, 0x80}},
+    {missionCountRva, {0x8b, 0x81, 0x08, 0x01, 0x00, 0x00, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc}},
+    {missionAtRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xec, 0x20, 0x33}},
+    {missionStateRva, {0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x6c, 0x24, 0x18, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48}},
+};
+std::atomic<bool> warps{}, visitWanted{};
+std::atomic<uint8_t> visitDone{};
+// As the game's "Any Mission Active" asks: one of them in state 2.
+bool missionActive() {
+    const auto list = value<uintptr_t>(base + missionsAt);
+    if (!value<uint8_t>(base + missionsOn) || !list)
+        return true; // not told: better not
+    const int count = reinterpret_cast<int(__fastcall*)(uintptr_t)>(base + missionCountRva)(list);
+    for (int i = 0; i < count && i < 4096; ++i) {
+        alignas(16) unsigned char one[64]{};
+        reinterpret_cast<void*(__fastcall*)(uintptr_t, void*, int)>(base + missionAtRva)(list, one, i);
+        if (reinterpret_cast<int(__fastcall*)(uintptr_t, const void*)>(base + missionStateRva)(list, one) == 2)
+            return true;
+    }
+    return false;
+}
+void stepVisit() {
+    if (!visitWanted.exchange(false))
+        return;
+    auto to = game_extras::Visit::unavailable;
+    int region = -1;
+    __try {
+        const auto loads = value<uintptr_t>(base + loadSystemAt), level = loads ? value<uintptr_t>(loads + 0x18) : 0;
+        if (level && hero.load(std::memory_order_relaxed)) {
+            region = reinterpret_cast<int(__fastcall*)(uintptr_t)>(base + regionNowRva)(loads);
+            to = game_extras::way(region, value<int32_t>(level + 0x34));
+        }
+        // The warp's own state: 3 to 5 is one under way.
+        const auto busy = value<int8_t>(base + warpSystem + 0x18);
+        if (busy != 0 && busy != 6)
+            to = game_extras::Visit::unavailable;
+        if (to == game_extras::Visit::in && missionActive())
+            to = game_extras::Visit::mission;
+        if (to == game_extras::Visit::in || to == game_extras::Visit::out)
+            reinterpret_cast<void(__fastcall*)(uintptr_t, uint32_t)>(base + warpRva)(
+                base + warpSystem, to == game_extras::Visit::in ? penthouseIn : penthouseOut);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        to = game_extras::Visit::unavailable;
+        warps = false; // not again this session
+    }
+    char line[128];
+    std::snprintf(line, sizeof(line), "penthouse: %s (from region %d, warp state %d)",
+                  to == game_extras::Visit::in          ? "going in"
+                  : to == game_extras::Visit::out       ? "going out"
+                  : to == game_extras::Visit::mission   ? "not during a mission"
+                  : to == game_extras::Visit::elsewhere ? "not from another interior"
+                                                        : "not now",
+                  region, value<int8_t>(base + warpSystem + 0x18));
+    game_fp::note(line);
+    visitDone = static_cast<uint8_t>(to);
+}
 void onUpdate() {
+    if (warps.load(std::memory_order_relaxed))
+        stepVisit();
     if (outfits.load(std::memory_order_relaxed))
         stepOutfit();
     if (weapons.load(std::memory_order_relaxed))
@@ -469,6 +536,7 @@ void game_extras::install(uintptr_t gameBase) {
     outfits = std::all_of(std::begin(outfitChecks), std::end(outfitChecks), same);
     weapons = std::all_of(std::begin(weaponChecks), std::end(weaponChecks), same);
     wornKnown = std::all_of(std::begin(wornChecks), std::end(wornChecks), same);
+    warps = std::all_of(std::begin(warpChecks), std::end(warpChecks), same);
     people = std::all_of(std::begin(peopleChecks), std::end(peopleChecks), same);
     game_time::onUpdate(&onUpdate);
     if (!drawnHooked && same({drawnRva, {0x44, 0x8b, 0x51, 0x10, 0x33, 0xc0, 0x44, 0x8b, 0xca, 0x4c, 0x8b, 0xc1, 0x45, 0x85, 0xd2, 0x7e}})) {
@@ -501,6 +569,15 @@ void game_extras::uninstall() {
 }
 void game_extras::player(uint64_t record) {
     hero = record;
+}
+void game_extras::visit() {
+    if (warps)
+        visitWanted = true;
+    else
+        visitDone = static_cast<uint8_t>(Visit::unavailable);
+}
+game_extras::Visit game_extras::visited() {
+    return static_cast<Visit>(visitDone.exchange(0));
 }
 bool game_extras::wear(uint64_t heroRecord, bool civilian) {
     if (!outfits || !heroRecord)

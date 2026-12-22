@@ -2785,6 +2785,15 @@ DWORD WINAPI run(void*) {
                             game_menu::cancelSetup(); // a game loaded first: the next session's title has it
                         }
                     }
+                    if (values.penthouse && immersive && nowMs - immersiveSince >= 800 && !swingState.owned) {
+                        values.penthouse = false; // the tab shows STAY again
+                        game_extras::visit();
+                    }
+                    if (const auto went = game_extras::visited(); went != game_extras::Visit::none) {
+                        const bool goes = went == game_extras::Visit::in || went == game_extras::Visit::out;
+                        runtime.haptic(0, goes ? 1.f : .2f, .14f);
+                        runtime.haptic(1, goes ? 1.f : .2f, .14f);
+                    }
                     if (calibration.phase() == CalibrationPhase::idle && (calibrationWanted || values.calibrate) &&
                         immersive && nowMs - immersiveSince >= 1500 && !swingState.owned) {
                         calibration.start();

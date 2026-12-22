@@ -1,3 +1,4 @@
+#include "spidy/game_extras.hpp"
 #include "spidy/lab_world.hpp"
 #include "spidy/native_view.hpp"
 #include "spidy/game_tracking.hpp"
@@ -14702,6 +14703,14 @@ int main() {
         check(tap[1]>1.5f&&tap[1]<4,"a tap is no short jump");check(high[1]>9&&high[1]<15,"held is no high jump");
         check(run[2]>8,"the run was lost");
     });
+    test("the penthouse: in from the city, out from it, from nowhere else; its switch is never kept", [] {
+        using game_extras::Visit; using game_extras::way;
+        check(way(0, 1843) == Visit::in && way(349, 1843) == Visit::in, "not from the city");
+        for (int r : {766, 767, 768}) check(way(r, 1843) == Visit::out, "not back out");
+        for (int r : {740, 747, 765, 769, 771, 1800}) check(way(r, 1843) == Visit::elsewhere, "from another interior");
+        check(way(-1, 1843) == Visit::unavailable && way(3, 270) == Visit::unavailable, "in another level");
+        vr_settings::Values v; check(!v.penthouse && vr_settings::choose(vr_settings::Item::penthouse, 1, v) && v.penthouse, "no switch");
+    });
     test("a car: a squeeze at its side holds on, he rides along, turns with it, climbs onto it", [] {
         // A box 4.4 m long, 1.5 m high, 1.8 m wide, going along its own z.
         struct Street : World {
@@ -24756,7 +24765,7 @@ int main() {
                   all[87].choices.size() == 4 && all[87].place == Place::tab,
               "COMFORT VIGNETTE: OFF to HIGH, after CUTSCENES");
         constexpr size_t firstRealistic = 88;
-        check(all.size() == firstRealistic + std::size(realistic), "the realistic flips' rows are not the last");
+        check(all.size() == firstRealistic + std::size(realistic) + 1 && all.back().item == Item::penthouse, "the realistic flips' rows are not the last");
         for (size_t i = 0; i < std::size(realistic); ++i)
             check(all[firstRealistic + i].item == realistic[i], "the realistic flips' rows out of order");
         check(std::strcmp(all[firstRealistic].title, "REALISTIC FLIPS") == 0 && all[firstRealistic].choices.empty(),
@@ -24974,7 +24983,7 @@ int main() {
                                                          : Place::tab),
                   "a row in the wrong place");
         }
-        check(std::count_if(all.begin(), all.end(), [](const Row& r) { return r.place == Place::tab; }) == 93,
+        check(std::count_if(all.begin(), all.end(), [](const Row& r) { return r.place == Place::tab; }) == 94,
               "the tab's own rows");
         check(all[1].item == Item::webStyle && std::strcmp(all[1].title, "WEB STYLE") == 0 &&
                   all[1].choices.size() == 2 && std::strcmp(all[1].choices[0], "REALISTIC") == 0 &&

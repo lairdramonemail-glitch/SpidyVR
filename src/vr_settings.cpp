@@ -19,6 +19,7 @@ constexpr const char* screenChoices[] = {"SMALL", "MEDIUM", "LARGE"};
 // CALIBRATE BODY, a switch with names of its own: ON RESUME asks for the T-pose
 // as soon as play resumes.
 constexpr const char* calibrateChoices[] = {"NO", "ON RESUME"};
+constexpr const char* penthouseChoices[] = {"STAY", "GO ON RESUME"};
 // WEB BUTTON, a switch named by the button that webs: TRIGGER swaps it with the grip.
 constexpr const char* webButtonChoices[] = {"GRIP", "TRIGGER"};
 // WEB STYLE, a switch named by how webs behave: ARCADE passes thin things by.
@@ -333,6 +334,8 @@ template <class V> auto switchOf(Item item, V& v) -> decltype(&v.aimMarkers) {
         return &v.airWebs;
     case Item::calibrate:
         return &v.calibrate;
+    case Item::penthouse:
+        return &v.penthouse;
     case Item::flips:
         return &v.flips;
     case Item::controlledFlips:
@@ -466,9 +469,9 @@ Values sanitized(Values v) {
     v.automaticHandThreshold = std::clamp(v.automaticHandThreshold, 50, 300);
     return v;
 }
-const std::array<Row, 99>& rows() {
+const std::array<Row, 100>& rows() {
     // The help fits the game's description column beside the rows.
-    static const std::array<Row, 99> all{{
+    static const std::array<Row, 100> all{{
         {Item::none, "WEBS", nullptr, {}},
         {Item::webStyle, "WEB STYLE",
          "Arcade: webs pass lamp posts, signs and cars, and swings stay above the street.", webStyleChoices},
@@ -758,6 +761,8 @@ const std::array<Row, 99>& rows() {
          "FLIPS IN COMBAT",
          "Off: with enemies near, arms and webs stop turning you and you come upright.",
          {}},
+        {Item::penthouse, "PETER'S PENTHOUSE",
+         "Fast travel to Norman's old place. Inside it, takes you back to the city.", penthouseChoices},
     }};
     return all;
 }
@@ -783,6 +788,7 @@ const std::array<Screen, categoryCount>& screens() {
         Item::palmShooters, Item::webAngle, Item::webTie, Item::webLines,
     };
     static constexpr Item swinging[] = {
+        Item::penthouse,
         Item::swingSpeed, Item::weight, Item::elasticWeb, Item::softRelease,
         Item::swingAssist, Item::webSlingshot, Item::airSlingshot, Item::slingshotSpeed,
         Item::betterClimbing, Item::singleHandYankStrength, Item::twoHandZip, Item::ropeSteering,
