@@ -176,7 +176,7 @@ uint64_t deadline{}, inputDeadline{}, motionSerial{}, lastStep{}, worldIdentity{
 float predictedDt{};
 uint64_t predictedStep{};
 // The rope a web has to spare while the game walks the player (Swing::payOut), m.
-constexpr float groundSlack = .1f, civilianPace = .5f;
+constexpr float groundSlack = .1f, civilianPace = .85f;
 SwingTakeoff takeoffTransition;
 // The same jump for a player who goes up onto a wall from the ground or out
 // of the game's crawl (Swing::mounting): the wall takes the body as it leaves.
@@ -1101,7 +1101,7 @@ void visit(const native_rays::QueryContext& world) {
     // A press aimed at something a web can catch belongs to the grab: the
     // swing gets the input without that hand's grip.
     auto swingInput = focused ? game_grab::forSwing(in) : in;
-    // Peter goes at half Spider-Man's pace.
+    // Peter goes a little slower than Spider-Man.
     if (paceMotion && in.civilian) {
         float pace = civilianPace;
         paceMotion(&pace);

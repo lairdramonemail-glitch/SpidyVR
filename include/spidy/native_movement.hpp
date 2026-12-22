@@ -12,8 +12,8 @@ struct Config {
     uint32_t syncAirVelocity{}, reserved{};
 };
 // Peter out of the suit: his share of the game's own steps along the ground
-// (the player, December 22: "his movement speed is 50% slower ... can still
-// jump and climb"); up and down they stay as they are. SpidyMotionPace sets
+// (the player, December 22: half was "to slow", "keep it the same as Spidey but
+// tune it down slightly", 85%; he can "still jump and climb"); up and down they stay as they are. SpidyMotionPace sets
 // it, for paceMs at a time.
 constexpr float slowestPace = .1f;
 constexpr uint32_t paceMs = 300;

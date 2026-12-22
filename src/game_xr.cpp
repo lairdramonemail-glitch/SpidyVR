@@ -2076,7 +2076,7 @@ DWORD WINAPI run(void*) {
                     // shirt; down: the suit again. On his feet and out of a fight.
                     game_extras::player(player.record);
                     // Peter, in the shirt (the player, December 22): web shots and no
-                    // gadget, no web to swing from, half the pace; he jumps and climbs.
+                    // gadget, no web to swing from, a little slower; he jumps and climbs.
                     if (const bool now = spiderMan && player.record && game_extras::peter(); now != peter) {
                         peter = now;
                         if (peter && wheelShooter && shooterStarted) {
@@ -2084,7 +2084,7 @@ DWORD WINAPI run(void*) {
                             game_shooter::GadgetCommand webShots;
                             wheelShooter(&webShots);
                         }
-                        message(3, 0, peter ? "Peter: web shots only, no swinging, half the pace"
+                        message(3, 0, peter ? "Peter: web shots only, no swinging, a little slower"
                                             : "Spider-Man again: webs, gadgets and his own pace");
                     }
                     {
@@ -3046,7 +3046,7 @@ DWORD WINAPI run(void*) {
                             input.asks |= 512u;
                         if (input.focused && wallStand)
                             input.asks |= 1024u;
-                        // Peter: no webs, half the pace.
+                        // Peter: no webs, a little slower.
                         if (input.focused && peter)
                             input.asks |= 2048u;
                         // HANG: up and down the web (bits 6 to 8); the stick steers no swing.
