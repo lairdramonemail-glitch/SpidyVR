@@ -292,6 +292,9 @@ struct Input {
     // PIN (the player, December 22: "short tap X to lock to target, once
     // locked you can lunge from a distance"): X was tapped.
     bool pin{};
+    // Y at an enemy: to him at once (the player, December 22: "when I press y
+    // to pull to enemies it feels delayed can we speed it up").
+    bool pull{};
     int climb{};
 };
 // The tracking space's orientation in the world (Rig::orientation): hand

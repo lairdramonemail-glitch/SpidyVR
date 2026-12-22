@@ -242,6 +242,8 @@ class WebStrike {
 
   private:
     Vec3 stop(Vec3 feet, const FightTarget& target);
+    static constexpr float launchSpeed = 42; // a pull (launch) is faster than a fist's flight
+    float flightSpeed_ = 26;
     WebStrikeConfig config_;
     Phase phase_{};
     int hand_{};

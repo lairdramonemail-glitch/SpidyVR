@@ -37,6 +37,8 @@ void player(uint64_t heroRecord);
 bool peter();
 // The weapon out of this enemy's hands, flying at `velocity`. Any thread.
 void disarm(uint64_t record, Vec3 velocity);
+// Whether he has one the game drops. Any thread.
+bool armed(uint64_t record);
 // Peter's place: Norman Osborn's penthouse, an interior the game loads only for
 // its missions, by the game's own warp to a checkpoint (7121b0, what its
 // "Checkpoint Warp" script does: fade, region, hero, fade). From the city into

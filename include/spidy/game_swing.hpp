@@ -821,6 +821,7 @@ inline Input input(const Command& c) {
     out.civilian = (c.asks & 2048u) != 0;
     out.lock = (c.asks & 4096u) != 0;
     out.pin = (c.asks & 8192u) != 0;
+    out.pull = (c.asks & 16384u) != 0;
     out.climb = (c.asks & 128u) ? 1 : (c.asks & 256u) ? -1 : 0;
     out.move = c.move;
     out.trackingYaw = c.trackingYaw;

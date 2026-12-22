@@ -857,6 +857,19 @@ void game_extras::disarm(uint64_t record, Vec3 velocity) {
         }
     ReleaseSRWLockExclusive(&dropLock);
 }
+bool game_extras::armed(uint64_t record) {
+    if (!weapons || !record)
+        return false;
+    __try {
+        const auto helper = componentOf(record, dropHelperType);
+        uint32_t weapon{};
+        if (helper)
+            std::memcpy(&weapon, reinterpret_cast<const void*>(helper + 0x48), sizeof(weapon));
+        return weapon && !*reinterpret_cast<const uint8_t*>(helper + 0x4d);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
 game_extras::Done game_extras::done() {
     return {weaponsOut.load(), outfitsOn.load()};
 }

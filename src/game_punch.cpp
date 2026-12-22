@@ -72,8 +72,13 @@ Cues cues{CueConfig{}};
 Vec3 headAt{};
 // The enemy his next punch goes to: the one a blow locked him onto, else the
 // one he looks at within a strike's reach (web_strike.hpp's Lock).
-Lock lock{LockConfig{}};
+Lock lock{[] {
+    LockConfig c;
+    c.reach = 20; // as far as Y pulls him
+    return c;
+}()};
 Pin pin;
+bool pullKey{};
 // The enemies his blows landed on lately, each with where his chest was: one
 // of them out of hit points is a knockout, and the player's.
 struct Struck {
@@ -834,7 +839,7 @@ Opened game_punch::update(float seconds, const Input& in, const Player& player, 
     enemies.clear();
     nearby.clear();
     const Vec3 chest = player.feet + Vec3{0, strike.config().chest, 0};
-    const float striking = std::max(strike.config().maxDistance, player.pullTo ? 60.f : in.pin || pin.target() ? Pin::reach : 0.f) + beyondReach;
+    const float striking = std::max(strike.config().maxDistance, player.pullTo ? 60.f : Pin::reach) + beyondReach;
     for (const auto& b : bots) {
         Vec3 feet{};
         // Nor a thug of a later wave, waiting unseen where he will appear,
@@ -942,6 +947,13 @@ Opened game_punch::update(float seconds, const Input& in, const Player& player, 
     auto strikeOpened = strike.open(seconds, fists, head, player.feet, strikeable, world, wish);
     if (!strikeOpened && lunge && pinned)
         strikeOpened = strike.launch(player.holds[1] ? 0 : 1, *pinned, head, player.feet, Pin::reach, world);
+    // Y: to the marked one, now.
+    const bool pulls = in.pull && !pullKey;
+    pullKey = in.pull;
+    if (!strikeOpened && pulls)
+        for (const auto& e : enemies)
+            if (e.id == wish.target)
+                strikeOpened = strike.launch(player.holds[1] ? 0 : 1, e, head, player.feet, Pin::reach, world);
     if (!strikeOpened && player.pullTo)
         for (const auto& e : enemies)
             if (e.id == player.pullTo)

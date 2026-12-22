@@ -212,6 +212,7 @@ std::optional<WebStrike::Opening> WebStrike::open(float seconds, const std::arra
     fistSpeed_ = best->speed;
     elapsed_ = sinceStep_ = waited_ = 0;
     destination_ = stop(feet, *best->target);
+    flightSpeed_ = config_.speed;
     duration_ = std::max(config_.minSeconds, length(destination_ - feet) / config_.speed);
     return Opening{hand_, target_, best->distance, best->held, best->called};
 }
@@ -232,7 +233,8 @@ std::optional<WebStrike::Opening> WebStrike::launch(int hand, const FightTarget&
     fistSpeed_ = config_.minSpeed;
     elapsed_ = sinceStep_ = waited_ = 0;
     destination_ = stop(feet, target);
-    duration_ = std::max(config_.minSeconds, length(destination_ - feet) / config_.speed);
+    flightSpeed_ = launchSpeed;
+    duration_ = std::max(config_.minSeconds, length(destination_ - feet) / flightSpeed_);
     return Opening{hand_, target_, distance, false, false};
 }
 bool Pin::update(float seconds, bool key, Vec3 head, Vec3 look, std::span<const FightTarget> enemies) {
@@ -315,7 +317,7 @@ WebStrike::Step WebStrike::step(float seconds, Vec3 feet, bool grounded, const F
     elapsed_ += dt;
     Step s;
     s.drive = true;
-    s.velocity = limited(to / time, config_.speed * 1.25f);
+    s.velocity = limited(to / time, flightSpeed_ * 1.25f);
     return s;
 }
 float speedOf(const PunchConfig& c, float strength) {

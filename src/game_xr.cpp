@@ -1232,6 +1232,10 @@ DWORD WINAPI run(void*) {
         game_grab::Data grabState;
         uint32_t grabPhases[2]{};
         bool lockKey{}, lockTakes{}, cuePinned{};
+        float pullAsk{}; // Y at an enemy, told the same way; and that this press was ours
+        bool pullTaken{}, pullKey{};
+        uint64_t yTarget{}; // the marked enemy at the latest sample, and where
+        Vec3 yPoint{};
         float pinAsk{}; // PIN: X was tapped, told the swing for a moment
         AutoDodge autoDodge;
         bool autoDodgeSaid{};
@@ -3088,6 +3092,10 @@ DWORD WINAPI run(void*) {
                             input.move = {};
                             input.jump = false;
                         }
+                        if (input.focused && pullAsk > 0) {
+                            input.asks |= 16384u;
+                            pullAsk -= std::clamp(frame.seconds, .001f, .1f);
+                        }
                         if (input.focused && pinAsk > 0) {
                             input.asks |= 8192u;
                             pinAsk -= std::clamp(frame.seconds, .001f, .1f);
@@ -3793,6 +3801,8 @@ DWORD WINAPI run(void*) {
                         // The mark over the thug the next punch would go to, with
                         // the arrow of the blow the flow calls. A new call ticks
                         // in both hands.
+                        yTarget = fighting && input.focused && finite(strikes.cuePoint) ? strikes.cueTarget : 0;
+                        yPoint = strikes.cuePoint;
                         if (fighting && input.focused && strikes.cueTarget && finite(strikes.cuePoint)) {
                             const bool locked = strikes.cueLocked != 0;
                             if (strikes.cueTarget != cueTarget || strikes.cueWay != cueWay || locked != cueLocked)
@@ -4475,9 +4485,34 @@ DWORD WINAPI run(void*) {
                             game_extras::use(home_spots::Spot::elevator);
                             message(3, 0, "Penthouse: off the balcony, back to the city");
                         }
+                        // Y at the marked enemy: his gun out of his hands, or, with none,
+                        // the player to him at once. The game's own web strike waited
+                        // for its wind-up.
+                        {
+                            const bool y = (origins.play() & buttonY) != 0;
+                            if (!y)
+                                pullTaken = false;
+                            else if (!pullKey && yTarget && immersive && swingFresh && !peter && !phone.open() &&
+                                     !gadgetWheel.open() && !calibrationInput && !homePress.taken() &&
+                                     !(named & game_pad::NamedPress::controlY) &&
+                                     length(yPoint - motion.headPose.position) > 2.2f) {
+                                pullTaken = true;
+                                runtime.haptic(0, .6f, .05f);
+                                runtime.haptic(1, .6f, .05f);
+                                if (game_extras::armed(yTarget)) {
+                                    const Vec3 to = motion.headPose.position - yPoint;
+                                    game_extras::disarm(yTarget, normalized(to) * 6 + Vec3{0, 3.5f, 0});
+                                    game_fp::note("y: his weapon");
+                                } else {
+                                    pullAsk = .07f;
+                                    game_fp::note("y: to him");
+                                }
+                            }
+                            pullKey = y;
+                        }
                         walk.interact = offerUse.update(
                             frame.seconds,
-                            (reaching || inFlight) && (origins.play() & buttonY) != 0 && !homePress.taken() &&
+                            (reaching || inFlight) && (origins.play() & buttonY) != 0 && !homePress.taken() && !pullTaken &&
                                 !(named & game_pad::NamedPress::controlY),
                             onOwnWall, pointed,
                             {offers.usesTaken, offers.usesDeclined, offers.best},
@@ -4930,6 +4965,8 @@ DWORD WINAPI run(void*) {
                             }
                         }
                         auto buttons = origins.filtered(frame, mapping);
+                        if (pullTaken)
+                            buttons.buttons &= ~static_cast<uint32_t>(buttonY);
                         // On the pad layer a grip pressed at a back pocket is the
                         // phone's draw, not the game's bumper.
                         if (mapping == game_pad::Mapping::pad)

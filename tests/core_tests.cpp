@@ -14905,7 +14905,7 @@ int main() {
         TestWorld open;open.anchor={0,60,40};WebStrike s;const FightTarget far{1,{0,0,-15},1.8f,.4f};
         const auto o=s.launch(1,far,head,{0,0,0},Pin::reach,open);check(o&&o->target==1&&s.phase()==WebStrike::Phase::Flying,"he does not fly");
         Vec3 feet{};bool landed=false;for(int i=0;i<200&&!landed;++i){const auto st=s.step(dt,feet,false,&far);feet+=st.velocity*dt;landed=st.landed;}
-        check(landed&&length(feet-far.feet)<1.8f,"he does not arrive");
+        check(landed&&length(feet-far.feet)<1.8f&&s.elapsed()<.5f,"he does not arrive, or slowly");
         WebStrike t;check(!t.launch(1,{1,{0,0,-40},1.8f,.4f},head,{0,0,0},Pin::reach,open),"from anywhere");
     });
     test("a brute: the web stays on him and moves nobody; a yank or the trigger takes the player to him, once", [] {
