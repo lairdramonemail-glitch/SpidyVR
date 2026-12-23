@@ -102,6 +102,11 @@ struct Tracked {
     // People of the crowd: held or falling, placed by Spidy (carry()), as they
     // were turned when the hand took them.
     bool carried{};
+    // How far below his feet's height above a floor he was taken (one who sits:
+    // his place is lower than a standing man's, and lifted to that in one step
+    // he shot into the sky, December 23); the last floor under him; how hard he
+    // came down.
+    float sunk{}, floor = -1e9f, fell{};
     // On his feet in a hand: since he was last staggered (grip()).
     float handStill = 1e3f;
     float facing[16]{};
@@ -385,6 +390,21 @@ GrabTarget described(const Candidate& c, Vec3 centre, Vec3 velocity) {
     out.heavy = brute(c) && !tendrilsOut.load(); // a tendril lifts him alone
     return out;
 }
+// What somebody has in his hand (a phone, a bag, a coffee; a thug's weapon): a
+// grip closed at that hand takes that and not his arm ("I should be able to
+// grab whatever it is they are holding", December 23). He lets go of it, and the
+// hand has it as soon as the watch knows it for a thing of its own.
+struct Asked {
+    uint64_t who{}, until{};
+};
+Asked asked[2];
+float squeezedBefore[2]{};
+int asking(Vec3 hand) {
+    for (int i = 0; i < 2; ++i)
+        if (GetTickCount64() < asked[i].until && length(hand - palms[i]) < .15f)
+            return i;
+    return -1;
+}
 class Targets final : public TargetQueries {
   public:
     std::optional<GrabTarget> pick(Vec3 origin, Vec3 direction, float distance, float cone) const override {
@@ -407,12 +427,19 @@ class Targets final : public TargetQueries {
     // HAND GRAB: the throwable or the enemy nearest the hand.
     std::optional<GrabTarget> touching(Vec3 hand, float reach) const override {
         const Candidate* best{};
+        // His things first: one he has just let go of is on its way.
+        const int asks = asking(hand);
+        const bool taking = reach <= core.config().handReach + .001f; // else only whether something is near
+        if (asks >= 0 && taking)
+            reach = .6f;
         Vec3 centre{};
         float nearestGap = reach;
         limbs::Touch part;
         for (const auto& c : candidates) {
             const auto s = shape(c);
             if ((!takes(c, brute(c)) && !byHand(c)) || !movable(c))
+                continue;
+            if (asks >= 0 && taking && s.core == TargetKind::Character)
                 continue;
             // One already moved is where its body is, not where its actor rests.
             const auto* t = track(c.record);
@@ -591,6 +618,30 @@ bool guard(const Tracked& t, Vec3& v, float dt, const WorldQueries& world) {
     if (height + v.y * dt < s.lift)
         v.y = (s.lift - height) / dt;
     return height <= s.lift + .05f;
+}
+// The same for one Spidy places himself (carry()): looked for from his chest up,
+// so that a floor his feet were pushed into is still found, and he comes out of
+// it no faster than he could climb.
+bool stand(Tracked& t, Vec3& v, float dt, const WorldQueries& world, bool& found) {
+    const auto s = shape(t.who);
+    const float lift = s.lift - t.sunk;
+    if (const float travel = length(v) * dt; travel > 1e-4f) {
+        const Vec3 direction = v / length(v);
+        if (const auto hit = safeRay(world, t.position, direction, travel + s.radius); hit && hit->fixed)
+            if (const Vec3 n = normalized(hit->normal); dot(v, n) < 0)
+                v -= n * dot(v, n);
+    }
+    constexpr float over = .55f;
+    const Vec3 from = t.position + Vec3{0, over, 0};
+    const auto ground = safeRay(world, from, {0, -1, 0}, over + s.lift + std::max(0.f, -v.y * dt) + .1f);
+    found = ground && ground->fixed;
+    if (!found)
+        return false;
+    t.floor = ground->point.y;
+    const float height = t.position.y - ground->point.y;
+    if (height + v.y * dt < lift)
+        v.y = std::min(std::max((lift - height) / dt, 0.f), 2.5f);
+    return height <= lift + .05f;
 }
 // A bot's mover: the web's velocity for its next steps, or let go.
 void steer(const Tracked& t, bool enabled, Vec3 velocity) {
@@ -1218,8 +1269,15 @@ void carry(Tracked& t, const TargetCommand* c, float dt, const WorldQueries& wor
             return;
         t.carried = true;
         t.velocity = {};
-        t.airborne = 0;
+        t.airborne = t.fell = t.sunk = 0;
+        t.floor = t.facing[13];
+        const Vec3 from = t.position + Vec3{0, .55f, 0};
+        if (const auto under = safeRay(world, from, {0, -1, 0}, lift + .65f); under && under->fixed)
+            t.sunk = std::clamp(lift - (t.position.y - under->point.y), 0.f, .8f);
     }
+    // Lifted, his feet are under him again.
+    if (c && !c->thrown && t.flying)
+        t.sunk = std::max(0.f, t.sunk - 1.5f * dt);
     Vec3 v = t.velocity;
     if (c && c->thrown)
         v = c->velocity;
@@ -1228,8 +1286,12 @@ void carry(Tracked& t, const TargetCommand* c, float dt, const WorldQueries& wor
     else
         v += gravity * dt;
     v = limited(finite(v) ? v : Vec3{}, maxDriveSpeed);
-    t.grounded = guard(t, v, dt, world);
+    const Vec3 meant = v;
+    bool found{};
+    t.grounded = stand(t, v, dt, world, found);
     const bool held = c && !c->thrown;
+    if (!held && !t.grounded)
+        t.fell = std::max(t.fell, -v.y);
     // Off his feet once he is lifted: his limbs hang (limbs::Hold::limp).
     t.flying = held && (c->lifts || !t.grounded);
     if (held) {
@@ -1245,14 +1307,26 @@ void carry(Tracked& t, const TargetCommand* c, float dt, const WorldQueries& wor
         }
     }
     t.position += v * dt;
+    // What brought him up out of a floor is no pace of his.
+    if (v.y > meant.y && v.y > 0)
+        v.y = std::max(meant.y, 0.f);
     t.velocity = v;
     t.seen = true;
+    // Under every floor there is: back on the last one he was over.
+    if (!held && !found && t.airborne > .8f && t.position.y - lift < t.floor - 2 &&
+        !safeRay(world, t.position, {0, -1, 0}, 60)) {
+        t.position.y = t.floor + lift;
+        t.velocity = {};
+        t.grounded = true;
+    }
     const Vec3 feet = t.position - Vec3{0, lift, 0};
     t.facing[12] = feet.x;
     t.facing[13] = feet.y;
     t.facing[14] = feet.z;
     const bool down = !held && ((t.grounded && length(Vec3{v.x, 0, v.z}) < landingSpeed) || t.airborne > 6);
-    native_bodies::hold(t.who.record, t.who.component, t.facing, leaseMs, down);
+    // Thrown or dropped, he lands as the street's people do who throw themselves
+    // down when Spidey comes down beside them (the player, December 23).
+    native_bodies::hold(t.who.record, t.who.component, t.facing, leaseMs, down, t.fell > 2.f);
     if (down) {
         t.carried = t.flying = false;
         t.free = -1;
@@ -1729,6 +1803,54 @@ void game_grab::allowTies(bool on) {
         tieReady = false;
     }
 }
+namespace {
+void askFor(unsigned i, float squeeze) {
+    const bool pressed = squeeze > .5f && squeezedBefore[i] <= .5f;
+    squeezedBefore[i] = std::isfinite(squeeze) ? squeeze : 0.f;
+    if (squeeze < .3f)
+        asked[i].until = 0;
+    if (!pressed || !palmsKnown[i] || core.grabs()[i].phase != GrabPhase::None)
+        return;
+    const Candidate* whose{};
+    float best = .2f;
+    Vec3 away{};
+    for (const auto& c : candidates) {
+        Vec3 at{};
+        const bool street = c.kind == Kind::pedestrian;
+        if ((!street && c.kind != Kind::bot) || !game_targets::position(c, at) || length(palms[i] - at) > 2.6f)
+            continue;
+        // The same one's again: he has nothing more, it is his arm.
+        if (asked[i].who == c.record)
+            continue;
+        Bones b;
+        if (!game_targets::live(base, c) || !bones(c, b))
+            continue;
+        for (unsigned arm = 0; arm < 2; ++arm) {
+            const auto& l = b.joints.limb[arm];
+            if (l.mid < 0 || l.end < 0)
+                continue;
+            const Vec3 wrist = b.at(l.end), way = normalized(wrist - b.at(l.mid));
+            // In his hand, past the wrist: a thug's weapon further out, so that
+            // his arm can still be taken.
+            const Vec3 held = wrist + way * (street ? .1f : .22f);
+            if (const float d = length(palms[i] - held); d < best && dot(palms[i] - wrist, way) > (street ? 0.f : .08f)) {
+                best = d;
+                whose = &c;
+                away = way;
+            }
+        }
+    }
+    if (!whose)
+        return;
+    asked[i] = {whose->record, GetTickCount64() + 700};
+    if (whose->kind == Kind::pedestrian)
+        native_bodies::dropProp(whose->component);
+    else if (limbCalls.disarm)
+        limbCalls.disarm(whose->record, away * .2f + Vec3{0, .8f, 0});
+    if (limbCalls.note)
+        limbCalls.note("hands: what he holds is asked for");
+}
+} // namespace
 Input game_grab::claim(float inputSeconds, const Input& in, const WorldQueries& world, const Body& player,
                        unsigned kept) {
     if (!offered)
@@ -1751,6 +1873,8 @@ Input game_grab::claim(float inputSeconds, const Input& in, const WorldQueries& 
         palmsKnown[i] = in.hands[i].palmKnown && finite(palms[i]);
         squeezes[i] = in.hands[i].tracked && std::isfinite(in.hands[i].trigger) ? in.hands[i].trigger : 0.f;
     }
+    for (unsigned i = 0; i < 2; ++i)
+        askFor(i, in.hands[i].grip);
     auto out = core.claim(inputSeconds, in, world, targets, player, kept);
     count(0);
     counted = core.events().size();

@@ -404,6 +404,7 @@ struct Person {
     uint64_t record{}, mover{}, entity{};
     alignas(16) float at[16]{};
     ULONGLONG until{};
+    bool hard{};         // he came down hard: he goes to the ground
     bool held{}, down{}; // down: set him on his feet there, and let go
 };
 std::array<Person, 4> people;
@@ -430,6 +431,50 @@ void heldMatrix(void* entity, const float* matrix, void* scale) {
         }
     }
     originalSetMatrix(entity, matrix, scale);
+}
+bool entry(uintptr_t rva, std::initializer_list<uint8_t> expected);
+// Somebody of the street does what his state for reactions does with a move of
+// that name, as the game asks for it (d92650: the state's parameters, its type,
+// and both to his state machine): down on the ground, arms over his head, and up
+// again after.
+constexpr uintptr_t reactParamsRva = 0xdcd590, reactTypeRva = 0xd8cde0, streetMachine = 0x7c5ae90;
+constexpr const char* diveMove = "Walk_ReactToSM_Landing_Group";
+void dive(uint64_t record) {
+    static int known{};
+    if (!known)
+        known = entry(reactParamsRva, {0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xd9, 0xe8, 0x12, 0xf8}) &&
+                        entry(reactTypeRva, {0x48, 0x83, 0xec, 0x28, 0x8b, 0x0d, 0xb6, 0xe3, 0x08, 0x07, 0x65, 0x48})
+                    ? 1
+                    : -1;
+    if (known < 0)
+        return;
+    using Find = uintptr_t (*)(uintptr_t, uintptr_t);
+    const auto machine = value<uint16_t>(record + 0x88)
+                             ? reinterpret_cast<Find>(base + 0x16799a0)(record + 0x80, base + streetMachine)
+                             : reinterpret_cast<Find>(base + 0x167ab40)(record + 0x58, base + streetMachine);
+    const auto to = machine ? pointer(machine + 0x78) : 0;
+    if (!to)
+        return;
+    alignas(16) uint8_t params[0x80]{};
+    reinterpret_cast<void* (*)(void*)>(base + reactParamsRva)(params);
+    uint32_t move = 0xEDB88320u;
+    for (const char* c = diveMove; *c; ++c) {
+        move ^= static_cast<uint8_t>(*c);
+        for (int i = 0; i < 8; ++i)
+            move = move >> 1 ^ (move & 1 ? 0xEDB88320u : 0u);
+    }
+    std::memcpy(params + 5, &move, 4);
+    uint16_t flags{};
+    std::memcpy(&flags, params + 0x11, 2);
+    flags = static_cast<uint16_t>((flags & 0xfffb) | 3);
+    std::memcpy(params + 0x11, &flags, 2);
+    const size_t bytes = params[4];
+    if (bytes < 0x20 || bytes > sizeof(params))
+        return;
+    const auto type = reinterpret_cast<uintptr_t (*)()>(base + reactTypeRva)();
+    *reinterpret_cast<uintptr_t*>(machine + 0x68) = type;
+    std::memcpy(reinterpret_cast<void*>(to), params, bytes);
+    *reinterpret_cast<uint8_t*>(machine + 0x81) = 1;
 }
 bool ownMover(const Person& p) {
     return p.mover && pointer(p.mover) == base + pedestrianMover && pointer(p.mover + 8) == p.record &&
@@ -463,9 +508,12 @@ void placePeople() {
         if (!p.held || !ownMover(p) || !liveActor(p.entity, handle))
             continue;
         __try {
-            if (p.down || time >= p.until)
+            if (p.down || time >= p.until) {
                 reinterpret_cast<void (*)(void*, const float*)>(base + pedestrianPlaceRva)(
                     reinterpret_cast<void*>(p.mover), p.at);
+                if (p.down && p.hard)
+                    dive(p.record);
+            }
             else
                 originalSetMatrix(reinterpret_cast<void*>(p.entity), p.at,
                                   reinterpret_cast<void*>(p.entity + 0x70));
@@ -965,7 +1013,8 @@ uint32_t native_bodies::stop() {
 bool native_bodies::holdsPeople() {
     return enabled && matrixHooked;
 }
-void native_bodies::hold(uint64_t record, uint64_t mover, const float (&matrix)[16], uint32_t leaseMs, bool down) {
+void native_bodies::hold(uint64_t record, uint64_t mover, const float (&matrix)[16], uint32_t leaseMs, bool down,
+                         bool hard) {
     if (!holdsPeople() || !record || !mover)
         return;
     const auto entity = pointer(record);
@@ -985,6 +1034,7 @@ void native_bodies::hold(uint64_t record, uint64_t mover, const float (&matrix)[
         slot->until = GetTickCount64() + leaseMs;
         slot->held = true;
         slot->down = down;
+        slot->hard = hard;
         uint32_t count{};
         for (const auto& p : people)
             count += p.held;

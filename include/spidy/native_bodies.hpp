@@ -66,7 +66,7 @@ bool drive(uint64_t actor, uint64_t component, const TargetCommand& command, uin
 // has him until the lease ends or `down` sets him on his feet there, to walk
 // on. `mover` is his PedestrianMover. Nothing without holdsPeople().
 bool holdsPeople();
-void hold(uint64_t record, uint64_t mover, const float (&matrix)[16], uint32_t leaseMs, bool down);
+void hold(uint64_t record, uint64_t mover, const float (&matrix)[16], uint32_t leaseMs, bool down, bool hard = false);
 // What he carries falls, by the game's own event.
 void dropProp(uint64_t mover);
 // No more web on this actor (a launch not yet applied still is): it flies on

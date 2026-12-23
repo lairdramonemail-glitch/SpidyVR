@@ -593,7 +593,7 @@ void stepWeapons() {
 // is seen, as far as the crowd's own code asks.
 constexpr uintptr_t drawnRva = 0x18a1890, crowdFrom = 0xd90000, crowdTo = 0xde0000, instances = 0x7a436e8,
                     instanceCount = 0x7a43704;
-constexpr float seenWithin = 15;
+constexpr float seenWithin = 25; // as far as one can be thrown and still be looked at
 template <class T> T value(uintptr_t at) {
     T out{};
     __try {
