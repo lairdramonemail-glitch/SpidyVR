@@ -444,6 +444,7 @@ bool readClip(const std::string& path, std::vector<Clip_>& to) {
     to.push_back(std::move(clip));
     return true;
 }
+char clipsFound[96]{}; // told as they are first called: in the rush of the start it was lost
 unsigned readFolder(const std::string& from, const std::string& keep, unsigned who) {
     WIN32_FIND_DATAA found{};
     const HANDLE look = FindFirstFileA((from + "\\*.wav").c_str(), &found);
@@ -513,10 +514,8 @@ void readVoices() {
         if (who < allies::count)
             ownVoice[who] = count[who] != 0;
     }
-    char line[96];
-    std::snprintf(line, sizeof(line), "allies: the player's own clips: Tobey %u, Andrew %u, together %u", count[0], count[1],
-                  count[2]);
-    game_fp::note(line);
+    std::snprintf(clipsFound, sizeof(clipsFound), "allies: the player's own clips: Tobey %u, Andrew %u, together %u", count[0],
+                  count[1], count[2]);
 }
 bool playOne(const std::vector<Clip_>& of, unsigned& last) {
     const auto now = GetTickCount64();
@@ -542,16 +541,12 @@ void say(unsigned who, unsigned line) {
                                                               : takeBye);
         return;
     }
-    HMODULE self{};
-    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                            reinterpret_cast<LPCWSTR>(&say), &self))
-        return;
-    const auto found = FindResourceW(self, MAKEINTRESOURCEW(100 * (who + 1) + line), MAKEINTRESOURCEW(10));
-    const auto loaded = found ? LoadResource(self, found) : nullptr;
-    const void* wave = loaded ? LockResource(loaded) : nullptr;
-    if (wave)
-        voice_pool::play(wave, SizeofResource(self, found));
-    talkMs = GetTickCount64();
+    // Without his clips he says nothing: never the made-up voices of before
+    // (the player, December 23: "Andrew and Tobey still have the old audio files").
+    static bool told_{};
+    if (!told_)
+        game_fp::note("allies: the player's clips for him are not there, he is silent");
+    told_ = true;
 }
 uintptr_t actorOf(uint32_t handle) {
     return handle ? at<uintptr_t(__fastcall*)(const uint32_t*)>(resolveRva)(&handle) : 0;
@@ -1358,6 +1353,10 @@ bool step(bool inGame, bool street) {
             say(wanted == 3 ? static_cast<unsigned>(now & 1) : wanted ? wanted - 1 : 0, fight1 + static_cast<unsigned>(now / 16 % 5));
             game_fp::note("allies: called to a takedown");
         }
+        if (wanted && clipsFound[0]) {
+            game_fp::note(clipsFound);
+            clipsFound[0] = 0;
+        }
         const bool waiting = std::any_of(comers.begin(), comers.end(), [](const Comer& c) { return !c.handle; });
         e.ring = !waiting ? 0.f : comers.front().street ? 11.f : 5.5f;
         e.aroundFight = waiting && comers.front().street;
@@ -1539,6 +1538,20 @@ template <class F> bool hook(uintptr_t rva, void* detour, F& original) {
 }
 } // namespace
 
+std::vector<uint8_t> game_allies::ownSound(const char* name) {
+    char game[MAX_PATH]{}, settings[MAX_PATH]{};
+    GetModuleFileNameA(nullptr, game, MAX_PATH);
+    std::string with = game;
+    with.resize(std::min(with.size(), with.find_last_of("\\/")));
+    const DWORD n = GetEnvironmentVariableA("APPDATA", settings, MAX_PATH);
+    const std::string kept = n && n < MAX_PATH ? std::string(settings) + "\\Spidy\\voices\\" : "";
+    std::vector<Clip_> found;
+    if (!readClip(with + "\\spidy_voices\\" + name, found) && !kept.empty())
+        readClip(kept + name, found);
+    const std::string line = std::string("sounds: the player's own ") + name + (found.empty() ? " is not there" : " is there");
+    game_fp::note(line.c_str());
+    return found.empty() ? std::vector<uint8_t>{} : std::vector<uint8_t>(found[0].wave.begin(), found[0].wave.end());
+}
 int game_allies::archived(const char* path, const char* what) {
     return archivedAs(assetId(path), 0, what);
 }

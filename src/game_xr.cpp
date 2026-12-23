@@ -2103,7 +2103,12 @@ DWORD WINAPI run(void*) {
                                 both(asked ? 1.f : .2f, .3f);
                                 message(3, 0, !asked ? "Miles: not now" : suitUp ? "Miles: suited up" : "Miles: himself again");
                             } else if (suitTakeover.start(on)) {
-                                static const auto comes = takeover::wave(true, blockWaveRate), goes = takeover::wave(false, blockWaveRate);
+                                // The player's own sound for it, else the one made here.
+                                static const auto sound = [](const char* name, bool coming) {
+                                    auto own = game_allies::ownSound(name);
+                                    return own.empty() ? takeover::wave(coming, blockWaveRate) : own;
+                                };
+                                static const auto comes = sound("transform_on.wav", true), goes = sound("transform_off.wav", false);
                                 voice_pool::play((on ? comes : goes).data(), (on ? comes : goes).size());
                                 both(1.f, .35f);
                             } else if (suitTakeover.view().on) {

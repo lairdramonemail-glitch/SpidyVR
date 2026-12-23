@@ -3,6 +3,7 @@
 #include "math.hpp"
 #include "powers.hpp"
 #include <cstdint>
+#include <vector>
 
 // The body of the other two Spider-Men (allies.hpp has their minds): the
 // game's own double of its hero (npc_spiderman_proxy.actor: his model and his
@@ -72,6 +73,9 @@ struct Seen {
     spidy::powers::Strand strands[spidy::powers::mostStrands];
 };
 Seen powersSeen();
+// A sound of the player's own (16-bit mono WAV, 44100 a second), from the
+// game's folder \spidy_voices; empty: none.
+std::vector<uint8_t> ownSound(const char* name);
 // Whether the game's archives hold this asset in this size (a mod's): 1, -1
 // for another, 0 not known yet. `what`: its name for the log.
 int archived(const char* path, const char* what);
