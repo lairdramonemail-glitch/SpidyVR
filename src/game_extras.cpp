@@ -73,14 +73,15 @@ constexpr const char* modSuits[] = {"spiderman_reza_definitive_symbiote", "spide
 constexpr const char* blackSuits[] = {"spiderman_reza_definitive_symbiote", "spidermanblack"};
 constexpr const char* civilianSuit = "spiderman_casual";
 // Miles with his mask off: the "Unmasked Miles over Resilient" mod, which puts
-// him, his face with him, in the Resilient suit's place. Known by its size.
+// him, his face with him, in the Resilient suit's place. Its model is as many
+// bytes as the game's own; its picture of the suit is not (349632 there).
 constexpr const char* bareMiles = "spiderman_resilient";
-constexpr uint64_t bareMilesModel = 0x9E7D73D9D9C5FCBFull;
-constexpr uint32_t bareMilesBytes = 8324868;
+constexpr uint64_t bareMilesPicture = 0x9E3556FD9F38E78Full;
+constexpr uint32_t bareMilesBytes = 22369728;
 bool bareMilesThere() {
     static std::atomic<int> known{};
     if (!known.load())
-        known = game_allies::archived(bareMilesModel, bareMilesBytes, "Unmasked Miles");
+        known = game_allies::archived(bareMilesPicture, bareMilesBytes, "Unmasked Miles");
     return known.load() > 0;
 }
 constexpr size_t pathSize = 120;

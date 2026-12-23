@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#include <string>
 #include <vector>
 #include <windows.h>
 #include <MinHook.h>
@@ -106,6 +107,28 @@ constexpr const char* moves[static_cast<size_t>(Clip::count)][3] = {
     {"Web_Swing_Jump_Mid_Long", "Web_Swing_Jump", "Air_Jump"},
     {"Air_ToTrick_Flip_Bck", "Trick_Flip_Bck", "Sprint_Jump"},
 };
+// The first one's own ways with some of them (the player, December 22: "use this
+// to fix tobey suit and animations", Raimi Resolute's traversal clips): the
+// moves of the game that those clips are in. Else as above.
+struct Own {
+    Clip clip;
+    const char* move;
+};
+constexpr Own tobeys[] = {{Clip::zip, "WebZip_ToHandPlant"}, {Clip::flip, "Handspring"}, {Clip::leapOut, "HandSpring_Flat_16m"}};
+// And the second one's (Expressive Swing Intros and Traversal V3, the same day).
+constexpr Own andrews[] = {{Clip::kickR, "Web_Swing_Kick_RH_B"},
+                           {Clip::twirlR, "Web_Swing_Intro_RH"},
+                           {Clip::twirlL, "Web_Swing_Intro_LH"},
+                           {Clip::flip, "Sprint_Jump"}};
+const char* moveOf(unsigned who, size_t clip, unsigned nth) {
+    const auto look = [&](const auto& own) -> const char* {
+        for (const auto& o : own)
+            if (static_cast<size_t>(o.clip) == clip)
+                return nth ? moves[clip][nth - 1] : o.move;
+        return moves[clip][nth];
+    };
+    return who == 0 ? look(tobeys) : look(andrews);
+}
 constexpr uint64_t assetId(const char* path) {
     constexpr uint64_t poly = 0xC96C5795D7870F42ull;
     uint64_t c = poly;
@@ -164,6 +187,7 @@ struct Double {
     uint32_t handle{}, played{};
     bool set{};               // his moves on the web are his
     unsigned dressed{};       // times he was put into his suit
+    bool face{};              // his mask is off, at home
     uint64_t lookMs{}, bornMs{}, toldMs{};
 };
 Double doubles[allies::count];
@@ -235,8 +259,8 @@ void trialPath(char (&path)[MAX_PATH + 40]) {
     std::snprintf(path, sizeof(path), "%s\\Spidy\\blast_trial.txt", n && n < MAX_PATH ? folder : ".");
 }
 uint32_t wanted{};
-bool leaving{}, tried[static_cast<size_t>(Clip::count)]{};
-int chosen[static_cast<size_t>(Clip::count)]{};
+bool leaving{}, tried[allies::count][static_cast<size_t>(Clip::count)]{};
+int chosen[allies::count][static_cast<size_t>(Clip::count)]{};
 uint64_t askedMs{}, talkMs{};
 uint32_t callsTold{};
 uint64_t backMs{};
@@ -303,7 +327,7 @@ uintptr_t entryOf(uintptr_t table, unsigned group, uint64_t id) {
     return low < end && value<uint64_t>(ids + low * 8) == id ? value<uintptr_t>(table + 0x20) + low * 12 : 0;
 }
 // Whether the archives hold this asset in this size, a mod's: 1, or -1 for
-// another; 0: not known yet.
+// another; 0: not known yet. bytes 0: any, as for one the game does not have.
 int archivedAs(uint64_t id, uint32_t bytes, const char* what) {
     __try {
         const auto table = archiveTable.load();
@@ -313,7 +337,7 @@ int archivedAs(uint64_t id, uint32_t bytes, const char* what) {
         uint32_t words[3]{};
         if (entry)
             std::memcpy(words, reinterpret_cast<const void*>(entry), sizeof(words));
-        const bool there = words[0] == bytes || words[1] == bytes || words[2] == bytes;
+        const bool there = bytes ? words[0] == bytes || words[1] == bytes || words[2] == bytes : entry != 0;
         char line[128];
         std::snprintf(line, sizeof(line), "mods: %s %s (%u %u %u)", what, there ? "installed" : "not installed", words[0],
                       words[1], words[2]);
@@ -330,8 +354,16 @@ int enhancedSuit() {
         known = archivedAs(enhancedMaterial, enhancedBytes, "Enhanced TASM 2 suit");
     return known;
 }
-const char* modelPath(unsigned i) {
-    return i == 1 && enhancedSuit() > 0 ? enhancedPath : modelPaths[i];
+// His own face (the "Suit - A" mod), at home, where the others see him.
+constexpr const char* barePath = "characters/hero/hero_andrew_g_static/hero_andrew_g_static.model";
+bool bareSuit() {
+    static std::atomic<int> known{};
+    if (!known.load())
+        known = archivedAs(assetId(barePath), 0, "Andrew without the mask");
+    return known.load() > 0;
+}
+const char* modelPath(unsigned i, bool face = false) {
+    return i == 1 && face && bareSuit() ? barePath : i == 1 && enhancedSuit() > 0 ? enhancedPath : modelPaths[i];
 }
 // Norman's entries say where Peter's things are, or their own again. In
 // memory alone. False: the table is not as it should be.
@@ -372,7 +404,125 @@ uintptr_t __fastcall archive(uintptr_t table, uint64_t id, int32_t kind, int32_t
 }
 // The lines: resources of this module, 100 on for the first, 200 for the second.
 enum Line : unsigned { join1, join2, fight1, fight2, fight3, fight4, fight5, praise, over, goodbye };
+// The player's own clips in place of those (December 22): voices/tobey and
+// voices/andrew beside the mod, or in Spidy's settings folder, where they are
+// kept for the next version. <kind>_<number>.wav, 44100 Hz mono of 16 bits;
+// voices/together: what the two say to each other. They are the player's, on
+// his computer alone, and in no build.
+enum Take : unsigned { takeJoin, takeFight, takePraise, takeOver, takeBye, takeIdle, takeKinds };
+constexpr const char* takeNames[] = {"join", "fight", "praise", "over", "bye", "idle"};
+struct Clip_ {
+    std::vector<unsigned char> wave;
+    uint64_t ms{};
+};
+std::vector<Clip_> takes[allies::count][takeKinds], together;
+bool ownVoice[allies::count]{};
+uint64_t clipEndMs{}, blowMs{}, chatMs{};
+bool readClip(const std::string& path, std::vector<Clip_>& to) {
+    const HANDLE file = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return false;
+    const DWORD size = GetFileSize(file, nullptr);
+    Clip_ clip;
+    DWORD got{};
+    if (size > 44 && size < 4'000'000) {
+        clip.wave.resize(size);
+        ReadFile(file, clip.wave.data(), size, &got, nullptr);
+    }
+    CloseHandle(file);
+    if (got != size || clip.wave.empty() || std::memcmp(clip.wave.data(), "RIFF", 4))
+        return false;
+    clip.ms = (size - 44) * 1000ull / 88200;
+    to.push_back(std::move(clip));
+    return true;
+}
+unsigned readFolder(const std::string& from, const std::string& keep, unsigned who) {
+    WIN32_FIND_DATAA found{};
+    const HANDLE look = FindFirstFileA((from + "\\*.wav").c_str(), &found);
+    if (look == INVALID_HANDLE_VALUE)
+        return 0;
+    unsigned n{};
+    if (!keep.empty())
+        CreateDirectoryA(keep.c_str(), nullptr);
+    do {
+        const std::string name = found.cFileName;
+        auto* to = who < allies::count ? nullptr : &together;
+        for (unsigned k = 0; who < allies::count && k < takeKinds; ++k)
+            if (name.rfind(std::string(takeNames[k]) + "_", 0) == 0)
+                to = &takes[who][k];
+        if (to && n < 200 && readClip(from + "\\" + name, *to)) {
+            ++n;
+            if (!keep.empty())
+                CopyFileA((from + "\\" + name).c_str(), (keep + "\\" + name).c_str(), FALSE);
+        }
+    } while (FindNextFileA(look, &found));
+    FindClose(look);
+    return n;
+}
+void readVoices() {
+    static bool done{};
+    if (done)
+        return;
+    done = true;
+    char at_[MAX_PATH]{}, settings[MAX_PATH]{};
+    HMODULE self{};
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&readVoices), &self);
+    GetModuleFileNameA(self, at_, MAX_PATH);
+    const DWORD n = GetEnvironmentVariableA("APPDATA", settings, MAX_PATH);
+    const std::string kept = n && n < MAX_PATH ? std::string(settings) + "\\Spidy\\voices" : "";
+    std::string beside = at_, own;
+    for (int up = 0; up < 5 && own.empty(); ++up) {
+        const auto cut = beside.find_last_of("\\/");
+        if (cut == std::string::npos)
+            break;
+        beside.resize(cut);
+        const DWORD is = GetFileAttributesA((beside + "\\voices").c_str());
+        if (is != INVALID_FILE_ATTRIBUTES && (is & FILE_ATTRIBUTE_DIRECTORY))
+            own = beside + "\\voices";
+    }
+    const bool here_ = !own.empty();
+    if (here_ && !kept.empty())
+        CreateDirectoryA(kept.c_str(), nullptr);
+    constexpr const char* folders[] = {"\\tobey", "\\andrew", "\\together"};
+    unsigned count[3]{};
+    for (unsigned who = 0; who < 3; ++who) {
+        if (here_)
+            count[who] = readFolder(own + folders[who], kept.empty() ? "" : kept + folders[who], who);
+        if (!count[who] && !kept.empty())
+            count[who] = readFolder(kept + folders[who], "", who);
+        if (who < allies::count)
+            ownVoice[who] = count[who] != 0;
+    }
+    char line[96];
+    std::snprintf(line, sizeof(line), "allies: the player's own clips: Tobey %u, Andrew %u, together %u", count[0], count[1],
+                  count[2]);
+    game_fp::note(line);
+}
+bool playOne(const std::vector<Clip_>& of, unsigned& last) {
+    const auto now = GetTickCount64();
+    if (of.empty() || now < clipEndMs)
+        return false;
+    unsigned at_ = static_cast<unsigned>(now * 2654435761u >> 13) % static_cast<unsigned>(of.size());
+    if (at_ == last)
+        at_ = (at_ + 1) % static_cast<unsigned>(of.size());
+    last = at_;
+    voice_pool::play(of[at_].wave.data(), of[at_].wave.size());
+    clipEndMs = now + of[at_].ms;
+    talkMs = clipEndMs;
+    return true;
+}
+bool sayOwn(unsigned who, Take what) {
+    static unsigned last[allies::count][takeKinds]{};
+    return playOne(takes[who][what], last[who][what]);
+}
 void say(unsigned who, unsigned line) {
+    if (who < allies::count && ownVoice[who]) {
+        sayOwn(who, line <= join2 ? takeJoin : line <= fight5 ? takeFight : line == praise ? takePraise
+                                           : line == over     ? takeOver
+                                                              : takeBye);
+        return;
+    }
     HMODULE self{};
     if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                             reinterpret_cast<LPCWSTR>(&say), &self))
@@ -406,8 +556,8 @@ uintptr_t assetOf(const char* path) {
         at<uintptr_t(__fastcall*)(uintptr_t, uint64_t)>(actorAssetRva)(base + actorAssets, assetId(path));
     return asset && value<uint8_t>(asset) == 4 && !at<bool(__fastcall*)(uintptr_t)>(pendingRva)(asset) ? asset : 0;
 }
-bool modelReady(unsigned i) {
-    return at<bool(__fastcall*)(uint64_t)>(modelReadyRva)(assetId(modelPath(i)));
+bool modelReady(unsigned i, bool face = false) {
+    return at<bool(__fastcall*)(uint64_t)>(modelReadyRva)(assetId(modelPath(i, face)));
 }
 void matrixOf(const allies::Pose& p, float ahead, float (&m)[16]) {
     const Vec3 up = normalized(p.up);
@@ -440,7 +590,7 @@ constexpr float gaitSpeeds[]{1.5f, 5.3f, 10.1f};
 void choose(uintptr_t anim, const char* key, const char* which) {
     at<bool(__fastcall*)(uintptr_t, uint32_t, uint32_t)>(setChoiceRva)(anim, nameHash(key), nameHash(which));
 }
-void play(uintptr_t anim, Clip clip) {
+void play(uintptr_t anim, Clip clip, unsigned who) {
     // He stands and walks upright (stand_idle), in a fight as well: never in
     // the crouch.
     if (clip == Clip::idle || clip == Clip::fidget || allies::strides(clip)) {
@@ -452,26 +602,26 @@ void play(uintptr_t anim, Clip clip) {
     else if (clip == Clip::idle || clip == Clip::fidget)
         choose(anim, "kSpeed", "kSpeedIdle");
     const auto c = static_cast<size_t>(clip);
-    if (c >= static_cast<size_t>(Clip::count))
+    if (who >= allies::count || c >= static_cast<size_t>(Clip::count))
         return;
-    for (; chosen[c] < 3; ++chosen[c]) {
+    for (; chosen[who][c] < 3; ++chosen[who][c]) {
         uint32_t made{};
         at<void*(__fastcall*)(uintptr_t, uint32_t*, uint32_t, uint32_t, float, void*)>(playRva)(
-            anim, &made, nameHash(moves[c][chosen[c]]), 0,
+            anim, &made, nameHash(moveOf(who, c, chosen[who][c])), 0,
             clip >= Clip::hit1 && clip <= Clip::finish6 ? .08f : clip >= Clip::swingL || allies::swings(clip) ? .28f : .16f,
             nullptr);
         const bool played = made && !(made & 0x80000000u);
-        if (!tried[c] || !played) {
-            tried[c] = true;
+        if (!tried[who][c] || !played) {
+            tried[who][c] = true;
             char line[128];
-            std::snprintf(line, sizeof(line), "allies: move %s %s (%08x)", moves[c][chosen[c]],
+            std::snprintf(line, sizeof(line), "allies: move %s %s (%08x)", moveOf(who, c, chosen[who][c]),
                           played ? "plays" : "is not his", made);
             game_fp::note(line);
         }
         if (played)
             return;
     }
-    chosen[c] = 0;
+    chosen[who][c] = 0;
 }
 // The suit on the floor and the rest, while he is home.
 void stepThings(uint64_t now) {
@@ -532,12 +682,23 @@ void talk(const allies::Exchange& e, uint64_t now) {
         std::snprintf(line, sizeof(line), "allies: blow %u, he had %.0f left", e.blows, e.left);
         game_fp::note(line);
     }
+    if (e.blows != blowsHeard || !wanted)
+        blowMs = now;
+    // Nothing going on: the two of them talk, or the one has something to say.
+    if (wanted && now - blowMs > 20000 && now > talkMs && now - talkMs > 20000 && now > chatMs) {
+        static unsigned last{};
+        const unsigned dice = static_cast<unsigned>(now * 2654435761u >> 16);
+        const bool both = wanted == 3 && dice % 4 != 0 && playOne(together, last);
+        if (!both)
+            sayOwn(wanted == 3 ? dice >> 4 & 1 : wanted - 1, takeIdle);
+        chatMs = now + 45000 + dice % 40000;
+    }
     const bool struck = e.blows != blowsHeard, ended = e.fightsOver != fightsHeard,
                finished = e.finishers != finishersHeard;
     finishersHeard = e.finishers;
     blowsHeard = e.blows;
     fightsHeard = e.fightsOver;
-    if (!wanted || !(struck || ended) || now - talkMs < (ended ? 2500u : finished ? 4500u : 8000u))
+    if (!wanted || !(struck || ended) || now < talkMs || now - talkMs < (ended ? 2500u : finished ? 4500u : 8000u))
         return;
     const unsigned dice = static_cast<unsigned>(now * 2654435761u >> 16);
     const unsigned who = wanted == 3 ? dice & 1 : wanted - 1;
@@ -915,6 +1076,8 @@ bool step(bool inGame, bool street) {
             ask(doublePath);
             for (unsigned i = 0; i < allies::count; ++i)
                 ask(modelPath(i)); // both at once: the second is there when he is called
+            if (home)
+                ask(modelPath(1, true));
         }
         game_allies::Web lines[game_allies::mostWebs];
         unsigned count{};
@@ -949,13 +1112,18 @@ bool step(bool inGame, bool street) {
             // Into his suit; and again when the double copies the hero's.
             if (now - d.lookMs > 400) {
                 d.lookMs = now;
-                if (modelOf(actor) != assetId(modelPath(i)) && d.dressed < 12 && modelReady(i)) {
-                    at<bool(__fastcall*)(uintptr_t, uint64_t)>(swapModelRva)(actor, assetId(modelPath(i)));
+                const bool face = home && modelReady(i, true);
+                if (d.face != face)
+                    d.dressed = 0;
+                d.face = face;
+                const auto his = assetId(modelPath(i, face));
+                if (modelOf(actor) != his && d.dressed < 12 && modelReady(i, face)) {
+                    at<bool(__fastcall*)(uintptr_t, uint64_t)>(swapModelRva)(actor, his);
                     ++d.dressed;
                     d.played = 0;
                     char line[96];
                     std::snprintf(line, sizeof(line), "allies: %s put on (%u), model %s", names[i], d.dressed,
-                                  modelOf(actor) == assetId(modelPath(i)) ? "his" : "not his");
+                                  modelOf(actor) == his ? "his" : "not his");
                     game_fp::note(line);
                 }
             }
@@ -969,7 +1137,7 @@ bool step(bool inGame, bool street) {
             }
             if (anim && d.played != pose.play) {
                 d.played = pose.play;
-                play(anim, pose.clip);
+                play(anim, pose.clip, i);
                 // Tricks at the pace of what time there is between two webs.
                 if (!allies::strides(pose.clip))
                     at<void(__fastcall*)(uintptr_t, float, uint32_t)>(setRateRva)(
@@ -1051,6 +1219,7 @@ int game_allies::archived(uint64_t id, uint32_t bytes, const char* what) {
 }
 void game_allies::install(uintptr_t gameBase) {
     base = gameBase;
+    readVoices();
     ready = originalGadget ? std::all_of(std::begin(checks) + 1, std::end(checks), same)
                            : std::all_of(std::begin(checks), std::end(checks), same);
     if (ready && !gadgetHooked)
