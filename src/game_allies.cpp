@@ -528,6 +528,7 @@ struct Turn {
     std::vector<unsigned> left; // those still to come
     unsigned last = ~0u;
 };
+Turn togetherTurn; // what the two say to each other, wherever they are
 bool playOne(const std::vector<Clip_>& of, Turn& turn) {
     const auto now = GetTickCount64();
     if (of.empty() || now < clipEndMs)
@@ -748,9 +749,8 @@ void talk(const allies::Exchange& e, uint64_t now) {
         blowMs = now;
     // Nothing going on: the two of them talk, or the one has something to say.
     if (wanted && now - blowMs > 20000 && now > talkMs && now - talkMs > 20000 && now > chatMs) {
-        static Turn last;
         const unsigned dice = static_cast<unsigned>(now * 2654435761u >> 16);
-        const bool both = wanted == 3 && dice % 4 != 0 && playOne(together, last);
+        const bool both = wanted == 3 && dice % 4 != 0 && playOne(together, togetherTurn);
         if (!both)
             sayOwn(wanted == 3 ? dice >> 4 & 1 : wanted - 1, takeIdle);
         chatMs = now + 30000 + dice % 30000;
@@ -1520,12 +1520,385 @@ void stepTendrils(uint64_t now) {
         native_body::tendrilByHand(i);
     }
 }
+// Company at home (home_guests.hpp): five who may be there, each an actor put
+// together of the game's own (its body and head, and the sets of moves of the
+// town's people beside its own), in the player's files since December 23.
+constexpr const char* guestNames[guests::most] = {"Tobey", "Andrew", "Miles", "Black Cat", "MJ"};
+constexpr const char* guestPaths[guests::most] = {"spidy/guest_spider.actor", "spidy/guest_spider.actor",
+                                                  "spidy/guest_miles.actor", "spidy/guest_cat.actor",
+                                                  "spidy/guest_mj.actor"};
+constexpr const char* propPaths[] = {nullptr, "characters/civilian/civ_att_phone_a.actor",
+                                     "objects/cinematics/coffee_cup_cine/coffee_cup_cine.actor",
+                                     "environment/props/manmade/eb_book_01/eb_book_01.actor"};
+// The game's names for what they do; the first that plays, from one by chance.
+constexpr const char* guestMoves[static_cast<size_t>(guests::Act::count)][5] = {
+    {"Idle", "Performance_Idle", "Idle_Fidget"},
+    {"Sit_Idle", "Sit_On_Bench", "Sit_Look_At_TV_01", "Sit_Look_At_TV_02"},
+    {"Sit_Idle_Cellphone_Onehand_Male", "Sit_to_Stand_Cellphone_Idle_Onehand_Male", "Sit_Idle"},
+    {"Sit_Drink_Coffee", "Sit_Idle"},
+    {"Sit_Read_In_Chair", "Sit_Idle"},
+    {"Sit_Idle_Converse_Left", "Sit_Idle"},
+    {"Sit_Idle_Converse_Right", "Sit_Idle"},
+    {"Idle_ByGlass", "Look_In_Window_A", "Look_In_WIndow_A", "Look_In_Window_B", "Idle"},
+    {"Phone_Picture_Loop", "Idle_texting", "Idle"},
+    {"Idle_texting", "Idle_Text", "Stand_Read_Text", "Idle"},
+    {"IdleCellPhone", "Talk_Cell_Phone", "Stand_Harrington_cell_idle", "Idle_texting", "Idle"},
+    {"Stand_Drink_Coffee", "Idle_drinkingCoffee", "Stand_DrinkingCoffee", "Idle"},
+    {"Stand_Converse_A", "Stand_Converse_B", "Stand_Converse_C", "Stand_Converse_D", "Idle"},
+    {"Idle_Wave", "Emote_Idle_Wave", "Idle_ReactToPeter", "Idle"},
+    {"Move", "Walk", "Idle"},
+    {"Strafe_Idle", "Idle"},
+    {"WAM_E1", "WAM_F1", "WAM_Intro_1"},
+    {"WAM_E2", "WAM_F2", "WAM_E1"},
+    {"WAM_E3", "WAM_F3", "WAM_E1"},
+    {"WAM_Dodge1", "Dodge_Near", "Accurate_Dodge"},
+    {"Hit_React_Twitch", "React_AttackBlocked", "React_TwitchIdle"},
+};
+// Those of which any will do as well as the first.
+constexpr bool guestVaries(guests::Act a) {
+    return a == guests::Act::sit || a == guests::Act::talk;
+}
+struct Body {
+    uint32_t handle{}, played{}, prop{};
+    guests::Prop held{};
+    unsigned dressed{}, hand{};
+    uint64_t bornMs{}, lookMs{}, actMs{}, toldMs{};
+    bool proven{}, dressedFor{}, holds{};
+    Vec3 off{}; // from the seat's middle to where his root goes
+    bool offKnown{};
+};
+Body bodies[guests::most];
+guests::Party party;
+uint64_t guestsMs{}, guestsAskMs{}, guestsIdleMs{};
+guests::Ask guestAsks[guests::askMost]{};
+uint32_t guestAskCount{}, guestAskNumber{}, guestsTold{}, guestTried{};
+bool guestSurveyTold{};
+// Each on trial till he has stood there a while: one who was out as the game
+// went down is left out from then on.
+char guestTrial[guests::most + 1] = "";
+void guestTrialPath(char (&path)[MAX_PATH + 40]) {
+    char folder[MAX_PATH]{};
+    const DWORD n = GetEnvironmentVariableA("APPDATA", folder, MAX_PATH);
+    std::snprintf(path, sizeof(path), "%s\\Spidy\\guest_trial_1.txt", n && n < MAX_PATH ? folder : ".");
+}
+void guestTrialKeep() {
+    char path[MAX_PATH + 40];
+    guestTrialPath(path);
+    if (std::FILE* f = std::fopen(path, "wb")) {
+        std::fwrite(guestTrial, 1, guests::most, f);
+        std::fclose(f);
+    }
+}
+void guestTrialRead() {
+    if (guestTrial[0])
+        return;
+    std::memset(guestTrial, '0', guests::most);
+    char path[MAX_PATH + 40], was[guests::most]{};
+    guestTrialPath(path);
+    if (std::FILE* f = std::fopen(path, "rb")) {
+        if (std::fread(was, 1, guests::most, f) == guests::most)
+            for (unsigned i = 0; i < guests::most; ++i)
+                if (was[i] >= '0' && was[i] <= '3')
+                    guestTrial[i] = was[i] == '1' ? '3' : was[i];
+        std::fclose(f);
+    }
+    for (unsigned i = 0; i < guests::most; ++i)
+        if (guestTrial[i] == '3') {
+            char line[112];
+            std::snprintf(line, sizeof(line), "guests: %s was coming in as the game went down once, left out", guestNames[i]);
+            game_fp::note(line);
+        }
+}
+void guestTrialSet(unsigned i, char to) {
+    if (guestTrial[i] != to && guestTrial[i] != '2') {
+        guestTrial[i] = to;
+        guestTrialKeep();
+    }
+}
+void dropProp(Body& b) {
+    if (b.prop && actorOf(b.prop))
+        at<void(__fastcall*)(uint32_t)>(removeRva)(b.prop);
+    b.prop = 0;
+    b.held = guests::Prop::none;
+}
+void dropGuest(unsigned i) {
+    auto& b = bodies[i];
+    dropProp(b);
+    if (b.handle) {
+        if (actorOf(b.handle))
+            at<void(__fastcall*)(uint32_t)>(removeRva)(b.handle);
+        guestTrialSet(i, '0'); // gone in good order
+    }
+    b = {};
+}
+void forgetGuests() { // they went with their level
+    for (unsigned i = 0; i < guests::most; ++i) {
+        if (bodies[i].handle && guestTrial[0])
+            guestTrialSet(i, '0');
+        bodies[i] = {};
+    }
+    party.end();
+    guestAskCount = 0;
+}
+// The question that is out, with every call until it is answered.
+void askForGuests(allies::Exchange& e) {
+    if (!guestAskCount) {
+        guestAskCount = party.ask(guestAsks);
+        guestAskNumber += guestAskCount != 0;
+    }
+    std::copy(std::begin(guestAsks), std::end(guestAsks), std::begin(e.asks));
+    e.askCount = guestAskCount;
+    e.askNumber = guestAskNumber;
+}
+const char* playGuest(uintptr_t anim, guests::Act act, unsigned dice, bool& first) {
+    const auto& names_ = guestMoves[static_cast<size_t>(act)];
+    unsigned n = 0;
+    while (n < std::size(names_) && names_[n])
+        ++n;
+    const bool walks = act == guests::Act::walk;
+    choose(anim, "kElevation", "kElevationStand");
+    choose(anim, "kAwareness", act == guests::Act::guard ? "kAwarenessEngaged" : "kAwarenessPassive");
+    choose(anim, "kSpeed", walks ? "kSpeedWalk" : "kSpeedIdle");
+    // The last of them is but what is left.
+    const unsigned from = guestVaries(act) && n > 1 ? dice % (n - (act == guests::Act::talk)) : 0;
+    for (unsigned k = 0; k < n; ++k) {
+        const char* name = names_[(from + k) % n];
+        uint32_t made{};
+        at<void*(__fastcall*)(uintptr_t, uint32_t*, uint32_t, uint32_t, float, void*)>(playRva)(
+            anim, &made, nameHash(name), 0, guests::sparring(act) ? .1f : .35f, nullptr);
+        if (made && !(made & 0x80000000u)) {
+            at<void(__fastcall*)(uintptr_t, float, uint32_t)>(setRateRva)(anim, walks ? .85f : 1.f, 0);
+            first = k == 0 || guestVaries(act) || (act == guests::Act::lookOut && k < 4) ||
+                    (guests::propOf(act) != guests::Prop::none && std::strcmp(name, "Idle") && std::strcmp(name, "Sit_Idle"));
+            return name;
+        }
+    }
+    first = false;
+    return nullptr;
+}
+// Where the joints of an actor's are now, if the pose jobs know them.
+bool jointsOf(uintptr_t actor, limbs::Joints& joints, uintptr_t& data) {
+    const auto instance = value<uintptr_t>(actor);
+    data = instance ? value<uintptr_t>(instance + 0xd8) : 0;
+    return data && native_body::limbJoints(data, &joints);
+}
+void stepGuests(const allies::Exchange& e, uint64_t now) {
+    const float dt = guestsMs && now > guestsMs ? std::min(.1f, static_cast<float>(now - guestsMs) * .001f) : 0.f;
+    guestsMs = now;
+    const bool there = home && finite(e.hero) && e.hero.y > 210 && e.hero.y < 235 && e.hero.x > 300 && e.hero.x < 390;
+    if (!home) {
+        if (party.on()) {
+            for (unsigned i = 0; i < guests::most; ++i)
+                dropGuest(i);
+            party.end();
+            guestAskCount = 0;
+        }
+        return;
+    }
+    // Those out with the player, or against him in training, are not in the
+    // house besides.
+    const uint32_t busy = wanted | training;
+    if (!party.on()) {
+        if (!there)
+            return;
+        guestTrialRead();
+        LARGE_INTEGER ticks{};
+        QueryPerformanceCounter(&ticks);
+        party.begin(static_cast<uint32_t>(ticks.QuadPart * 2654435761ull >> 9), busy);
+        guestAskCount = 0;
+        guestSurveyTold = false;
+        guestsIdleMs = now + 40000;
+        char line[128];
+        std::snprintf(line, sizeof(line), "guests:%s%s%s%s%s at home", party.invited() & 1 ? " Tobey" : "",
+                      party.invited() & 2 ? " Andrew" : "", party.invited() & 4 ? " Miles" : "",
+                      party.invited() & 8 ? " Black Cat" : "", party.invited() & 16 ? " MJ" : "");
+        game_fp::note(line);
+    }
+    if (guestAskCount && e.replyNumber == guestAskNumber) {
+        party.reply(e.replies, guestAskCount);
+        guestAskCount = 0;
+    }
+    if (party.surveyed() && !guestSurveyTold) {
+        guestSurveyTold = true;
+        char line[96];
+        std::snprintf(line, sizeof(line), "guests: the place is known, %u ways between its spots are open", party.edges());
+        game_fp::note(line);
+    }
+    const Vec3 feet = e.hero - Vec3{0, 1, 0};
+    const auto said = party.update(dt, feet, busy, training != 0);
+    // Tobey and Andrew say their own: a welcome, something to each other, and
+    // now and then what they say with nothing going on.
+    if (said.greets >= 0 && said.greets < static_cast<int>(allies::count))
+        sayOwn(static_cast<unsigned>(said.greets), takeJoin);
+    if (said.talks >= 0 && said.talks < 2 && said.to >= 0 && said.to < 2)
+        playOne(together, togetherTurn);
+    if (now > guestsIdleMs && !training) {
+        const unsigned who = static_cast<unsigned>(now >> 5) & 1;
+        const auto& g = party.guest[who];
+        guestsIdleMs = now + 45000 + (now * 2654435761u >> 16) % 50000;
+        if (g.here && !guests::sparring(g.act) && length(g.at - feet) < 9)
+            sayOwn(who, takeIdle);
+    }
+    const bool again = now - guestsAskMs > 1500;
+    if (again)
+        guestsAskMs = now;
+    for (unsigned i = 0; i < guests::most; ++i) {
+        auto& b = bodies[i];
+        const auto& g = party.guest[i];
+        if (!g.here || guestTrial[i] == '3') {
+            if (b.handle)
+                dropGuest(i);
+            continue;
+        }
+        auto actor = actorOf(b.handle);
+        allies::Pose pose;
+        pose.position = g.at;
+        pose.forward = g.look;
+        alignas(16) float m[16];
+        if (!actor) {
+            if (again) {
+                ask(guestPaths[i]);
+                if (i < allies::count) {
+                    ask(modelPath(i));
+                    ask(modelPath(i, true));
+                }
+                for (unsigned p = 1; p < std::size(propPaths); ++p)
+                    ask(propPaths[p]);
+            }
+            const auto asset = assetOf(guestPaths[i]);
+            if (!asset || (i < allies::count && !modelReady(i)))
+                continue;
+            b = {};
+            matrixOf(pose, 0, m);
+            guestTrialSet(i, '1');
+            b.handle = create(asset, m);
+            b.bornMs = now;
+            actor = actorOf(b.handle);
+            char line[128];
+            std::snprintf(line, sizeof(line), "guests: %s %s (%08x) at %.1f %.1f %.1f, model %016llx", guestNames[i],
+                          actor ? "is here" : "could not be made", b.handle, g.at.x, g.at.y, g.at.z,
+                          actor ? static_cast<unsigned long long>(modelOf(actor)) : 0ull);
+            game_fp::note(line);
+            if (!actor) {
+                guestTrial[i] = '3'; // not again this session
+                continue;
+            }
+        }
+        if (!b.proven && now - b.bornMs > 12000) {
+            b.proven = true;
+            guestTrialSet(i, '2');
+        }
+        if (i < allies::count && now - b.lookMs > 400) {
+            b.lookMs = now;
+            const bool face = modelReady(i, true);
+            if (face != b.dressedFor)
+                b.dressed = 0;
+            b.dressedFor = face;
+            const auto his = assetId(modelPath(i, face));
+            if (modelOf(actor) != his && b.dressed < 12 && modelReady(i, face)) {
+                at<bool(__fastcall*)(uintptr_t, uint64_t)>(swapModelRva)(actor, his);
+                ++b.dressed;
+                b.played = 0;
+            }
+        }
+        const auto anim = animOf(actor);
+        if (anim && b.played != g.play) {
+            b.played = g.play;
+            b.actMs = now;
+            b.offKnown = false;
+            const char* name = playGuest(anim, g.act, static_cast<unsigned>(now * 2654435761u >> 12), b.holds);
+            const uint32_t bit = 1u << static_cast<unsigned>(g.act);
+            if (guestsTold < 90 && (!name || !(guestTried & bit))) {
+                ++guestsTold;
+                guestTried |= bit;
+                char line[128];
+                std::snprintf(line, sizeof(line), "guests: %s does %u, %s", guestNames[i], static_cast<unsigned>(g.act),
+                              name ? name : "none of its moves is his");
+                game_fp::note(line);
+            }
+        }
+        limbs::Joints joints;
+        uintptr_t data{};
+        const bool known = jointsOf(actor, joints, data);
+        const auto jointAt = [&](int joint) { return value<Vec3>(data + static_cast<uintptr_t>(joint) * 64 + 48); };
+        matrixOf(pose, 0, m);
+        // His hips on the seat, wherever the move has them.
+        if (guests::seated(g.act)) {
+            if (known && joints.pelvis >= 0 && now - b.actMs > 450 && now - b.actMs < 4000) {
+                const Vec3 p = jointAt(joints.pelvis);
+                if (finite(p) && length(p) < 2.5f) {
+                    const auto place = limbs::Place::of(m);
+                    const Vec3 hips = place.x * p.x + place.y * p.y + place.z * p.z;
+                    Vec3 to{-hips.x, party.seatHigh(i) + .1f - hips.y, -hips.z};
+                    to.x = std::clamp(to.x, -1.2f, 1.2f);
+                    to.y = std::clamp(to.y, -.45f, .45f);
+                    to.z = std::clamp(to.z, -1.2f, 1.2f);
+                    b.off = b.offKnown ? b.off + (to - b.off) * std::min(1.f, dt * 4) : b.off + (to - b.off) * .3f;
+                    b.offKnown = length(to - b.off) < .05f || b.offKnown;
+                }
+            }
+        } else
+            b.off = b.off * std::max(0.f, 1 - dt * 5);
+        for (int k = 0; k < 3; ++k)
+            m[12 + k] += k == 0 ? b.off.x : k == 1 ? b.off.y : b.off.z;
+        if (const auto instance = value<uintptr_t>(actor))
+            at<void(__fastcall*)(uintptr_t, const float*, uintptr_t)>(setMatrixRva)(instance, m, instance + 0x70);
+        // What he holds: in the hand the move brings up.
+        const auto prop = b.holds && g.play == b.played ? guests::propOf(g.act) : guests::Prop::none;
+        if (b.held != prop && b.prop)
+            dropProp(b);
+        if (prop == guests::Prop::none || !known || now - b.actMs < 500)
+            continue;
+        const auto left = joints.limb[limbs::leftArm - 1].end, right = joints.limb[limbs::rightArm - 1].end;
+        if (left < 0 || right < 0)
+            continue;
+        if (!b.prop)
+            b.hand = jointAt(left).y > jointAt(right).y + .12f ? 0u : 1u;
+        const int joint = joints.hold[b.hand] >= 0 ? joints.hold[b.hand] : b.hand ? right : left;
+        const auto place = limbs::Place::of(m);
+        const auto row = [&](unsigned r) {
+            return normalized(place.x * value<float>(data + joint * 64ull + r * 16) +
+                              place.y * value<float>(data + joint * 64ull + r * 16 + 4) +
+                              place.z * value<float>(data + joint * 64ull + r * 16 + 8));
+        };
+        Vec3 x = row(0), y = row(1), z = row(2), where = place.toWorld(jointAt(joint));
+        if (!finite(x) || !finite(y) || !finite(z) || !finite(where) || length(where - place.at) > 3)
+            continue;
+        if (prop == guests::Prop::cup) { // nothing spilled
+            y = normalized(Vec3{0, 1, 0} + y * .15f);
+            z = normalized(cross(place.x, y));
+            x = cross(y, z);
+            where = where - y * .05f;
+        }
+        alignas(16) float held[16]{x.x, x.y, x.z, 0, y.x, y.y, y.z, 0, z.x, z.y, z.z, 0, where.x, where.y, where.z, 1};
+        auto thing = actorOf(b.prop);
+        if (!thing) {
+            const auto asset = assetOf(propPaths[static_cast<size_t>(prop)]);
+            if (!asset) {
+                if (again)
+                    ask(propPaths[static_cast<size_t>(prop)]);
+                continue;
+            }
+            b.prop = create(asset, held);
+            b.held = prop;
+            thing = actorOf(b.prop);
+            if (!thing) {
+                b.holds = false;
+                b.prop = 0;
+                continue;
+            }
+        }
+        if (const auto instance = value<uintptr_t>(thing))
+            at<void(__fastcall*)(uintptr_t, const float*, uintptr_t)>(setMatrixRva)(instance, held, instance + 0x70);
+    }
+}
 bool step(bool inGame, bool street) {
     __try {
         const auto now = GetTickCount64();
         if (!inGame) {
             // A loading screen: what was there goes with its level.
             forgetSides();
+            forgetGuests();
             laid.clear();
             for (unsigned i = 0; i < tendril_rig::most; ++i) {
                 tendrilHandle[i] = 0;
@@ -1588,6 +1961,7 @@ bool step(bool inGame, bool street) {
         for (unsigned i = 0; i < rival::most; ++i)
             if (!waiting && ((training >> i) & 1u) && !trainees[i].handle)
                 e.ring = 2.6f;
+        askForGuests(e);
         const auto minds = exchange.load();
         if (!minds || minds(&e) != 0)
             return true;
@@ -1600,6 +1974,7 @@ bool step(bool inGame, bool street) {
         stepTraining(e, now);
         stepBlast(e, now);
         stepTendrils(now);
+        stepGuests(e, now);
         preyNow = e.prey;
         preyWatched = e.watched != 0;
         AcquireSRWLockExclusive(&boutLock);
@@ -1797,6 +2172,9 @@ void game_allies::install(uintptr_t gameBase) {
 }
 void game_allies::uninstall() {
     ready = false;
+    if (guestTrial[0]) // closed in good order
+        for (unsigned i = 0; i < guests::most; ++i)
+            guestTrialSet(i, guestTrial[i] == '1' ? '0' : guestTrial[i]);
     if (petersThings.exchange(false))
         swapEntries(false);
     if (archiveHooked)

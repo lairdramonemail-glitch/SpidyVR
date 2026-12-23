@@ -22,6 +22,7 @@
 #include "spidy/home_decor.hpp"
 #include "spidy/auto_dodge.hpp"
 #include "spidy/home_spots.hpp"
+#include <set>
 #include "spidy/phone.hpp"
 #include "spidy/reel_haptics.hpp"
 #include "spidy/swing_haptics.hpp"
@@ -15417,6 +15418,52 @@ int main() {
         check(reached({0,1,0},{0,0,-1},9,.85f,m,4,hit,4)==2&&hit[0]==1&&hit[1]==0,"not those before him, the nearest first");
         check(reached({0,1,0},{0,0,-1},9,-1,m,4,hit,3)==3&&hit[0]==1,"not all round");check(reached({0,1,0},{0,0,-1},2,.85f,m,4,hit,4)==0,"too far");
         check(length(jagged({0,0,0},{0,0,-4},0,3))<1e-4f&&length(jagged({0,0,0},{0,0,-4},1,3)-Vec3{0,0,-4})<1e-3f&&length(jagged({0,0,0},{0,0,-4},.5f,3)-jagged({0,0,0},{0,0,-4},.5f,4))>1e-3f,"the bolt");
+    });
+    test("company in the penthouse: one to five by chance, doing things by chance, together too; none who is out with the player", [] {
+        using namespace guests;
+        // The apartment with no walls but one: a floor everywhere, at the height of each place.
+        const auto answer=[](Party& p,bool walls){Ask a[askMost];Reply r[askMost]{};const unsigned n=p.ask(a);if(!n)return;
+            for(unsigned i=0;i<n;++i){const Vec3 to=a[i].to-a[i].from;if(std::abs(to.x)+std::abs(to.z)<.01f){
+                    float y=floorY;if(n==1){for(const auto& s:spots)if(std::abs(s.at.x-a[i].from.x)+std::abs(s.at.z-a[i].from.z)<.01f)y=s.at.y+(s.kind==Kind::seat?.4f:0);}else y=a[i].from.y-1.2f;
+                    r[i]={{a[i].from.x,y,a[i].from.z},1};}
+                else if(walls)r[i]={a[i].from+to*.5f,1};}
+            p.reply(r,n);};
+        std::set<unsigned> counts;std::set<int> acts,pairs;unsigned bouts=0,greets=0,talks=0;
+        for(std::uint32_t seed=1;seed<=40;++seed){
+            Party p;p.begin(seed*7919u,0);check(p.on(),"nobody home");unsigned n=0;for(const auto& g:p.guest)n+=g.here;counts.insert(n);check(n>=1&&n<=5,"too many or none");
+            Vec3 was[most];std::uint32_t whowas=0;bool fought=false;
+            for(int f=0;f<60*240;++f){
+                answer(p,false);
+                const Vec3 hero=f/600%4==3?p.guest[f/2400%5].at+Vec3{1.5f,0,0}:Vec3{352,floorY,-1340};
+                const auto said=p.update(1/60.f,hero,0,false);greets+=said.greets>=0;talks+=said.talks>=0;
+                for(unsigned i=0;i<most;++i){const auto& g=p.guest[i];if(!g.here)continue;
+                    check(finite(g.at)&&finite(g.look)&&std::abs(length(g.look)-1)<.01f&&g.at.y>low-.2f&&g.at.y<floorY+.2f,"he is nowhere");
+                    if((whowas>>i)&1u)check(length(g.at-was[i])<.12f,"he jumped");
+                    was[i]=g.at;whowas|=1u<<i;acts.insert(static_cast<int>(g.act));
+                    if(guests::seated(g.act)){check(g.spot>=0&&spots[g.spot].kind==Kind::seat,"he sits on nothing");
+                        for(unsigned k=0;k<i;++k)check(!p.guest[k].here||!guests::seated(p.guest[k].act)||p.guest[k].spot!=g.spot,"two on one seat");}
+                    if(sparring(g.act)){fought=true;check(spidey(i),"she fights");}
+                }
+                if(f>60*30)for(unsigned i=0;i<most;++i)for(unsigned k=0;k<i;++k){const auto&a=p.guest[i],&b=p.guest[k];
+                    if(a.here&&b.here&&a.act!=Act::walk&&b.act!=Act::walk)check(length(a.at-b.at)>.45f,"two in one place");}
+            }
+            check(p.surveyed()&&p.edges()>40,"the place was not looked over");bouts+=fought;
+        }
+        check(counts.size()>=4,"always as many");check(acts.size()==static_cast<size_t>(Act::count),"something is never done");
+        check(bouts>3&&greets>20&&talks>40,"they have nothing to do with each other");
+        // One who is with the player, or his opponent, is not in the house; and goes at once.
+        for(std::uint32_t seed=1;seed<60;++seed){Party p;p.begin(seed*104729u,3);check(!p.guest[0].here&&!p.guest[1].here,"he is there twice");
+            for(int f=0;f<3000;++f){answer(p,false);p.update(1/60.f,{352,floorY,-1348},3,true);check(!p.guest[0].here&&!p.guest[1].here,"he came all the same");}}
+        for(std::uint32_t seed=1;seed<60;++seed){Party p;p.begin(seed*31337u,0);for(int f=0;f<6000;++f){answer(p,false);p.update(1/60.f,{352,floorY,-1348},0,false);}
+            p.update(1/60.f,{352,floorY,-1348},2,true);check(!p.guest[1].here,"he stayed");
+            for(int f=0;f<600;++f){p.update(1/60.f,{352,floorY,-1348},2,true);for(const auto& g:p.guest)check(f<200||!g.here||!sparring(g.act),"they spar through his training");}
+            const bool his=(p.invited()>>1)&1u;for(int f=0;f<60*40;++f)p.update(1/60.f,{352,floorY,-1340},0,false);check(p.guest[1].here==his,"he is not back");}
+        // Where no way is known nobody goes anywhere: they stay, and do things there.
+        {Party p;p.begin(5,0);Vec3 at[most];for(unsigned i=0;i<most;++i)at[i]=p.guest[i].at;
+            for(int f=0;f<60*200;++f){answer(p,true);p.update(1/60.f,{352,floorY,-1340},0,false);for(const auto& g:p.guest)check(g.act!=Act::walk,"through a wall");}
+            for(unsigned i=0;i<most;++i)check(!p.guest[i].here||length(p.guest[i].at-at[i])<1.2f,"he moved");}
+        // And at each spot there is a way to look.
+        for(const auto& s:spots){check(std::abs(length(s.look)-1)<.02f,"a look of no length");if(s.with>=0)check(spots[s.with].with==static_cast<int>(&s-spots),"beside it, but not back");}
     });
     test("the penthouse's places: one at a time, each within reach, and a Y at one is only that place's", [] {
         using namespace home_spots;

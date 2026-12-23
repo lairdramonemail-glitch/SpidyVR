@@ -2208,7 +2208,29 @@ void stepAllies(float dt, const WorldQueries& world) {
     const auto calls = allyData.calls;
     const auto callAt = allyData.callAt;
     const Vec3 heading = allyData.heading;
+    guests::Ask asks[guests::askMost];
+    std::copy(std::begin(allyData.asks), std::end(allyData.asks), std::begin(asks));
+    const auto askCount = allyData.askCount, askNumber = allyData.askNumber;
+    const bool answered = askNumber == allyData.replyNumber;
     ReleaseSRWLockShared(&allyLock);
+    // What the company at home would know of the place (home_guests.hpp).
+    if (askCount && !answered) {
+        guests::Reply replies[guests::askMost]{};
+        for (uint32_t i = 0; i < askCount; ++i) {
+            const Vec3 to = asks[i].to - asks[i].from;
+            const float reach = length(to);
+            if (!finite(to) || reach < .01f)
+                continue;
+            const auto met = asks[i].loose ? world.handRaycast(asks[i].from, to / reach, reach)
+                                           : world.cityRaycast(asks[i].from, to / reach, reach);
+            if (met)
+                replies[i] = {met->point, 1};
+        }
+        AcquireSRWLockExclusive(&allyLock);
+        std::copy(std::begin(replies), std::end(replies), std::begin(allyData.replies));
+        allyData.replyNumber = askNumber;
+        ReleaseSRWLockExclusive(&allyLock);
+    }
     if (!finite(heroBody.position))
         return;
     std::vector<allies::Enemy> enemies;
@@ -2913,6 +2935,9 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyAllies(void* inout) {
     allyData.delay = e->delay;
     allyData.pulls = e->pulls;
     slamsAsked = e->slams;
+    std::copy(std::begin(e->asks), std::end(e->asks), std::begin(allyData.asks));
+    allyData.askCount = std::min<uint32_t>(e->askCount, guests::askMost);
+    allyData.askNumber = e->askNumber;
     allyData.form = e->form;
     allyData.power = e->power;
     paceAt = GetTickCount64();

@@ -1,4 +1,5 @@
 #pragma once
+#include "home_guests.hpp"
 #include "powers.hpp"
 #include "swing.hpp"
 #include <algorithm>
@@ -151,6 +152,11 @@ struct Exchange {
     std::uint32_t balance = 1; // in: ENEMY BALANCE (balance.hpp)
     std::uint32_t slams{}; // in: how many times both fists came down
     float tendril[2]{}; // how far beyond each hand its tendril goes, m
+    // Company at home (home_guests.hpp): in, what is asked of the world's rays,
+    // and its number; out, the answer to the one of that number.
+    guests::Ask asks[guests::askMost]{};
+    guests::Reply replies[guests::askMost]{};
+    std::uint32_t askCount{}, askNumber{}, replyNumber{};
 };
 struct Enemy {
     std::uint64_t id{};
