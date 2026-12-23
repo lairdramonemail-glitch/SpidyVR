@@ -60,6 +60,10 @@ void pullUp();
 // Miles and the symbiote (powers.hpp): who he is and what the wheel has chosen,
 // and what of it is to be seen. Any thread.
 void powers(spidy::powers::Form form, spidy::powers::Power power);
+// How many of the mod's tendrils are to be out (tendril_rig::most at the most),
+// and the slam: both fists came down.
+void tendrils(unsigned count);
+void slam();
 struct Seen {
     float energy = 1, charge[2]{};
     bool cloaked{};

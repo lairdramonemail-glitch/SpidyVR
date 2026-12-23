@@ -67,6 +67,10 @@ native_webs::Bent requestBends[2]{};
 uint64_t requestDeadline{};
 native_webs::Status current{};
 std::array<std::atomic<uintptr_t>, 48> webParts{};
+// The black suit's web material (its id, 0 none), and whether the ropes have it.
+constexpr uintptr_t ropeMaterials = 0x7dd0;
+std::atomic<uint64_t> blackWeb{};
+std::atomic<bool> blackShown{};
 struct Owned {
     uint32_t handle{};
     int64_t attachedAt{};
@@ -267,6 +271,28 @@ void update(void* manager, float dt) {
     const auto target = reinterpret_cast<Target>(base + 0x67d7c0);
     const auto release = reinterpret_cast<Release>(base + 0x67b610);
     const auto get = reinterpret_cast<Get>(base + 0x67b7b0);
+    // The rope's two materials, by their ids (677b31: laid over each new rope's
+    // own): the player's black ones while he wears the black suit.
+    {
+        static uint64_t his[2]{};
+        static bool dark{};
+        uint64_t now[2]{};
+        if (read(mgr + ropeMaterials, now, sizeof(now)) && (!now[0] || now[0] >> 63) && (!now[1] || now[1] >> 63)) {
+            const auto id = blackWeb.load();
+            const auto find = reinterpret_cast<uintptr_t (*)(uintptr_t, uint64_t)>(base + 0x17534d0);
+            const bool want = id && find(base + 0x6058200, id);
+            if (want && now[0] != id) {
+                his[0] = now[0];
+                his[1] = now[1];
+                now[0] = now[1] = id;
+                std::memcpy(reinterpret_cast<void*>(mgr + ropeMaterials), now, sizeof(now));
+            } else if (!want && dark) {
+                std::memcpy(reinterpret_cast<void*>(mgr + ropeMaterials), his, sizeof(his));
+            }
+            dark = want;
+            blackShown = want;
+        }
+    }
     uint64_t created{}, released{}, failures{};
     uint32_t failed{}, count{}, drawn{}, builtMask{};
     Vec3 built[2]{};
@@ -818,6 +844,12 @@ void native_webs::submit(const Request& next, uint32_t leaseMs, const Bent* bend
     requestBends[1] = bends ? bends[1] : Bent{};
     requestDeadline = GetTickCount64() + leaseMs;
     ReleaseSRWLockExclusive(&requestLock);
+}
+void native_webs::black(uint64_t material) {
+    blackWeb = material;
+}
+bool native_webs::isBlack() {
+    return blackShown.load();
 }
 void native_webs::submitTies(const TieRope* ropes, uint32_t count, uint32_t leaseMs) {
     AcquireSRWLockExclusive(&requestLock);

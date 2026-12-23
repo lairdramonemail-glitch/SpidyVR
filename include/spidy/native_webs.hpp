@@ -126,6 +126,10 @@ constexpr unsigned maxTieRopes = 2;
 struct TieRope {
     Vec3 anchor{}, end{};
 };
+// The game's ropes in this material (its asset id; 0: their own), the player's
+// black webs; and whether they have it. Any thread.
+void black(uint64_t material);
+bool isBlack();
 void submitTies(const TieRope* ropes, uint32_t count, uint32_t leaseMs);
 // A bit per tie (in submitTies' order) the game draws now.
 uint32_t tiesDrawn();

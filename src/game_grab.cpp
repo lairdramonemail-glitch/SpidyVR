@@ -11,6 +11,7 @@
 #include "spidy/game_grab.hpp"
 #include "spidy/allies.hpp"
 #include "spidy/rival.hpp"
+#include "spidy/solid_hand.hpp"
 #include "spidy/limbs.hpp"
 #include "spidy/game_focus.hpp"
 #include "spidy/game_guard.hpp"
@@ -211,6 +212,7 @@ struct Rival {
 };
 Rival rivals[rival::most];
 std::atomic<bool> symbioteOn{}, tendrilsOut{}; // powers.hpp
+std::atomic<uint32_t> slamsAsked{};
 bool isRival(uint64_t record) {
     return record && (record == rivals[0].record || record == rivals[1].record);
 }
@@ -2647,7 +2649,14 @@ bool game_grab::powers(float dt, const Input& in, const bool (&free)[2], const W
     for (int i = 0; i < 2; ++i)
         trigger[i] = in.hands[i].tracked ? in.hands[i].trigger : 0.f;
     // With the tendrils out the triggers are the web shooters' as ever.
-    const auto fire = source.update(dt, power == Power::tendrils ? Power::webs : power, trigger, free);
+    auto fire = source.update(dt, power == Power::tendrils ? Power::webs : power, trigger, free);
+    // The black suit's slam: both fists brought down (powers::FistSlam).
+    static uint32_t slamsDone{};
+    if (const auto asked = slamsAsked.load(); asked != slamsDone) {
+        slamsDone = asked;
+        if (form == Form::symbiote)
+            fire.power = Power::slam;
+    }
     uint32_t burst{}, struckNow{};
     Vec3 burstAt{}, burstWay{};
     if (fire.hand >= 0) {
@@ -2890,6 +2899,7 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyAllies(void* inout) {
     allyData.fenced = e->fenced;
     allyData.delay = e->delay;
     allyData.pulls = e->pulls;
+    slamsAsked = e->slams;
     allyData.form = e->form;
     allyData.power = e->power;
     paceAt = GetTickCount64();
@@ -3352,6 +3362,31 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
                 native_bodies::damage(d);
             if (limbCalls.note)
                 limbCalls.note(shove.both ? "hands: he is shoved with both" : "hands: he is shoved");
+        }
+        // The world itself, and every loose thing in it (solid_hand.hpp).
+        {
+            static SolidHand solid[2];
+            static Vec3 heroBefore{};
+            static bool said{};
+            const Vec3 way = heroBody.position - heroBefore;
+            const bool calm = dt > 0 && length(way) < dt * 9 + .02f;
+            heroBefore = heroBody.position;
+            float beyond[2]{};
+            AcquireSRWLockShared(&allyLock);
+            beyond[0] = allyData.tendril[0];
+            beyond[1] = allyData.tendril[1];
+            ReleaseSRWLockShared(&allyLock);
+            for (unsigned i = 0; i < 2; ++i) {
+                const Vec3 out = solid[i].update(
+                    dt, calm && palmsKnown[i] && core.grabs()[i].phase == GrabPhase::None && beyond[i] < .02f, palms[i], tips[i] - palms[i],
+                    shoulder, way, [&](Vec3 from, Vec3 to, float span) { return world.handRaycast(from, to, span); });
+                if (length(out) > length(push[i]))
+                    push[i] = out;
+                if (length(out) > .02f && !said && limbCalls.note) {
+                    said = true;
+                    limbCalls.note("hands: stopped by a thing in the world");
+                }
+            }
         }
         // A hand that has something is drawn at the very place it took hold of,
         // wherever that is now ("it should still be at the exact point I grabbed

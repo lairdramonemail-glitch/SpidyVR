@@ -151,7 +151,9 @@ uint32_t queryOne(void* world, const void* nativeQuery, const Ray& ray, Hit& res
     if (!read(reinterpret_cast<uintptr_t>(nativeQuery), query, 0x30))
         return 2101;
     const auto info = get<uint32_t>(query, 0x14);
-    put(query, 0x14, (info & ~0x7ffu) | config.mask);
+    // A hand is asked about everything there is, of whatever kind (bits 12-19:
+    // the types it meets); handBody says what it stops at.
+    put(query, 0x14, handOnly ? info | 0x7ffu | 0xff000u : (info & ~0x7ffu) | config.mask);
     const float from[] = {ray.origin.x, ray.origin.y, ray.origin.z, 0};
     const auto displacement = ray.direction * ray.distance;
     const float delta[] = {displacement.x, displacement.y, displacement.z, 1};
@@ -195,6 +197,10 @@ uint32_t queryOne(void* world, const void* nativeQuery, const Ray& ray, Hit& res
             one.bodyId = get<uint32_t>(hit, 0x48);
             one.filter = get<uint32_t>(hit, 0x78);
             bodyMetadata(reinterpret_cast<uintptr_t>(world), one);
+            // Of what stands still, what a web or his own body meets: not the
+            // game's unseen fences for cameras and cars.
+            if (fixedSurface(one) && !meets({config.mask | 4u, (info >> 12 & 0xff) | 0xe7u}, one.filter))
+                continue;
             if (!handBody(reinterpret_cast<uintptr_t>(world), one))
                 continue;
         }
@@ -243,6 +249,9 @@ class Context final : public QueryContext {
     std::optional<RayHit> cityRaycast(Vec3 origin, Vec3 direction, float distance) const override {
         return castOne(origin, direction, distance, true, true);
     }
+    std::optional<RayHit> handRaycast(Vec3 origin, Vec3 direction, float distance) const override {
+        return castOne(origin, direction, distance, true, false, 8);
+    }
     bool exists(uint64_t id) const override {
         if (id > UINT32_MAX)
             return false;
@@ -280,7 +289,7 @@ class Context final : public QueryContext {
     }
 
   private:
-    std::optional<RayHit> castOne(Vec3 origin, Vec3 direction, float distance, bool body, bool city = false) const {
+    std::optional<RayHit> castOne(Vec3 origin, Vec3 direction, float distance, bool body, bool city = false, uint32_t tag = 0) const {
         if (distance >= 0 && distance < .01f)
             return {};
         if (!enabled || GetTickCount64() >= deadline) {
@@ -290,7 +299,7 @@ class Context final : public QueryContext {
         Command check;
         check.count = 1;
         check.serial = 1;
-        check.rays[0] = {origin, distance, direction, 0};
+        check.rays[0] = {origin, distance, direction, tag};
         // A ray the world does not take as asked is cut to what it takes, or
         // missed: counted, never the end of VR (usable()).
         if (!valid(check)) {
@@ -299,6 +308,7 @@ class Context final : public QueryContext {
             if (!ray)
                 return {};
             check.rays[0] = *ray;
+            check.rays[0].tag = tag;
         }
         Hit hit;
         if (const auto code = queryOne(world_, query_, check.rays[0], hit, body, city)) {

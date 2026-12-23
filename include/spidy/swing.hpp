@@ -49,6 +49,11 @@ class WorldQueries {
     virtual std::optional<RayHit> cityRaycast(Vec3 origin, Vec3 direction, float distance) const {
         return bodyRaycast(origin, direction, distance);
     }
+    // What a hand stops at: the city, and every thing with a body of its own
+    // that is nobody and in no hand (native_rays::setSolids).
+    virtual std::optional<RayHit> handRaycast(Vec3 origin, Vec3 direction, float distance) const {
+        return cityRaycast(origin, direction, distance);
+    }
     virtual bool exists(std::uint64_t surface) const = 0;
     // The vehicle a surface belongs to, standing or on its way; none for
     // buildings, people and loose things.

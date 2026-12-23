@@ -1,5 +1,6 @@
 #pragma once
 #include "guard_pose.hpp"
+#include "tendril_rig.hpp"
 #include "vertex.hpp"
 #include <algorithm>
 #include <array>
@@ -110,6 +111,22 @@ inline void ribbon(std::vector<Vertex>& out, const Vec3* p, const float* radius,
         have = true;
     }
 }
+// Down his arm: 0 the shoulder, 1 the fingertips; and the way it goes there.
+inline auto armOf(const Body& body, unsigned h) {
+    constexpr Vec3 up{0, 1, 0};
+    const float hand = h ? 1.f : -1.f;
+    const Vec3 neck = body.head.position - up * .2f - body.forward * .06f;
+    const Vec3 shoulder = neck + body.right * (hand * .18f) - up * .03f;
+    const Vec3 wrist = body.grip[h].position + body.grip[h].orientation.rotate({0, .02f, .09f});
+    const Vec3 fingers = body.grip[h].position + body.grip[h].orientation.rotate({0, -.03f, -.1f});
+    const Vec3 elbow = guard_pose::elbowFor(shoulder, wrist, .29f, .27f, up * -1.f + body.right * (hand * .35f) - body.forward * .2f);
+    return [=](float u, Vec3& way) {
+        const Vec3 a = u < .42f ? shoulder : u < .8f ? elbow : wrist, b = u < .42f ? elbow : u < .8f ? wrist : fingers;
+        const float w = u < .42f ? u / .42f : u < .8f ? (u - .42f) / .38f : (u - .8f) / .2f;
+        way = normalized(b - a);
+        return a + (b - a) * w;
+    };
+}
 } // namespace detail
 // The strands of this moment, for an eye there.
 inline void append(std::vector<Vertex>& out, const View& view, const Body& body, Vec3 eye) {
@@ -131,17 +148,7 @@ inline void append(std::vector<Vertex>& out, const View& view, const Body& body,
     for (unsigned h = 0; h < 2; ++h) {
         if (!body.tracked[h] || !finite(body.grip[h].position))
             continue;
-        const float hand = h ? 1.f : -1.f;
-        const Vec3 shoulder = neck + body.right * (hand * .18f) - up * .03f;
-        const Vec3 wrist = body.grip[h].position + body.grip[h].orientation.rotate({0, .02f, .09f});
-        const Vec3 fingers = body.grip[h].position + body.grip[h].orientation.rotate({0, -.03f, -.1f});
-        const Vec3 elbow = guard_pose::elbowFor(shoulder, wrist, .29f, .27f, up * -1.f + body.right * (hand * .35f) - body.forward * .2f);
-        const auto on = [&](float u, Vec3& way) {
-            const Vec3 a = u < .42f ? shoulder : u < .8f ? elbow : wrist, b = u < .42f ? elbow : u < .8f ? wrist : fingers;
-            const float w = u < .42f ? u / .42f : u < .8f ? (u - .42f) / .38f : (u - .8f) / .2f;
-            way = normalized(b - a);
-            return a + (b - a) * w;
-        };
+        const auto on = detail::armOf(body, h);
         constexpr int strands = 13;
         for (int s = 0; s < strands; ++s) {
             const float own = wave(s * 3.1f + h * 17.f);
@@ -207,6 +214,67 @@ inline void append(std::vector<Vertex>& out, const View& view, const Body& body,
             detail::ribbon(out, line.data(), radius.data(), steps, eye, t * 4 + s);
         }
     }
+}
+// The same with the player's own mod's tendrils (tendril_rig.hpp; December 23:
+// "you're using your assets, I wanted all the assets from the symbiote file"):
+// three wind down each arm, six climb his legs and his body. From `anchor`.
+inline void lay(tendril_rig::Sets& out, const View& view, const Body& body, Vec3 anchor) {
+    const float t = view.seconds;
+    constexpr Vec3 up{0, 1, 0};
+    const float reach = view.leaving ? view.grown * (1 - view.sunk) : view.grown;
+    const float thick = std::max(.001f, view.leaving ? 1.f : 1 - guard_pose::smooth01(view.sunk));
+    const Vec3 neck = body.head.position - up * .22f - body.forward * .06f;
+    const Vec3 ground = Vec3{neck.x, body.head.position.y - 1.55f, neck.z};
+    for (unsigned n = 0; n < tendril_rig::most * tendril_rig::legs; ++n) {
+        auto& line = out[n / tendril_rig::legs][n % tendril_rig::legs];
+        const float own = detail::wave(n * 3.1f + 2);
+        const bool arm = n < 6;
+        const unsigned h = n & 1;
+        const float tip = std::clamp(arm ? reach * 1.5f - .3f - .2f * own : reach * 1.6f - .3f * own, .02f, 1.f);
+        const bool held = arm && body.tracked[h] && finite(body.grip[h].position);
+        const auto on = detail::armOf(body, h);
+        const float turn = (n / 2 % 2 ? 1.f : -1.f);
+        for (unsigned k = 0; k < tendril_rig::points; ++k) {
+            const float u = tip * static_cast<float>(k) / (tendril_rig::points - 1);
+            if (arm) {
+                Vec3 way{0, -1, 0};
+                const Vec3 at = held ? on(u, way) : neck;
+                const Vec3 a = normalized(cross(way, std::abs(way.y) < .9f ? up : body.right)), b = cross(way, a);
+                const float angle = 6.2831853f * (static_cast<float>(n / 2) / 3 + turn * .85f * u) + .2f * std::sin(t * 5 + n);
+                const float round = .05f - .02f * std::min(u / .8f, 1.f) + .02f * std::sin(t * 9 + n) * (tip < 1 && k + 1 == tendril_rig::points ? 1.f : 0.f);
+                line.at[k] = at + (a * std::cos(angle) + b * std::sin(angle)) * round - anchor;
+            } else {
+                const float angle = 6.2831853f * ((n - 6 + .5f) / 6 + turn * .35f * u) + .1f * std::sin(t * 4 + n);
+                const float wide = u < .5f ? .1f + .06f * u : .13f + .05f * std::sin((u - .5f) * 6.28f);
+                const Vec3 leg = body.right * ((std::cos(angle) > 0 ? .1f : -.1f) * std::clamp((.5f - u) * 4, 0.f, 1.f));
+                line.at[k] = ground + (neck - ground) * u + leg + body.right * (std::cos(angle) * wide * 1.15f) +
+                             body.forward * (std::sin(angle) * wide * .85f) - anchor;
+            }
+        }
+        line.thick = (arm ? .4f : .6f) * thick * std::min(1.f, reach * 6);
+    }
+}
+// Out of the ground all round him and forward from there, and back: the slam.
+// `age`: seconds since the fists came down; false once it is over.
+constexpr float slamSeconds = .95f;
+inline bool slam(tendril_rig::Sets& out, float age, Vec3 feet, Vec3 anchor) {
+    if (!(age >= 0) || age > slamSeconds)
+        return false;
+    const float go = guard_pose::smooth01(age / .14f) * (1 - guard_pose::smooth01((age - .5f) / (slamSeconds - .5f)));
+    for (unsigned n = 0; n < tendril_rig::most * tendril_rig::legs; ++n) {
+        auto& line = out[n / tendril_rig::legs][n % tendril_rig::legs];
+        const float own = detail::wave(n * 5.3f + 1), angle = 6.2831853f * (n + .5f * own) / 12;
+        const Vec3 way{std::sin(angle), 0, std::cos(angle)};
+        const float span = 3.2f + 1.6f * own;
+        for (unsigned k = 0; k < tendril_rig::points; ++k) {
+            const float u = static_cast<float>(k) / (tendril_rig::points - 1);
+            line.at[k] = feet + way * (.45f + span * u * go) +
+                         Vec3{0, -.25f + (.25f + std::sin(3.14159265f * std::min(1.f, u * .9f + .1f)) * (.7f + .7f * own)) * go +
+                                     .06f * std::sin(age * 25 + n + u * 5) * go, 0} - anchor;
+        }
+        line.thick = std::max(.001f, go) * 1.1f;
+    }
+    return true;
 }
 // Its sound, 16-bit mono WAV: a low growl that swells, wet clicks thicker and
 // thicker, and a last gulp. Made here; nothing is loaded.

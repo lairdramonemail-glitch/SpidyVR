@@ -92,6 +92,7 @@
 #include <vector>
 #include "spidy/balance.hpp"
 #include "spidy/jolt.hpp"
+#include "spidy/solid_hand.hpp"
 #include "spidy/takeover.hpp"
 #include "spidy/tendril_rig.hpp"
 #ifdef _WIN32
@@ -15506,6 +15507,38 @@ int main() {
             check(asked==1&&!k.view().on&&t<6&&most>9000&&most<90000,"not once, or it never ends");
             const auto w=takeover::wave(on,44100);check(w.size()>44+2*44100&&w[0]=='R'&&w[8]=='W'&&w.size()%2==0,"no sound");}
         takeover::Takeover k;k.start(true);float t=0;for(;k.view().on&&t<20;t+=1.f/90)k.update(1.f/90,false);check(t<10,"a suit that never comes keeps him covered");
+    });
+    test("a solid hand: it stops at a wall and slides along it, never comes out behind a post, is not lifted onto a table from under it, and comes free", [] {
+        // The world: boxes, met from outside alone.
+        struct Box{Vec3 low,high;};std::vector<Box> all;
+        const auto ray=[&](Vec3 o,Vec3 d,float dist)->std::optional<RayHit>{std::optional<RayHit> best;float nearest=dist;
+            for(const auto& b:all){float in=-1e9f,out=1e9f;int axis=-1;const float O[3]{o.x,o.y,o.z},D[3]{d.x,d.y,d.z},L[3]{b.low.x,b.low.y,b.low.z},H[3]{b.high.x,b.high.y,b.high.z};bool miss=false;
+                for(int k=0;k<3;++k){if(std::abs(D[k])<1e-7f){if(O[k]<L[k]||O[k]>H[k])miss=true;continue;}float a=(L[k]-O[k])/D[k],c=(H[k]-O[k])/D[k];if(a>c)std::swap(a,c);if(a>in){in=a;axis=k;}out=std::min(out,c);}
+                if(miss||in>out||in<0||in>nearest||axis<0)continue;nearest=in;Vec3 n{};(axis==0?n.x:axis==1?n.y:n.z)=D[axis]>0?-1.f:1.f;best=RayHit{o+d*in,n,1,true};}
+            return best;};
+        const Vec3 root{0,1.4f,0},reach{0,0,-.1f};const float dt=1.f/90;
+        const auto go=[&](SolidHand& h,Vec3 from,Vec3 to,float seconds,auto&& each){for(float t=0;t<=seconds;t+=dt){const Vec3 p=from+(to-from)*(t/seconds);const Vec3 at=p+h.update(dt,true,p,reach,root,{},ray);check(finite(at),"no place");each(p,at);}};
+        {all={{{-5,-5,-1},{5,5,-.6f}}};SolidHand h; // a wall
+            go(h,{0,1.3f,-.3f},{0,1.3f,-.8f},.4f,[&](Vec3,Vec3 at){check(at.z-.1f>=-.605f,"fingers in the wall");});
+            Vec3 last{};go(h,{0,1.3f,-.8f},{.4f,1.3f,-.8f},.5f,[&](Vec3,Vec3 at){last=at;check(at.z-.1f>=-.605f,"into the wall along it");});check(last.x>.36f,"it does not slide");
+            go(h,{.4f,1.3f,-.8f},{.4f,1.3f,-.3f},.4f,[&](Vec3,Vec3 at){last=at;});check(std::abs(last.z+.3f)<.01f,"it stays at the wall");}
+        {all={{{-.05f,0,-.6f},{.05f,3,-.5f}}};SolidHand h; // a post, passed from the side
+            go(h,{-.4f,1.3f,-.45f},{.2f,1.3f,-.45f},.4f,[&](Vec3 p,Vec3 at){check(p.x>.13f||at.x<=-.05f||at.z<-.6f||at.z>-.4f,"through the post");});}
+        {all={{{-1,.95f,-1.2f},{1,1.f,-.3f}}};SolidHand h; // a table top, the hand up from under it
+            go(h,{0,.5f,-.2f},{0,.6f,-.5f},.4f,[](Vec3,Vec3){});go(h,{0,.6f,-.5f},{0,1.1f,-.5f},.3f,[&](Vec3,Vec3 at){check(at.y<=.955f,"through the table");});
+            Vec3 last{};go(h,{0,1.1f,-.5f},{0,1.45f,-.5f},.2f,[](Vec3,Vec3){});go(h,{0,1.45f,-.5f},{0,1.45f,-.5f},1,[&](Vec3,Vec3 at){last=at;});check(last.y>1.4f,"stuck under it for good");}
+        {all.clear();SolidHand h;go(h,{0,1,0},{0,1.2f,-.5f},.3f,[&](Vec3 p,Vec3 at){check(length(p-at)<1e-4f,"held in the open");});check(length(h.update(dt,false,{0,1,0},reach,root,{},ray))==0,"not let be");}
+    });
+    test("the black suit's own limbs: out as he stands, in on a web; both fists down slam once; its strands stay by him", [] {
+        const float dt=1.f/90;powers::TendrilsOut t;bool on{};for(int i=0;i<60;++i)on=t.update(dt,true,true,false);check(on,"not out");
+        for(int i=0;i<5;++i)on=t.update(dt,true,false,false);check(on,"gone at a step");for(int i=0;i<30;++i)on=t.update(dt,true,true,true);check(!on,"out on a web");check(!t.update(dt,false,true,false),"out without the suit");
+        const auto slam=[&](float seconds,bool closed,float top){powers::FistSlam f;int n=0;const bool tr[2]{true,true},fi[2]{closed,closed};for(float s=0;s<.4f;s+=dt){const Vec3 h[2]{{-.2f,top,-.3f},{.2f,top,-.3f}};n+=f.update(dt,true,h,tr,fi);}
+            for(float s=0;s<seconds+.3f;s+=dt){const float y=top-(top+.6f)*std::min(1.f,s/seconds);const Vec3 h[2]{{-.2f,y,-.35f},{.2f,y,-.35f}};n+=f.update(dt,true,h,tr,fi);}return n;};
+        check(slam(.2f,true,.1f)==1&&slam(1.4f,true,.1f)==0&&slam(.2f,false,.1f)==0&&slam(.2f,true,-.3f)==0,"slam by the wrong motion");
+        takeover::Body b;b.head.position={3,1.7f,2};b.forward={0,0,-1};b.right={1,0,0};b.tracked={true,true};b.grip[0].position={2.8f,1.3f,1.6f};b.grip[1].position={3.2f,1.3f,1.6f};
+        takeover::Takeover k;k.start(true);for(float s=0;s<6&&k.view().on;s+=dt){k.update(dt,true);if(!k.view().on)break;tendril_rig::Sets out;takeover::lay(out,k.view(),b,{3,.9f,2});
+            for(const auto& set:out)for(const auto& l:set){check(l.thick>0&&l.thick<1,"a strange thickness");for(const auto& p:l.at)check(finite(p)&&length(p)<1.6f,"a strand astray");}}
+        tendril_rig::Sets out;check(!takeover::slam(out,takeover::slamSeconds+.1f,{},{})&&takeover::slam(out,.3f,{0,0,0},{0,.9f,0}),"the slam's time");float reach=0;for(const auto& set:out)for(const auto& l:set){for(const auto& p:l.at)check(finite(p),"no place");reach=std::max(reach,length(l.at.back()));}check(reach>3&&reach<6,"it does not reach out");
     });
     test("jolt: a blow finds the part it lands on, and that part does what it should", [] {
         const Man man;const auto at=[&](int j){return guard_pose::at(man.rest.data(),j);};const auto& J=man.rig.joints;

@@ -798,9 +798,9 @@ void limbPoseJob(float* out, uintptr_t rigAt) {
 }
 // ---- the black suit's tendrils (tendril_rig.hpp)
 SRWLOCK tendrilLock = SRWLOCK_INIT;
-tendril_rig::Lines tendrilLine;
+tendril_rig::Sets tendrilLine;
 uint64_t tendrilLineAt{};
-std::atomic<uint64_t> tendrilRecord{}, tendrilPosedAt{};
+std::atomic<uint64_t> tendrilRecord[tendril_rig::most]{}, tendrilPosedAt[tendril_rig::most]{};
 uintptr_t tendrilRigAt{};
 std::shared_ptr<const tendril_rig::Rig> tendrilRig; // under tendrilLock
 bool layTendrils(float* out, const tendril_rig::Rig* rig, const tendril_rig::Lines* lines) {
@@ -811,11 +811,17 @@ bool layTendrils(float* out, const tendril_rig::Rig* rig, const tendril_rig::Lin
     }
 }
 void tendrilJob(float* out, uintptr_t rigAt, uintptr_t heroInstance) {
-    const auto who = tendrilRecord.load(std::memory_order_relaxed);
-    const uintptr_t entity = who ? pointer(who) : 0;
+    uintptr_t entity{};
+    unsigned which{};
+    for (; which < tendril_rig::most; ++which) {
+        const auto who = tendrilRecord[which].load(std::memory_order_relaxed);
+        entity = who ? pointer(who) : 0;
+        if (entity && pointer(entity + 0xd8) == reinterpret_cast<uintptr_t>(out))
+            break;
+    }
     float m[16]{}, his[16]{};
-    if (!entity || !rigAt || !heroInstance || pointer(entity + 0xd8) != reinterpret_cast<uintptr_t>(out) ||
-        !read(entity, m, sizeof(m)) || !read(heroInstance, his, sizeof(his)))
+    if (which >= tendril_rig::most || !rigAt || !heroInstance || !read(entity, m, sizeof(m)) ||
+        !read(heroInstance, his, sizeof(his)))
         return;
     AcquireSRWLockExclusive(&tendrilLock);
     if (rigAt != tendrilRigAt) {
@@ -833,7 +839,7 @@ void tendrilJob(float* out, uintptr_t rigAt, uintptr_t heroInstance) {
         }
         game_fp::note(all ? "tendrils: their skeleton is known" : "tendrils: not their skeleton");
     }
-    auto lines = tendrilLine;
+    auto lines = tendrilLine[which];
     const auto rig = tendrilRig;
     const bool fresh = GetTickCount64() - tendrilLineAt < 300;
     ReleaseSRWLockExclusive(&tendrilLock);
@@ -845,7 +851,7 @@ void tendrilJob(float* out, uintptr_t rigAt, uintptr_t heroInstance) {
         for (auto& p : line.at)
             p = place.toModel(hero + p);
     if (layTendrils(out, rig.get(), &lines))
-        tendrilPosedAt = GetTickCount64();
+        tendrilPosedAt[which] = GetTickCount64();
 }
 float writer(float* out, void* job) {
     const float moved = originalWriter(out, job);
@@ -862,7 +868,7 @@ float writer(float* out, void* job) {
     guardPoseJob(out, reinterpret_cast<uintptr_t>(job));
     // An enemy in the player's hand, or thrown from it.
     limbPoseJob(out, pointer(reinterpret_cast<uintptr_t>(job) + 0x28));
-    if (tendrilRecord.load(std::memory_order_relaxed))
+    if (tendrilRecord[0].load(std::memory_order_relaxed))
         tendrilJob(out, pointer(reinterpret_cast<uintptr_t>(job) + 0x28), instance);
     return moved;
 }
@@ -994,17 +1000,60 @@ void native_body::limbHolds(const limbs::Hold* holds, uint32_t count) {
     limbLive = live;
     ReleaseSRWLockExclusive(&limbLock);
 }
-void native_body::tendrilLines(const tendril_rig::Lines& lines) {
+void native_body::tendrilLines(const tendril_rig::Sets& lines) {
     AcquireSRWLockExclusive(&tendrilLock);
     tendrilLine = lines;
     tendrilLineAt = GetTickCount64();
     ReleaseSRWLockExclusive(&tendrilLock);
 }
-void native_body::tendrilActor(uint64_t who) {
-    tendrilRecord = who;
+void native_body::tendrilActor(unsigned which, uint64_t who) {
+    if (which < tendril_rig::most && tendrilRecord[which].exchange(who) != who)
+        tendrilPosedAt[which] = 0;
+}
+// No job of the game's poses it (nothing of its own moves it): its joints are
+// laid here, where the job would have left them.
+bool native_body::tendrilByHand(unsigned which) {
+    static std::shared_ptr<const tendril_rig::Rig> rest;
+    const auto who = which < tendril_rig::most ? tendrilRecord[which].load() : 0;
+    const auto hero = record.load();
+    if (!who || !hero || GetTickCount64() - tendrilPosedAt[which].load() < 200)
+        return false;
+    const auto entity = pointer(who), his = pointer(hero);
+    const auto out = entity ? pointer(entity + 0xd8) : 0;
+    float m[16]{}, h[16]{}, joints[30 * 16];
+    if (!out || !his || !read(entity, m, sizeof(m)) || !read(his, h, sizeof(h)) || !read(out, joints, sizeof(joints)))
+        return false;
+    if (!rest) {
+        for (const float v : joints)
+            if (!std::isfinite(v) || std::abs(v) > 100)
+                return false;
+        // Its own shape: each strand's joints apart, each axis whole.
+        const Vec3 a{joints[16 + 12], joints[16 + 13], joints[16 + 14]}, b{joints[32 + 12], joints[32 + 13], joints[32 + 14]};
+        if (length(b - a) < .005f || length(Vec3{joints[16], joints[17], joints[18]}) < .1f)
+            return false;
+        rest = std::make_shared<const tendril_rig::Rig>(tendril_rig::known(joints));
+        game_fp::note("tendrils: laid by hand, no job poses them");
+    }
+    AcquireSRWLockShared(&tendrilLock);
+    auto lines = tendrilLine[which];
+    const bool fresh = GetTickCount64() - tendrilLineAt < 300;
+    ReleaseSRWLockShared(&tendrilLock);
+    const auto place = limbs::Place::of(m);
+    if (!fresh || !place.ok())
+        return false;
+    for (auto& line : lines)
+        for (auto& p : line.at)
+            p = place.toModel(Vec3{h[12], h[13], h[14]} + p);
+    return layTendrils(reinterpret_cast<float*>(out), rest.get(), &lines);
+}
+namespace {
+std::atomic<bool> tendrilsThere{};
+}
+void native_body::tendrilsMod(bool there) {
+    tendrilsThere = there;
 }
 bool native_body::tendrilsSeen() {
-    return tendrilRecord.load() && GetTickCount64() - tendrilPosedAt.load() < 200;
+    return tendrilsThere.load();
 }
 void native_body::submit(const Command& next) {
     AcquireSRWLockExclusive(&commandLock);

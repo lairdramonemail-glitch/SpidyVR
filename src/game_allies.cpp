@@ -6,6 +6,7 @@
 #include "spidy/home_decor.hpp"
 #include "spidy/limbs.hpp"
 #include "spidy/native_body.hpp"
+#include "spidy/native_webs.hpp"
 #include "spidy/voice_pool.hpp"
 #include <algorithm>
 #include <atomic>
@@ -749,7 +750,9 @@ constexpr const char* standInPath = "actors/conduitactor/conduit_actor_miles_sta
 constexpr uintptr_t newGroupRva = 0x190d0c0, joinRva = 0x159f760, addPartRva = 0x159cb80, managerOfRva = 0x498210,
                     pairRva = 0x499670, targetsRva = 0x499260, againstRva = 0x4993c0, groupIsRva = 0x1d6c250,
                     startRva = 0x48dea0, limitRva = 0x499240, dropGroupRva = 0x159f850,
-                    managerType = 0x6cb1fd0, combatType = 0x6cb14c0, machineType = 0x6c6d2f0;
+                    managerType = 0x6cb1fd0, combatType = 0x6cb14c0,
+                    machineType = 0x7c5b710, // as 1dbd569 and 1d7299d look it up
+                    standParamsRva = 0x1defcf0, standClassRva = 0x300d40, hostType = 0x7bf03d0;
 constexpr Check fightChecks[] = {
     {newGroupRva, {0x40, 0x53, 0x55, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xec, 0x30, 0x48, 0x8b, 0xe9}},
     {joinRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xec, 0x20, 0x8b}},
@@ -856,28 +859,104 @@ void join(Side& s, uint32_t who, uintptr_t against) {
         game_fp::note("fight: the game refused the manager; they are without one");
     }
 }
-// For the log: what he is doing, by the game's name for it.
+// What he is doing, by the game's own name for it.
+void stateOf(uintptr_t machine, char (&of)[64]) {
+    std::snprintf(of, sizeof(of), "none");
+    const auto state = machine ? value<uintptr_t>(machine + 0x70) : 0; // as 20de270 has it
+    if (!state)
+        return;
+    // Its class, by the type information before its table.
+    const auto locator = value<uintptr_t>(value<uintptr_t>(state) - 8);
+    const auto text = reinterpret_cast<const char*>(base + value<uint32_t>(locator + 12) + 16);
+    std::snprintf(of, sizeof(of), "%.60s", text);
+}
 void tellState(uint32_t who, const char* name, unsigned after) {
     const auto actor = actorOf(who);
-    if (!actor || fightsKnown <= 0)
+    if (!actor)
         return;
-    const auto machine = partOf(actor, machineType);
-    const auto state = machine ? value<uintptr_t>(machine + 0x70) : 0; // as 20de270 has it
-    char of[64] = "none";
-    if (state) {
-        // Its class, by the type information before its table.
-        const auto locator = value<uintptr_t>(value<uintptr_t>(state) - 8);
-        const auto text = reinterpret_cast<const char*>(base + value<uint32_t>(locator + 12) + 16);
-        std::snprintf(of, sizeof(of), "%.60s", text);
-    }
-    char line[160];
-    std::snprintf(line, sizeof(line), "fight: %s after %u s: %s", name, after, of);
+    char of[64];
+    stateOf(partOf(actor, machineType), of);
+    const auto host = partOf(actor, hostType);
+    char line[200];
+    std::snprintf(line, sizeof(line), "fight: %s after %u s: %s, may do %08x", name, after, of, host ? value<uint32_t>(host + 0x54) : 0u);
     game_fp::note(line);
 }
 void tell(uint32_t who, const char* name, unsigned after) {
     __try {
         tellState(who, name, after);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        game_fp::note("fight: his state could not be read");
+    }
+}
+// He was made in a state of its own (BotStateInitial) in which nothing moves him
+// - the arms out, the player's "T pose" - and which whoever spawns him in the
+// game ends. So it is ended here as the game's own behaviours do it (353ac6,
+// 1d661c7): the machine is asked for BotStateStand. True: he is out of it.
+constexpr Check wakeChecks[] = {
+    {standParamsRva, {0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xd9, 0xe8, 0x22, 0xd9, 0x2e, 0x00, 0xc6, 0x43}},
+    {standClassRva, {0x48, 0x83, 0xec, 0x28, 0x8b, 0x0d, 0x56, 0xa4, 0xb1, 0x07, 0x65, 0x48, 0x8b, 0x04, 0x25, 0x58}},
+};
+bool wakeOne(uint32_t who, const char* name) {
+    static int known{};
+    if (!known)
+        known = std::all_of(std::begin(wakeChecks), std::end(wakeChecks), same) ? 1 : -1;
+    const auto actor = actorOf(who);
+    if (known < 0 || !actor)
+        return true;
+    const auto machine = partOf(actor, machineType);
+    char of[64], line[160];
+    stateOf(machine, of);
+    if (!machine || !std::strstr(of, "BotStateInitial"))
+        return std::strcmp(of, "none") != 0;
+    alignas(16) unsigned char params[0x200]{};
+    at<void*(__fastcall*)(void*)>(standParamsRva)(params);
+    const auto stand = at<uintptr_t(__fastcall*)()>(standClassRva)();
+    const auto request = value<uintptr_t>(value<uintptr_t>(machine) + 0x68);
+    reinterpret_cast<uintptr_t(__fastcall*)(uintptr_t, uintptr_t, void*)>(request)(machine, stand, params);
+    stateOf(machine, of);
+    std::snprintf(line, sizeof(line), "fight: %s is asked to stand, now %s", name, of);
+    game_fp::note(line);
+    return false;
+}
+bool wake(uint32_t who, const char* name) {
+    __try {
+        return wakeOne(who, name);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        game_fp::note("fight: the game would not have him stand");
+        return true;
+    }
+}
+struct Waking {
+    uint32_t who{};
+    uint64_t sinceMs{}, triedMs{};
+    unsigned tries{};
+    bool done{}, posed{};
+};
+std::vector<Waking> wakings;
+// Each of them, a moment after he is there; still in it after that, he is at
+// least given the moves of the two on the player's side to stand in.
+void rouse(uint32_t who, const char* name, uint64_t now) {
+    auto w = std::find_if(wakings.begin(), wakings.end(), [&](const Waking& x) { return x.who == who; });
+    if (w == wakings.end()) {
+        std::erase_if(wakings, [](const Waking& x) { return !actorOf(x.who); });
+        wakings.push_back({who, now, now});
+        return;
+    }
+    if (!w->done && now - w->triedMs > 600 && w->tries < 6) {
+        w->triedMs = now;
+        ++w->tries;
+        w->done = wake(who, name);
+    }
+    if (!w->done && !w->posed && now - w->sinceMs > 3500) {
+        w->posed = true;
+        const auto actor = actorOf(who);
+        if (const auto anim = actor ? animOf(actor) : 0) {
+            alignas(16) uintptr_t out[2]{};
+            at<void*(__fastcall*)(uintptr_t, void*, uint64_t, uint32_t, uint32_t)>(addSetRva)(anim + 0xf0, out,
+                                                                                               assetId(traversalPath), 0, 0);
+            play(anim, Clip::idle, 0);
+            game_fp::note("fight: he will not stand by himself, he is stood");
+        }
     }
 }
 void come(foes::Foe who, bool street, uint64_t now) {
@@ -937,6 +1016,7 @@ void stepFoes(const allies::Exchange& e, bool street, uint64_t now) {
         if (!actor)
             continue;
         join(foesSide, c.handle, heroNow);
+        rouse(c.handle, foes::names[k], now);
         if (c.told < 3 && now - c.sinceMs > (c.told == 0 ? 1500u : c.told == 1 ? 5000u : 15000u))
             tell(c.handle, foes::names[k], static_cast<unsigned>((now - c.sinceMs) / 1000)), ++c.told;
         const auto instance = value<uintptr_t>(actor);
@@ -1122,6 +1202,7 @@ void stepTraining(const allies::Exchange& e, uint64_t now) {
             continue;
         }
         join(rivalsSide, t.handle, heroNow);
+        rouse(t.handle, names[i], now);
         if (t.told < 3 && now - t.sinceMs > (t.told == 0 ? 1500u : t.told == 1 ? 5000u : 15000u))
             tell(t.handle, names[i], static_cast<unsigned>((now - t.sinceMs) / 1000)), ++t.told;
         if (now - t.lookMs > 300) {
@@ -1156,52 +1237,69 @@ void stepTraining(const allies::Exchange& e, uint64_t now) {
 // the hero, its joints laid by native_body along the lines the hands give.
 constexpr const char* tendrilPaths[2] = {"equipment/projectile/proj_holodecoy/tendrils.actor",
                                          "environment/props/manmade/rv_gbl_prop_ottos_lab_tech_ball_01/tendrils.model"};
-uint32_t tendrilHandle{};
-uint64_t tendrilOnMs{}, tendrilTryMs{};
+uint32_t tendrilHandle[tendril_rig::most]{};
+uint64_t tendrilTryMs{};
 unsigned tendrilMade{};
+std::atomic<uint32_t> tendrilsWanted{}, slamPresses{};
+// The player's black webs (his "Venom Webs"), under a name of their own.
+constexpr const char* blackWebPath = "spidy/venom_web.material";
 void stepTendrils(uint64_t now) {
-    static int there{}; // the mod's files are installed: 1, or not: -1
+    static int there{}, web{}; // the mod's files are installed: 1, or not: -1
+    static uint64_t askedAt{};
     if (!there)
         there = archivedAs(assetId(tendrilPaths[0]), 0, "the symbiote's own tendrils");
+    if (!web)
+        web = archivedAs(assetId(blackWebPath), 0, "the symbiote's own webs");
+    // Both kept at hand, so that neither is late.
+    const bool black = formNow.load() == static_cast<uint32_t>(powers::Form::symbiote);
+    if (now - askedAt > 4000) {
+        askedAt = now;
+        if (web > 0)
+            ask(blackWebPath);
+        if (there > 0)
+            ask(tendrilPaths[0]);
+    }
+    native_webs::black(black && web > 0 ? assetId(blackWebPath) : 0);
+    native_body::tendrilsMod(there > 0);
     if (there <= 0)
         return;
-    if (formNow.load() == static_cast<uint32_t>(powers::Form::symbiote) &&
-        powerNow.load() == static_cast<uint32_t>(powers::Power::tendrils))
-        tendrilOnMs = now;
-    const bool on = tendrilOnMs && now - tendrilOnMs < 500 && heroNow;
-    const auto actor = actorOf(tendrilHandle);
-    if (!on) {
-        native_body::tendrilActor(0);
-        if (actor)
-            at<void(__fastcall*)(uint32_t)>(removeRva)(tendrilHandle);
-        tendrilHandle = 0;
-        return;
-    }
-    const auto his = value<uintptr_t>(heroNow);
-    if (!his)
-        return;
+    const unsigned want = heroNow ? tendrilsWanted.load() : 0;
+    const auto his = heroNow ? value<uintptr_t>(heroNow) : 0;
     allies::Pose pose;
-    pose.position = value<Vec3>(his + 0x30);
+    if (his)
+        pose.position = value<Vec3>(his + 0x30);
     pose.forward = {0, 0, 1};
     alignas(16) float m[16];
     matrixOf(pose, 0, m);
-    if (!actor) {
-        tendrilHandle = 0;
-        native_body::tendrilActor(0);
-        if (now - tendrilTryMs < 250 || tendrilMade > 60)
-            return;
-        tendrilTryMs = now;
-        const auto asset = assetOf(tendrilPaths[0]);
-        if (!asset)
-            return ask(tendrilPaths[0]);
-        tendrilHandle = create(asset, m);
-        ++tendrilMade;
-        game_fp::note(tendrilHandle ? "tendrils: the mod's own are out" : "tendrils: the mod's own could not be made");
-        return;
+    for (unsigned i = 0; i < tendril_rig::most; ++i) {
+        auto& handle = tendrilHandle[i];
+        const auto actor = actorOf(handle);
+        if (i >= want || !his) {
+            native_body::tendrilActor(i, 0);
+            if (actor)
+                at<void(__fastcall*)(uint32_t)>(removeRva)(handle);
+            handle = 0;
+            continue;
+        }
+        if (!actor) {
+            handle = 0;
+            native_body::tendrilActor(i, 0);
+            if (now - tendrilTryMs < 30 || tendrilMade > 400)
+                continue;
+            tendrilTryMs = now;
+            const auto asset = assetOf(tendrilPaths[0]);
+            if (!asset)
+                continue;
+            handle = create(asset, m);
+            if (++tendrilMade < 8)
+                game_fp::note(handle ? "tendrils: the mod's own are out" : "tendrils: the mod's own could not be made");
+            continue;
+        }
+        if (const auto instance = value<uintptr_t>(actor))
+            at<void(__fastcall*)(uintptr_t, const float*, uintptr_t)>(setMatrixRva)(instance, m, instance + 0x70);
+        native_body::tendrilActor(i, actor);
+        native_body::tendrilByHand(i);
     }
-    if (const auto instance = value<uintptr_t>(actor))
-        at<void(__fastcall*)(uintptr_t, const float*, uintptr_t)>(setMatrixRva)(instance, m, instance + 0x70);
-    native_body::tendrilActor(actor);
 }
 bool step(bool inGame, bool street) {
     __try {
@@ -1209,8 +1307,10 @@ bool step(bool inGame, bool street) {
         if (!inGame) {
             // A loading screen: what was there goes with its level.
             forgetSides();
-            tendrilHandle = 0;
-            native_body::tendrilActor(0);
+            for (unsigned i = 0; i < tendril_rig::most; ++i) {
+                tendrilHandle[i] = 0;
+                native_body::tendrilActor(i, 0);
+            }
             comers.clear();
             fightOn = {};
             training = 0;
@@ -1246,6 +1346,7 @@ bool step(bool inGame, bool street) {
         e.delay = static_cast<float>(mirrorMs.load()) * .001f;
         e.fenced = home;
         e.pulls = pullPresses.load();
+        e.slams = slamPresses.load();
         e.form = formNow.load();
         e.power = powerNow.load();
         e.calls = calls.load();
@@ -1569,6 +1670,12 @@ game_allies::Seen game_allies::powersSeen() {
     const auto out = seenNow;
     ReleaseSRWLockShared(&boutLock);
     return out;
+}
+void game_allies::tendrils(unsigned count) {
+    tendrilsWanted = std::min(count, tendril_rig::most);
+}
+void game_allies::slam() {
+    slamPresses.fetch_add(1);
 }
 void game_allies::pullUp() {
     pullPresses.fetch_add(1);

@@ -24,10 +24,23 @@ struct Line {
     float thick = 1;
 };
 using Lines = std::array<Line, legs>;
+// As many of the mod's as are ever out at once: one for the hands, all of them
+// for the slam and while the suit takes him over.
+constexpr unsigned most = 3;
+using Sets = std::array<Lines, most>;
 struct Rig {
     std::array<std::array<int, joints>, legs> joint{};
     std::vector<float> rest;
 };
+// Where its joints are in the mod's model (30 of them, the first its body).
+inline Rig known(const float* rest) {
+    Rig r;
+    for (unsigned l = 0; l < legs; ++l)
+        for (unsigned k = 0; k < joints; ++k)
+            r.joint[l][k] = static_cast<int>(1 + l * joints + k);
+    r.rest.assign(rest, rest + 30 * 16);
+    return r;
+}
 // The least turn that takes one direction to another.
 inline Quat leastTurn(Vec3 a, Vec3 b) {
     const float d = dot(a, b);

@@ -1079,6 +1079,9 @@ void game_extras::visit(int venue) {
 spidy::powers::Form game_extras::form() {
     return blackOn.load() ? spidy::powers::Form::symbiote : static_cast<spidy::powers::Form>(formIs.load());
 }
+bool game_extras::bare() {
+    return bareNow.load();
+}
 bool game_extras::dressing() {
     return blackAsked.load() != 0 || changing.load();
 }

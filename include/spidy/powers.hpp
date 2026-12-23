@@ -18,24 +18,26 @@ enum class Form : std::uint32_t { spider, miles, symbiote };
 enum class Power : std::uint32_t { webs, fist, blast, chain, cloak, tendrils, slam, count };
 // The wheel's places, the webs at the top.
 constexpr Power milesWheel[] = {Power::webs, Power::fist, Power::blast, Power::chain, Power::cloak};
-constexpr Power symbioteWheel[] = {Power::webs, Power::tendrils, Power::slam};
+// The black suit has nothing on it: its tendrils and its slam are his own
+// limbs' (the player, December 23: "What if we don't make tendril a gadget",
+// "So does slam"), and the wheel has Spider-Man's gadgets.
 constexpr int placesOf(Form form) {
-    return form == Form::miles ? 5 : form == Form::symbiote ? 3 : 0;
+    return form == Form::miles ? 5 : 0;
 }
 // Spread round the wheel, so that each is a way of its own.
-constexpr int milesPlaces[] = {0, 2, 3, 5, 6}, symbiotePlaces[] = {0, 3, 5};
-constexpr int placeOf(Form form, int i) {
-    return form == Form::miles ? milesPlaces[i] : symbiotePlaces[i];
+constexpr int milesPlaces[] = {0, 2, 3, 5, 6};
+constexpr int placeOf(Form, int i) {
+    return milesPlaces[i];
 }
 constexpr Power chosen(Form form, int place) {
     for (int i = 0; i < placesOf(form); ++i)
         if (placeOf(form, i) == place)
-            return form == Form::miles ? milesWheel[i] : symbioteWheel[i];
+            return milesWheel[i];
     return Power::webs;
 }
 constexpr int placeOf(Form form, Power power) {
     for (int i = 0; i < placesOf(form); ++i)
-        if ((form == Form::miles ? milesWheel[i] : symbioteWheel[i]) == power)
+        if (milesWheel[i] == power)
             return placeOf(form, i);
     return 0;
 }
@@ -243,6 +245,55 @@ inline Vec3 tendrilBeyond(Vec3 arm, float out) {
         return {};
     return way * (std::clamp((d - tendrilFrom) * tendrilTimes, 0.f, tendrilMost) * std::clamp(out, 0.f, 1.f) / d);
 }
+// They are out while he stands on something and has no web, and in while he
+// swings: neither for one step.
+class TendrilsOut {
+  public:
+    bool update(float dt, bool suit, bool stands, bool webs) {
+        dt = std::isfinite(dt) ? std::clamp(dt, 0.f, .1f) : 0.f;
+        const bool want = suit && stands && !webs;
+        since_ = want == out_ ? 0.f : since_ + dt;
+        if (!suit || since_ > (want ? .3f : .15f)) {
+            out_ = want;
+            since_ = 0;
+        }
+        return out_;
+    }
+
+  private:
+    bool out_{};
+    float since_{};
+};
+// The slam: both fists up at his head, then both down hard together.
+// Hands from the head, metres, in his own space.
+class FistSlam {
+  public:
+    static constexpr float raised = -.12f, drop = .38f, within = .45f, again = .8f;
+    bool update(float dt, bool suit, const Vec3 (&hands)[2], const bool (&tracked)[2], const bool (&fists)[2]) {
+        dt = std::isfinite(dt) ? std::clamp(dt, 0.f, .1f) : 0.f;
+        rest_ = std::max(0.f, rest_ - dt);
+        if (!suit || !tracked[0] || !tracked[1] || !fists[0] || !fists[1] || !finite(hands[0]) || !finite(hands[1]) ||
+            std::abs(hands[0].y - hands[1].y) > .3f) {
+            up_ = 1e3f;
+            return false;
+        }
+        const float y = std::max(hands[0].y, hands[1].y), low = std::min(hands[0].y, hands[1].y);
+        if (low > raised) {
+            up_ = 0;
+            from_ = low;
+            return false;
+        }
+        up_ += dt;
+        if (up_ > within || rest_ > 0 || from_ - y < drop)
+            return false;
+        up_ = 1e3f;
+        rest_ = again;
+        return true;
+    }
+
+  private:
+    float up_ = 1e3f, from_{}, rest_{};
+};
 // A point of one from its root at the back to its tip: out to the side and up
 // first, then along the arm, and never quite still.
 inline Vec3 tendrilAt(Vec3 root, Vec3 tip, Vec3 side, float u, float seconds, float own) {
