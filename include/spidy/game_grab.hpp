@@ -115,6 +115,9 @@ bool takeKnock(Vec3& velocity);
 bool fenced();
 bool training();
 void knocked(uint32_t phase, float impact, bool recovered);
+// Where the symbiote sends Spider-Man's body while the player is out of it and
+// he is attacked (ride.hpp). False: he is left standing.
+bool alone(Vec3& velocity);
 // He is head down on a web or a ceiling: whom he looks at below, unseen, he
 // can pull up to it. Each input sample.
 // Miles's lightning and the symbiote (powers.hpp): each input sample, with the

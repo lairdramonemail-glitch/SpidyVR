@@ -1285,7 +1285,9 @@ DWORD WINAPI run(void*) {
         GameMotionFrame hisMotion;
         XrFrame rideFrame, rideHeld;
         Vec3 rideLook{0, 0, -1}, rideWalk{};
-        uint32_t rideHurt{};
+        uint32_t rideHurt{}, rideStruck{}, rideDefends{}, rideCalls{};
+        bool rideCallKey{};
+        bool rideHostile{};
         float rideCue{};
         bool chargedWas[2]{};
         bool knockKey{}, knockAsk{}, preyBefore{};
@@ -2124,8 +2126,31 @@ DWORD WINAPI run(void*) {
                                 }
                             }
                         }
+                        // X and A in his body: the finisher, as the other two's.
+                        {
+                            const bool xa = rider.in() && can && (frame.buttons & buttonX) && (frame.jump || (frame.buttons & buttonA)) &&
+                                            !(frame.buttons & buttonY);
+                            if (xa && !rideCallKey) {
+                                ++rideCalls;
+                                both(rideNow.defends ? .8f : .2f, .08f);
+                            }
+                            rideCallKey = xa;
+                            wish.finishes = rideCalls;
+                            wish.eyes = hisMotion.active ? hisMotion.headPose.position : rideNow.feet + Vec3{0, 1.6f, 0};
+                            wish.look = hisMotion.active ? hisMotion.headPose.orientation.rotate({0, 0, -1}) : rideLook;
+                        }
                         rideNow = game_allies::ridden(wish);
                         if (rider.in()) {
+                            if (rideNow.struck != rideStruck) {
+                                rideStruck = rideNow.struck;
+                                both(.7f, .08f);
+                            }
+                            if (rideNow.hostile && !rideHostile)
+                                message(3, 0, "Takeover: they know, and they are on you");
+                            rideHostile = rideNow.hostile != 0;
+                            if (rideNow.defends && !rideDefends)
+                                message(3, 0, "The symbiote defends Spider-Man");
+                            rideDefends = rideNow.defends;
                             if (rideNow.hurt != rideHurt) {
                                 rideHurt = rideNow.hurt;
                                 both(1.f, .18f);
@@ -2145,7 +2170,8 @@ DWORD WINAPI run(void*) {
                                 hisRig.reset();
                                 hisMotion = {};
                                 rideWalk = {};
-                                rideHurt = 0;
+                                rideHurt = rideStruck = rideDefends = 0;
+                                rideHostile = false;
                                 const Vec3 look = motion.headPose.orientation.rotate({0, 0, -1});
                                 rideLook = std::hypot(look.x, look.z) > .1f ? normalized(Vec3{look.x, 0, look.z}) : Vec3{0, 0, -1};
                                 darkFlash = 1;

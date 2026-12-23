@@ -162,6 +162,9 @@ struct Exchange {
     // body he is in does; out, whom he could take, and how that one is.
     ride::Wish ride{};
     ride::Seen ridden{};
+    // Out: what the symbiote does with Spider-Man's body, while he is attacked.
+    Pose alone{};
+    std::uint32_t aloneOn{};
 };
 struct Enemy {
     std::uint64_t id{};
@@ -199,6 +202,23 @@ class Ally {
         swinging_ = rest_ = hop_ = 0;
         finishing_ = calm_ = false;
         flying_ = false;
+    }
+    // The same mind in a body that stands here already, and where that body
+    // really is (its walls are the game's).
+    void possess(Vec3 feet, Vec3 forward) {
+        const auto play = pose_.play;
+        *this = Ally(which_);
+        here_ = true;
+        pose_.position = feet;
+        pose_.play = play;
+        face(forward, 1);
+        hungAt_ = was_ = feet;
+    }
+    void put(Vec3 feet) {
+        pose_.position = feet;
+    }
+    bool aloft() const {
+        return flying_ || dropping_;
     }
     bool called() const {
         return called_ != 0;

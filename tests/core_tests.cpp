@@ -15262,6 +15262,10 @@ int main() {
         {const Enemy crowd[]{{31,{2,0,0},200},{32,{0,0,-24},200},{33,{-3,0,4},900,true}};a.enemies=crowd;for(int i=0;i<200;++i)both();
          for(const std::uint64_t id:{32ull,33ull}){one.takedown(id);bool done=false;for(int i=0;i<330&&!done;++i)if(const auto b=one.update(dt,a,city,0)){check(b->id==id&&b->finisher==(id==32)&&b->heavy,"another, or a plain blow");done=true;}
             check(done&&!one.called(),"he never came");for(int i=0;i<200;++i)one.update(dt,a,city,0);}
+         // In Spider-Man's own body, left standing there (ride.hpp): from where it is, at them on foot, and the finisher when called.
+         {Ally his;const Vec3 at{3,0,-9};his.possess(at,{0,0,1});a.hero={3,1,-9};const Enemy by[]{{41,{6,0,-5},200}};a.enemies=by;check(length(his.pose().position-at)<1e-4f&&his.here(),"moved as it takes him");Vec3 body=at;int hits=0;
+          for(int i=0;i<500;++i){if(length(his.pose().position-body)>1.5f)his.put(body);const Vec3 was=his.pose().position;const auto b=his.update(dt,a,city,0);const Vec3 goes=(his.pose().position-was)*(1/dt)+(was-body)*5.f;check(length(goes)<28,"thrown about");body+=goes*dt;hits+=b.has_value();}
+          check(hits>4&&length(body-by[0].feet)<2.6f,"he does not get to him");his.takedown(41);bool end=false;for(int i=0;i<330&&!end;++i)if(const auto b=his.update(dt,a,city,0))end=b->finisher;check(end,"no finisher when called");a.hero={0,1,0};a.enemies=crowd;}
          one.takedown(99);one.update(dt,a,city,0);check(!one.called(),"at nobody");}
         // One up on a roof, one on a car, one far down below where they stand: got to, or left alone; never landing on the spot without end.
         city.block=true;
@@ -15427,6 +15431,8 @@ int main() {
         check(length(stride({0,-.5f,-1},0,0))==0&&std::abs(length(stride({0,-.5f,-1},0,1))-run)<.01f&&stride({0,0,-1},0,1).z<0&&stride({0,0,-1},1,0).x>0&&length(stride({0,0,-1},0,.6f))<walk&&length(stride({0,1,0},0,1))==0,"his walk");
         Rider r;Seen s;r.take(7);check(r.in()&&!r.ready(),"at once in his eyes");for(int i=0;i<20;++i)check(!r.update(dt,s,true,false),"given up too soon");s.who=7;check(!r.update(dt,s,true,false)&&r.ready(),"not in him");
         s.who=0;int back=0;for(int i=0;i<40;++i)back+=r.update(dt,s,true,false);check(back==1&&!r.in(),"not back when he is gone");r.take(7);check(r.update(dt,s,true,true)&&!r.in(),"X and Y do not lead back");r.take(7);for(int i=0;i<90;++i)r.update(dt,s,true,false);check(!r.in(),"one who never was there");
+        Fist f;float hit=0;for(int i=0;i<60;++i)hit=std::max(hit,f.update(dt,{0,1.3f,-.01f*i},true,{0,0,-.01f*i}));check(hit==0,"his walk is a blow");for(int i=0;i<12;++i)hit=std::max(hit,f.update(dt,{0,1.3f,-.6f-.05f*i},true,{0,0,-.59f}));check(hit>.15f,"a punch is none");f.landed();check(f.update(dt,{0,1.3f,-1.25f},true,{0,0,-.59f})==0,"two at once");
+Defence d;bool fights=false;for(int i=0;i<900;++i)fights|=d.update(dt,true,100,true,false);check(!fights&&!d.on(),"it struck first");check(d.update(dt,true,80,true,false),"attacked, it does nothing");int n2=0;for(int i=0;i<1800;++i)n2+=d.update(dt,true,80,true,i%90==0);check(n2==1800,"it gives up while its blows land");check(!d.update(dt,true,80,false,false),"at nobody");for(int i=0;i<800;++i)d.update(dt,true,80,false,false);check(!d.on(),"never calm");d.update(dt,true,60,true,false);d.update(dt,false,60,true,false);check(!d.on(),"with the player back in him");
         // His body turned to the way he looks, his arm at the hand, his head gone and no more.
         const Man man;limbs::Place place;place.at={5,0,2};auto p=man.rest;float angle{};const Vec3 look=normalized(Vec3{.6f,0,-.8f});const auto turnedPlace=limbs::turned(place,look,angle);
         limbs::Hold h{1};h.stiff=1;h.ridden=1;h.facing=look;h.limb[0]=limbs::leftArm;const Vec3 hand=turnedPlace.toWorld({.3f,1.3f,.35f});h.at[0]=hand;limbs::State st;

@@ -2603,6 +2603,130 @@ limbs::Hold riddenHold;
 float riddenMost{}, riddenLeft{};
 uint32_t riddenHurt{};
 bool beside{}; // somebody is at him, a moment already
+ride::Fist riddenFists[2];
+bool riddenHostile{};
+uint32_t riddenStruck{};
+// Spider-Man left alone: the same mind as the other two, in his own body, and
+// only once he is attacked (the player, December 23: "Same combat for Spidey like
+// Tobey and Andrew same finisher button", "This is only when attacked").
+SRWLOCK aloneLock = SRWLOCK_INIT;
+Vec3 aloneGoes{};
+uint64_t aloneMs{};
+allies::Ally aloneMind{0};
+ride::Defence defence;
+void stepAlone(float dt, const WorldQueries& world) {
+    AcquireSRWLockShared(&allyLock);
+    const auto wish = allyData.ride;
+    ReleaseSRWLockShared(&allyLock);
+    static uint32_t finishesSeen{};
+    static bool landed{}, on{};
+    static Vec3 spot{};
+    const bool called = wish.finishes != finishesSeen;
+    finishesSeen = wish.finishes;
+    const Vec3 feet = heroBody.position - Vec3{0, 1, 0};
+    std::vector<allies::Enemy> enemies;
+    if (wish.who && hero && finite(feet))
+        for (const auto& c : candidates) {
+            Vec3 at{};
+            if (isRival(c.record) || c.record == wish.who || !game_targets::enemy(c) || !game_targets::live(base, c) ||
+                !game_targets::fighting(base, c) || !game_targets::up(base, c) || !game_targets::position(c, at) ||
+                length(at - feet) > ride::Defence::reach)
+                continue;
+            float left = -1, most = 0;
+            if (!game_targets::health(c, left))
+                left = -1;
+            enemies.push_back({c.record, at, left, (c.traits & game_targets::boss) || (game_targets::maxHealth(c, most) && most > 260)});
+        }
+    float health = -1;
+    if (wish.who && hero)
+        if (const auto of = game_targets::healthOf(base, hero); !of || !read(of + 0x88, &health, 4) || !std::isfinite(health))
+            health = -1;
+    const bool now_ = defence.update(dt, wish.who != 0 && hero, health, !enemies.empty(), landed);
+    landed = false;
+    if (now_ && !on) {
+        aloneMind.possess(feet, enemies.front().feet - feet);
+        spot = heroBody.position;
+        note("takeover: Spider-Man is attacked, the symbiote fights");
+    } else if (!now_ && on) {
+        aloneMind.leave();
+        note("takeover: the symbiote has done with them, he stands");
+    }
+    on = now_;
+    // X and A: at the one the player looks at, else the nearest to him who comes.
+    if (called) {
+        const auto best = [&](const std::vector<allies::Enemy>& from, Vec3 by) {
+            const allies::Enemy* whom{};
+            float good = 0, near_ = 1e9f;
+            for (const auto& e : from)
+                if (const float g = ride::inLine(wish.eyes, wish.look, e.feet + Vec3{0, 1.2f, 0}); g > good) {
+                    good = g;
+                    whom = &e;
+                }
+            if (!whom)
+                for (const auto& e : from)
+                    if (const float d = length(e.feet - by); d < near_) {
+                        near_ = d;
+                        whom = &e;
+                    }
+            return whom;
+        };
+        if (const auto* whom = on ? best(enemies, feet) : nullptr) {
+            aloneMind.takedown(whom->id);
+            note("takeover: the symbiote is called to a finisher");
+        }
+    }
+    allies::Pose pose;
+    if (on) {
+        allies::Around around;
+        around.hero = spot;
+        around.heroGrounded = true;
+        around.enemies = enemies;
+        // His mind goes on from where his body really is.
+        if (length(aloneMind.pose().position - feet) > 1.5f)
+            aloneMind.put(feet);
+        const Vec3 was = aloneMind.pose().position;
+        const auto b = aloneMind.update(dt, around, world, 0);
+        pose = aloneMind.pose();
+        Vec3 goes = (pose.position - was) * (1 / std::max(dt, .001f)) + (was - feet) * 5.f;
+        if (!aloneMind.aloft())
+            goes.y = std::clamp(goes.y, -4.f, 4.f);
+        if (length(goes) > 28)
+            goes = normalized(goes) * 28.f;
+        AcquireSRWLockExclusive(&aloneLock);
+        aloneGoes = goes;
+        aloneMs = finite(goes) ? GetTickCount64() : 0;
+        ReleaseSRWLockExclusive(&aloneLock);
+        if (b) {
+            // As the other two strike (stepAllies).
+            native_bodies::Damage d;
+            d.victim = b->id;
+            d.damager = hero;
+            d.point = b->point;
+            d.direction = b->direction;
+            d.normal = d.direction * -1.f;
+            d.amount = b->heavy ? 16.f : 9.f;
+            if (b->finisher)
+                for (const auto& e : enemies)
+                    if (e.id == b->id)
+                        d.amount = std::max(60.f, e.left + 10);
+            d.type = b->heavy ? 7 : 1;
+            d.knockback = b->heavy ? 5 : 2;
+            d.knockbackAmount = b->heavy ? knockAmount : 3.f;
+            if (b->heavy)
+                d.impulse = knockImpulse;
+            landed = native_bodies::damage(d) != 0;
+        }
+    } else {
+        AcquireSRWLockExclusive(&aloneLock);
+        aloneMs = 0;
+        ReleaseSRWLockExclusive(&aloneLock);
+    }
+    AcquireSRWLockExclusive(&allyLock);
+    allyData.alone = pose;
+    allyData.aloneOn = on;
+    allyData.ridden.defends = on;
+    ReleaseSRWLockExclusive(&allyLock);
+}
 void stepRide(float dt, const WorldQueries& world) {
     AcquireSRWLockShared(&allyLock);
     const auto wish = allyData.ride;
@@ -2696,6 +2820,8 @@ void stepRide(float dt, const WorldQueries& world) {
             ridden.mover = game_targets::botMover(base, *his);
             riddenMost = riddenLeft = known ? left : 0;
             riddenHurt = 0;
+            riddenHostile = false;
+            riddenStruck = 0;
             ridden.velocity = {};
             note("takeover: the player is in him");
         }
@@ -2731,7 +2857,42 @@ void stepRide(float dt, const WorldQueries& world) {
         // can die in it, no regeneration"). In the hero's name, so that it counts.
         static float hitWait{};
         hitWait -= dt;
-        if (up && hitWait <= 0 && hero && riddenMost > 0) {
+        // His own fists, as the player throws them: whom one meets is hurt, and
+        // from the first of them the others know him for no friend.
+        for (unsigned i = 0; i < 2; ++i) {
+            const float hard = riddenFists[i].update(dt, wish.hand[i], up && wish.tracked[i], feet);
+            if (!(hard > 0) || !hero)
+                continue;
+            for (const auto& c : candidates) {
+                Vec3 at{};
+                if (c.record == wish.who || !game_targets::enemy(c) || !game_targets::live(base, c) || !game_targets::position(c, at) ||
+                    length(at - feet) > 3 || !touchesBot(wish.hand[i], .16f, c, at, {}))
+                    continue;
+                riddenFists[i].landed();
+                native_bodies::Damage d;
+                d.victim = c.record;
+                d.damager = hero;
+                d.point = wish.hand[i];
+                Vec3 way = at - feet;
+                way.y = 0;
+                d.direction = length(way) > .1f ? normalized(way) : Vec3{0, 0, 1};
+                d.normal = d.direction * -1.f;
+                d.amount = 7 + 13 * hard;
+                d.type = 1;
+                d.knockback = hard > .7f ? 4 : 2;
+                d.knockbackAmount = 1 + 2 * hard;
+                if (native_bodies::damage(d)) {
+                    ++riddenStruck;
+                    if (!riddenHostile)
+                        note("takeover: he struck one of them, they are on him now");
+                    riddenHostile = true;
+                }
+                break;
+            }
+        }
+        seen.hostile = riddenHostile;
+        seen.struck = riddenStruck;
+        if (up && hitWait <= 0 && hero && riddenMost > 0 && riddenHostile) {
             const Candidate* near_{};
             float best = 2.1f;
             for (const auto& c : candidates) {
@@ -2775,6 +2936,7 @@ void stepRide(float dt, const WorldQueries& world) {
         seen.hurt = riddenHurt;
     }
     AcquireSRWLockExclusive(&allyLock);
+    seen.defends = allyData.aloneOn;
     allyData.ridden = seen;
     ReleaseSRWLockExclusive(&allyLock);
 }
@@ -3062,6 +3224,13 @@ bool game_grab::takeKnock(Vec3& velocity) {
     ReleaseSRWLockExclusive(&knockLock);
     return set;
 }
+bool game_grab::alone(Vec3& velocity) {
+    AcquireSRWLockShared(&aloneLock);
+    const bool goes = aloneMs && GetTickCount64() - aloneMs < 120;
+    velocity = aloneGoes;
+    ReleaseSRWLockShared(&aloneLock);
+    return goes;
+}
 bool game_grab::fenced() {
     return fencedNow.load();
 }
@@ -3137,6 +3306,7 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
     observe(dt);
     stepAllies(dt, world);
     stepRide(dt, world);
+    stepAlone(dt, world);
     stepRivals(dt, world);
     stepOverhead(dt, world);
     watchNeighbours(dt);

@@ -5,7 +5,7 @@ Step 1 is built (ride.hpp, December 23): in and out, his eyes, walk and arms, th
 - In: symbiote suit, one arm (either) pointed at a locked-on enemy, X and Y together. Out: X and Y again (also when he is knocked out).
 - Seen from his head, his head gone; Spider-Man stands idle where he was left, with his head.
 - Full control by motion: look, walk, turn, both arms.
-- The others attack the body the player is in, and Spider-Man again once he is back. It can die, no regeneration: back in Spider-Man, with the dodge's own sound. Left alive, he is scared and runs.
+- The others go on attacking Spider-Man until the player strikes one of them in his new body; from then on they are on that body, and on Spider-Man again once he is back. Spider-Man, left alone, stands idle until he is attacked; only then does the symbiote fight with him, the way Tobey and Andrew do (the same mind and moves), and X and A calls its finisher. It can die, no regeneration: back in Spider-Man, with the dodge's own sound. Left alive, he is scared and runs.
 - Off: webs of every kind, mask gesture, gadget wheel, perch, every other Spider-Man power.
 - Combat: fists first. Lock on and lunge within 5 m; the lunge is sometimes a kick.
 - Guns: picked up by hand and fired. Down at the waist it reloads. Magazine by weapon.

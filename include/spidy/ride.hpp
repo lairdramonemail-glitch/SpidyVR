@@ -12,6 +12,8 @@
 namespace spidy::ride {
 // What the headset asks, each frame.
 struct Wish {
+    std::uint32_t finishes{};       // X and A: how many times a finisher was called for
+    Vec3 eyes{}, look{};            // and where the player looks then
     std::uint64_t who{};            // the one the player is in; 0 none
     Vec3 aim{}, way{};              // an arm that points, for the next one
     std::uint32_t aims{};
@@ -27,6 +29,9 @@ struct Seen {
     float health = 1;               // of what he had as he was taken
     std::uint32_t hurt{};           // blows he took since
     std::uint64_t flees{};          // left alive, he runs for it
+    std::uint32_t hostile{};        // he struck one of the others: they are on him now
+    std::uint32_t struck{};         // his fists' blows that landed
+    std::uint32_t defends{};        // Spider-Man, left alone, was attacked: the symbiote fights (1)
 };
 constexpr float reach = 30, cone = .955f, armOut = .42f;
 // How well one stands in the arm's way: the greater the better, below 0 not at all.
@@ -83,6 +88,71 @@ inline Vec3 stride(Vec3 look, float stickX, float stickY) {
     const float t = (push - .15f) / .85f, speed = t < .7f ? walk * (t / .7f) : walk + (run - walk) * (t - .7f) / .3f;
     return (ahead * stickY + right * stickX) * (speed / std::hypot(stickX, stickY));
 }
+// His fists: a hand that comes fast enough strikes, and not again at once. How
+// hard, 0 none.
+class Fist {
+  public:
+    static constexpr float speed = 2.1f, most = 6.5f, rest = .38f;
+    float update(float dt, Vec3 hand, bool tracked, Vec3 body) {
+        dt = std::isfinite(dt) ? std::clamp(dt, 0.f, .1f) : 0.f;
+        wait_ = std::max(0.f, wait_ - dt);
+        const Vec3 at = hand - body; // his walk is no blow
+        if (!tracked || !finite(at) || !(dt > 0)) {
+            known_ = false;
+            fast_ = 0;
+            return 0;
+        }
+        const float v = known_ ? length(at - was_) / dt : 0.f;
+        was_ = at;
+        known_ = true;
+        // A hand that jumps is a hand found again.
+        if (v > 25) {
+            fast_ = 0;
+            return 0;
+        }
+        fast_ += (v - fast_) * std::min(1.f, dt * 45);
+        return wait_ > 0 || fast_ < speed ? 0.f : std::clamp((fast_ - speed) / (most - speed), .15f, 1.f);
+    }
+    void landed() {
+        wait_ = rest;
+    }
+
+  private:
+    Vec3 was_{};
+    float fast_{}, wait_{};
+    bool known_{};
+};
+// Spider-Man, left standing: he does nothing at all until he is struck (the
+// player: "this is only when attacked"). Then the symbiote fights with his body,
+// for as long as there is one by him, and a while after the last blow.
+class Defence {
+  public:
+    static constexpr float angry = 8, reach = 10;
+    // health: his hit points (below 0: not known); foe: one is within reach;
+    // landed: a blow of his own did.
+    bool update(float dt, bool alone, float health, bool foe, bool landed) {
+        dt = std::isfinite(dt) ? std::clamp(dt, 0.f, .1f) : 0.f;
+        if (!alone) {
+            *this = {};
+            return false;
+        }
+        anger_ = std::max(0.f, anger_ - dt);
+        if (health >= 0) {
+            if (last_ >= 0 && health < last_ - .5f)
+                anger_ = angry;
+            last_ = health;
+        }
+        if (landed && anger_ > 0)
+            anger_ = angry;
+        return anger_ > 0 && foe;
+    }
+    bool on() const {
+        return anger_ > 0;
+    }
+
+  private:
+    float last_ = -1, anger_{};
+};
 // Whether the player is in somebody, and out again when that one is no more.
 class Rider {
   public:

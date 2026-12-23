@@ -1974,6 +1974,60 @@ void stepFlight(uint64_t who, uint64_t now) {
         playedMs = now + 600000;
     }
 }
+// The symbiote with Spider-Man's body, while the player is out of it and he is
+// attacked: the other two's moves, on his own body, turned the way it fights.
+void stepAlone(const allies::Exchange& e, uint64_t) {
+    static uint32_t was{};
+    static bool on{}, noted[static_cast<size_t>(Clip::count)]{};
+    static int faulty{};
+    __try {
+        if (faulty > 1 || (!e.aloneOn && !on))
+            return;
+        const auto anim = heroNow ? animOf(heroNow) : 0;
+        const auto his = heroNow ? value<uintptr_t>(heroNow) : 0;
+        if (!anim || !his) {
+            on = false;
+            return;
+        }
+        const auto clip = e.aloneOn ? e.alone.clip : Clip::idle;
+        if (!on || !e.aloneOn || e.alone.play != was) {
+            if (allies::strides(clip))
+                choose(anim, "kSpeed", gaits[static_cast<unsigned>(clip) - static_cast<unsigned>(Clip::walk)]);
+            else if (clip == Clip::idle)
+                choose(anim, "kSpeed", "kSpeedIdle");
+            const auto c = static_cast<size_t>(clip);
+            for (unsigned nth = 0; c < static_cast<size_t>(Clip::count) && nth < 3; ++nth) {
+                uint32_t made{};
+                at<void*(__fastcall*)(uintptr_t, uint32_t*, uint32_t, uint32_t, float, void*)>(playRva)(
+                    anim, &made, nameHash(moves[c][nth]), 0, clip >= Clip::hit1 && clip <= Clip::finish6 ? .08f : .16f, nullptr);
+                const bool played = made && !(made & 0x80000000u);
+                if (!noted[c]) {
+                    char line[112];
+                    std::snprintf(line, sizeof(line), "takeover: the symbiote's %s %s", moves[c][nth], played ? "plays" : "is not his");
+                    game_fp::note(line);
+                }
+                if (played)
+                    break;
+            }
+            if (c < static_cast<size_t>(Clip::count))
+                noted[c] = true;
+        }
+        on = e.aloneOn != 0;
+        was = e.alone.play;
+        if (on && finite(e.alone.forward) && length(e.alone.forward) > .5f) {
+            allies::Pose pose;
+            pose.position = value<Vec3>(his + 0x30);
+            pose.forward = e.alone.forward;
+            alignas(16) float m[16];
+            matrixOf(pose, 0, m);
+            if (finite(pose.position))
+                at<void(__fastcall*)(uintptr_t, const float*, uintptr_t)>(setMatrixRva)(his, m, his + 0x70);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ++faulty;
+        on = false;
+    }
+}
 uintptr_t turnedOn{};
 uint64_t turnedMs{};
 int turnFaults{};
@@ -2095,7 +2149,9 @@ bool step(bool inGame, bool street) {
             QueryPerformanceCounter(&rideAt);
         }
         ReleaseSRWLockExclusive(&rideLock);
-        stepTurn(e.ridden.who, now);
+        // Till he strikes one of them he is one of them.
+        stepTurn(e.ridden.hostile ? e.ridden.who : 0, now);
+        stepAlone(e, now);
         stepFlight(e.ridden.flees, now);
         preyNow = e.prey;
         preyWatched = e.watched != 0;

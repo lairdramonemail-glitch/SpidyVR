@@ -1475,8 +1475,11 @@ void visit(const native_rays::QueryContext& world) {
         lineZip.stop();
         lineLeaving = 0;
     }
-    const bool drive = !handCrawl && !grasped && !handing && !gameRun && !yielding &&
-                       (striking || groundRun || (lineDriving && !lineWalking) ||
+    // Or the symbiote, with the body the player has left (ride.hpp).
+    Vec3 aloneGoes{};
+    const bool alone = !handCrawl && !grasped && !handing && !yielding && collidable && !mount.waiting && game_grab::alone(aloneGoes);
+    const bool drive = !handCrawl && !grasped && !handing && (!gameRun || alone) && !yielding &&
+                       (alone || striking || groundRun || (lineDriving && !lineWalking) ||
                         (collidable && !body.grounded && !transition.waiting &&
                          (attached || owned || transition.resumed || wall.on || solver.parkouring() || knock.flying())));
     if (solver.groundRunning() || solver.landCarrying()) {
@@ -1514,7 +1517,7 @@ void visit(const native_rays::QueryContext& world) {
         // snap back at the speed limit. The step itself may be any length:
         // the module moves the body for all of it (native_movement::stepDelta).
         request.leaseMs = motionLeaseMs;
-        request.velocity = requested;
+        request.velocity = alone ? aloneGoes : requested;
         if (solver.groundRunning() || solver.landCarrying())
             groundRunAsked = requested;
         // Standing or walking on a web line: the game takes him as standing
@@ -1532,8 +1535,9 @@ void visit(const native_rays::QueryContext& world) {
         // The solver's velocity at the end of this command, with the same
         // speed cap and takeoff launch applied to it as to the request; a
         // strike's own in real time, at rest once it has arrived.
-        inFlight.issued(request.serial, requested,
-                        striking      ? limited(flight.velocity, config.maxSpeed)
+        inFlight.issued(request.serial, request.velocity,
+                        alone         ? aloneGoes
+                        : striking    ? limited(flight.velocity, config.maxSpeed)
                         : lineDriving ? limited(lineStep.velocity, solver.speedLimit())
                                  : limited(predicted.velocity + requested - average, solver.speedLimit()),
                         native_movement::commandDistance(request));
