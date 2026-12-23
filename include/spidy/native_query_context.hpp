@@ -15,5 +15,7 @@ using Visitor = void (*)(const QueryContext&);
 // vehicle: held on to and stopped at like a wall. None before it is set.
 using VehicleTest = bool (*)(uint32_t handle);
 void setVehicles(VehicleTest);
+// Whether a hand stops at that actor's body (rays of HandCollision's tags).
+void setSolids(VehicleTest);
 void setVisitor(Visitor);
 } // namespace spidy::native_rays

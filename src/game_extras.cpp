@@ -70,18 +70,19 @@ const char* const suits[] = {
 // of them, and is what he goes back to. In small letters, as the game's ids are.
 constexpr const char* modSuits[] = {"spiderman_reza_definitive_symbiote", "spiderman_tangotedstasmtwo",
                                     "spiderman_wendnarb", "spiderman_miles morales animations - access deniied"};
-constexpr const char* blackSuits[] = {"spiderman_reza_definitive_symbiote", "spidermanblack"};
+// The game gives only the suits of its own list, so Reza's symbiote suit never
+// came ("wrong suit", December 23): it is installed in the black suit's place.
+constexpr const char* blackSuits[] = {"spidermanblack", "spiderman_reza_definitive_symbiote"};
 constexpr const char* civilianSuit = "spiderman_casual";
-// Miles with his mask off: the "Unmasked Miles over Resilient" mod, which puts
-// him, his face with him, in the Resilient suit's place. Its model is as many
-// bytes as the game's own; its picture of the suit is not (349632 there).
+// Miles with his mask off: Miles as the story has him, in his street clothes,
+// installed in the Resilient suit's place ("put miles from the story as a
+// playable suit", December 23; the "Unmasked Miles" mod was there before, which
+// is another suit). An entry of our own says that he is there.
 constexpr const char* bareMiles = "spiderman_resilient";
-constexpr uint64_t bareMilesPicture = 0x9E3556FD9F38E78Full;
-constexpr uint32_t bareMilesBytes = 22369728;
 bool bareMilesThere() {
     static std::atomic<int> known{};
     if (!known.load())
-        known = game_allies::archived(bareMilesPicture, bareMilesBytes, "Unmasked Miles");
+        known = game_allies::archived("spidy/story_miles.config", "the story's Miles");
     return known.load() > 0;
 }
 constexpr size_t pathSize = 120;
@@ -422,6 +423,69 @@ bool __fastcall remark(uintptr_t manager, uintptr_t what, uint8_t asks, uintptr_
     }
     return originalRemark(manager, what, asks, more);
 }
+// And every other line spoken (the player, December 23: "when I'm Miles I still
+// hear Peter's voice lines and speaking voice line"): the story's, the calls'
+// and the fights' all start in 16cb540 (Dialog, a part of its speaker; one of
+// its four lines). One of the hero's own is stopped on the next step, as the
+// game itself cuts one short (16ca4ab: 16cc700, 2), so that what waits for its
+// end goes on.
+constexpr uintptr_t speakRva = 0x16cb540, stopLineRva = 0x16cc700, dialogTable = 0x3cf87b8;
+constexpr size_t lineBytes = 0xa0, lineAt = 0x76, lineNameAt = 0xc4;
+struct Said {
+    uintptr_t dialog{};
+    uint32_t line{}, word{}, which{};
+};
+SRWLOCK saidLock = SRWLOCK_INIT;
+Said said[8]{};
+unsigned saidCount{}, hushed{};
+using Speak = uint64_t(__fastcall*)(uintptr_t, uint32_t);
+Speak originalSpeak{};
+bool speakHooked{};
+uint64_t __fastcall speak(uintptr_t dialog, uint32_t which) {
+    const auto out = originalSpeak(dialog, which);
+    uintptr_t actor{};
+    if (which < 4 && formIs.load(std::memory_order_relaxed) == static_cast<uint32_t>(powers::Form::miles) &&
+        read(dialog + 8, &actor, sizeof(actor)) && actor && actor == hero.load(std::memory_order_relaxed)) {
+        Said one{dialog, 0, 0, which};
+        uint16_t word{};
+        if (read(dialog + which * lineBytes + lineAt, &word, 2) && read(dialog + which * lineBytes + lineAt + 2, &one.line, 4)) {
+            one.word = word;
+            AcquireSRWLockExclusive(&saidLock);
+            if (saidCount < std::size(said))
+                said[saidCount++] = one;
+            ReleaseSRWLockExclusive(&saidLock);
+        }
+    }
+    return out;
+}
+void hushOne(const Said& one) {
+    __try {
+        uintptr_t table{};
+        uint32_t still{};
+        if (!read(one.dialog, &table, sizeof(table)) || table != base + dialogTable ||
+            !read(one.dialog + one.which * lineBytes + lineAt + 2, &still, 4) || still != one.line)
+            return;
+        if (++hushed <= 12) {
+            char name[65]{}, line[128];
+            read(one.dialog + one.which * lineBytes + lineNameAt, name, 64);
+            std::snprintf(line, sizeof(line), "miles: a line of Peter's kept back (%s)", name);
+            game_fp::note(line);
+        }
+        reinterpret_cast<bool(__fastcall*)(uintptr_t, uint32_t, uint32_t, bool, float, uint32_t)>(base + stopLineRva)(
+            one.dialog, one.line, 2, true, 0.f, one.word);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+void stepHush() {
+    Said now[8];
+    AcquireSRWLockExclusive(&saidLock);
+    const unsigned n = saidCount;
+    std::copy(said, said + n, now);
+    saidCount = 0;
+    ReleaseSRWLockExclusive(&saidLock);
+    for (unsigned i = 0; i < n; ++i)
+        hushOne(now[i]);
+}
 void stepOutfit() {
     char line[160];
     if (const uint32_t ask = wanted.exchange(0); ask && !change.on) {
@@ -435,7 +499,7 @@ void stepOutfit() {
         const bool inShirt = now && !std::strcmp(now, without);
         const bool can = !miles || bareMilesThere();
         if (!can)
-            game_fp::note("miles: the mask stays on, the Unmasked Miles mod is not installed");
+            game_fp::note("miles: the mask stays on, the story's Miles is not installed");
         // Already so: down with the suit on, or up in the shirt.
         if (system && can && !(now && inShirt == civilian)) {
             if (civilian && now) {
@@ -839,12 +903,13 @@ void stepHome() {
     }
 }
 void onUpdate() {
-    game_allies::update(hero.load(std::memory_order_relaxed) != 0,
+    game_allies::update(hero.load(std::memory_order_relaxed),
                         inCity && !busyWithMission.load(std::memory_order_relaxed));
     if (warps.load(std::memory_order_relaxed)) {
         stepHome();
         stepVisit();
     }
+    stepHush();
     if (outfits.load(std::memory_order_relaxed)) {
         stepForm();
         stepOutfit();
@@ -884,6 +949,16 @@ void game_extras::install(uintptr_t gameBase) {
                                          : MH_CreateHook(at, reinterpret_cast<void*>(fadeNear),
                                                          reinterpret_cast<void**>(&originalFade));
         fadeHooked = made == MH_OK && MH_EnableHook(at) == MH_OK;
+    }
+    if (!speakHooked && same({speakRva, {0x83, 0xfa, 0x04, 0x0f, 0x83, 0xae, 0x0e, 0x00, 0x00, 0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x08}}) &&
+        same({stopLineRva, {0x44, 0x88, 0x4c, 0x24, 0x20, 0x44, 0x89, 0x44, 0x24, 0x18, 0x48, 0x89, 0x4c, 0x24, 0x08, 0x55}})) {
+        const auto init = MH_Initialize();
+        const auto at = reinterpret_cast<void*>(base + speakRva);
+        const auto made = init != MH_OK && init != MH_ERROR_ALREADY_INITIALIZED ? init
+                          : originalSpeak ? MH_OK
+                                          : MH_CreateHook(at, reinterpret_cast<void*>(speak), reinterpret_cast<void**>(&originalSpeak));
+        speakHooked = made == MH_OK && MH_EnableHook(at) == MH_OK;
+        game_fp::note(speakHooked ? "miles: Peter's spoken lines can be kept back" : "miles: Peter's spoken lines stay");
     }
     if (!remarkHooked && same({remarkRva, {0x40, 0x53, 0x57, 0x41, 0x56, 0x48, 0x81, 0xec, 0xf0, 0x02, 0x00, 0x00, 0x45, 0x0f, 0xb6, 0xf0}})) {
         const auto s = MH_Initialize();
@@ -925,6 +1000,10 @@ void game_extras::uninstall() {
         if (originalNotices[i])
             MH_DisableHook(reinterpret_cast<void*>(base + noticeRvas[i]));
     noticeHooked = false;
+    if (speakHooked) {
+        MH_DisableHook(reinterpret_cast<void*>(base + speakRva));
+        speakHooked = false;
+    }
     if (remarkHooked) {
         MH_DisableHook(reinterpret_cast<void*>(base + remarkRva));
         remarkHooked = false;

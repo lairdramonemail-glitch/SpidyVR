@@ -699,17 +699,21 @@ void WebGrab::step(float dt, const WorldQueries& world, const TargetQueries& tar
                     c.maxAcceleration = strength;
                     c.slack = span < reach * .97f;
                     const float away = span > 1e-3f ? dot(h.palmVelocity, (tip - root) / span) : 0.f;
-                    c.lifts = span > reach + .12f || (!c.slack && away > config_.liftSpeed);
+                    c.lifts = config_.moves ? span > reach + config_.limbGive ||
+                                                  (span > reach + .08f && away > config_.liftSpeed)
+                                            : span > reach + .12f || (!c.slack && away > config_.liftSpeed);
                     if (rooted)
                         c.lifts = false, c.slack = true;
                     g.length = distance;
+                    const bool loose = c.slack;
                     g.taut = !c.slack;
                     g.tension = c.slack ? 0.f
                                         : std::clamp(length(advance(c, p, v, dt, gravity) - (v + gravity * dt)) /
                                                          (dt * strength),
                                                      0.f, 1.f);
+                    c.slack = loose || (config_.moves && !c.lifts); // planted
                     if (!existing)
-                        commands.push_back(c);
+                        out.push_back(c);
                     else if (existing->mode == TargetCommand::Mode::Rope && existing->byHand &&
                              existing->ropeCount == 1) {
                         existing->ropes[existing->ropeCount++] = c.ropes[0];
@@ -741,7 +745,9 @@ void WebGrab::step(float dt, const WorldQueries& world, const TargetQueries& tar
             c.byHand = true;
             c.lifts = character && (length(miss) > config_.liftMiss || length(h.palmVelocity) > config_.liftSpeed);
             if (rooted)
-                c.lifts = false, c.slack = true;
+                c.lifts = false;
+            if (rooted || (config_.moves && character && !c.lifts))
+                c.slack = true;
             c.spins = !character;
             c.spin = h.turning;
             c.spinAcceleration = config_.handSpin;

@@ -95,6 +95,7 @@
 #include "spidy/diag_log.hpp"
 #include "spidy/hang.hpp"
 #include "spidy/limbs.hpp"
+#include "spidy/tendril_rig.hpp"
 #include "spidy/unmask.hpp"
 #include "spidy/ground_state.hpp"
 // Stand-ins for the game's classes, by the names the target scan's rules look
@@ -15474,6 +15475,48 @@ int main() {
         const Vec3 eyes{0,1.6f,1};const auto out=[&](Vec3 h){return h+limbs::outOf(man.rig.joints,h,eyes,at);};
         for(const Vec3 h:{Vec3{0,1.2f,.05f},Vec3{.03f,1.2f,-.1f},Vec3{0,1.62f,0}})check(out(h).z>.08f,"left inside him or out of his back");
         check(length(limbs::outOf(man.rig.joints,{0,1.2f,.3f},eyes,at))<1e-6f,"a hand outside was moved");
+    });
+    test("limbs: an arm that goes in at his front stops there, fingers and all, and does not come out of his back", [] {
+        const Man man;const auto at=[&](int j){return guard_pose::at(man.rest.data(),j);};
+        const Vec3 eyes{0,1.6f,.7f},shoulder{0,1.3f,.7f};
+        const auto out=[&](Vec3 h){return h+limbs::handOut(man.rig.joints,h,h+Vec3{0,0,-.1f},eyes,shoulder,at);};
+        for(const float z:{.05f,-.05f,-.2f,-.5f})check(out({0,1.2f,z}).z>.08f,"through him");
+        check(length(limbs::handOut(man.rig.joints,{0,1.2f,.45f},{0,1.2f,.35f},eyes,shoulder,at))<1e-6f,"a hand before him was moved");
+        check(length(out({1.1f,1.2f,-.3f})-Vec3{1.1f,1.2f,-.3f})<1e-6f,"a hand past his side was moved");
+    });
+    test("a hand stops at whatever the ray module says is solid to it", [] {
+        HandCollision c;const Pose head{{0,1.6f,1},{}};std::array<Pose,2> g{{{{-.2f,1.2f,-.1f},{}},{{.2f,1.2f,-.1f},{}}}};
+        for(const uint32_t matches:{1u,5u}){
+            c.reset();c.update(1.f/90,true,head,g,{true,true},false);
+            auto d=handRayBatch(1,c.next(head.position));for(auto& h:d.hits)if(h.count){h.bodyFlags=2;h.motionId=9;h.bodyMatches=matches;}
+            c.feedback(d,1000,1000000);c.update(1.f/90,true,head,g,{true,true},false);
+            check((c.correction(0,g[0]).z>.1f)==(matches==5),"a loose thing did not stop it, or anything did");
+        }
+    });
+    test("the tendrils' joints lie along their lines, each bone the way it goes, whole again when laid twice", [] {
+        namespace tr=tendril_rig;tr::Rig rig;rig.rest.assign(28*16,0.f);
+        for(unsigned l=0;l<tr::legs;++l)for(unsigned k=0;k<tr::joints;++k){const int j=static_cast<int>(l*7+k);rig.joint[l][k]=j;
+            float* m=rig.rest.data()+j*16;m[0]=m[5]=m[10]=m[15]=1;m[12]=.2f*k;m[13]=1+.1f*l;}
+        tr::Lines lines;for(unsigned l=0;l<tr::legs;++l)for(unsigned k=0;k<tr::points;++k)lines[l].at[k]={.1f*l,1.f+.3f*k,-.05f*k*k};
+        std::vector<float> a(28*16,7.f);check(tr::lay(a.data(),rig,lines),"not laid");auto b=a;tr::lay(b.data(),rig,lines);
+        for(unsigned k=1;k+1<tr::joints;++k){const float* m=a.data()+k*16;const Vec3 way=normalized(lines[0].at[k+1]-lines[0].at[k-1]);
+            check(length(Vec3{m[0],m[1],m[2]}-way)<.001f&&std::abs(length(Vec3{m[4],m[5],m[6]})-1)<.001f,"a bone points elsewhere");
+            check(length(Vec3{m[12],m[13],m[14]}-lines[0].at[k])<1e-5f,"a joint is off its line");}
+        for(size_t i=0;i<a.size();++i)check(std::abs(a[i]-b[i])<1e-5f,"it drifts");
+    });
+    test("with web moves, one held on his feet stands where he stands until he is pulled off them", [] {
+        for(const bool moves:{true,false}){
+            GrabTargets t;TestWorld world;world.anchor={0,20,-30};Body player{{0,1,0},{},true};
+            GrabConfig on;on.handGrab=on.handGrabCharacters=true;on.moves=moves;t.add(7,{.2f,1.4f,-.35f},80,.45f,TargetKind::Character);
+            WebGrab g(on);auto in=forward();in.hands[0].aim.position={.2f,1.4f,-.3f};const float dt=1.f/90;std::vector<TargetCommand> out;
+            for(int i=0;i<3;++i){g.claim(dt,in,world,t,player);out.clear();g.step(dt,world,t,out);}
+            check(g.grabs()[0].byHand&&out.size()==1,"not held");
+            bool slid=false,lifted=false;
+            for(int i=0;i<60&&!lifted;++i){in.hands[0].aim.position.z+=1.f*dt;g.claim(dt,in,world,t,player);out.clear();g.step(dt,world,t,out);
+                if(out.size()==1){lifted=out[0].lifts;slid=slid||(!lifted&&!out[0].slack);}}
+            check(lifted,"never pulled off his feet");check(slid!=moves,"he slides on his feet, or the old hold changed");
+            check(length(g.heldCentre(0)-t.items[0].position)>.2f,"the hand does not know how far off it is");
+        }
     });
     test("an enemy held by the wrist is pulled only once his arm is out straight, then hangs from it", [] {
         struct Armed : GrabTargets {

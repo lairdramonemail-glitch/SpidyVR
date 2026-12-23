@@ -1,4 +1,5 @@
 #pragma once
+#include "tendril_rig.hpp"
 #include "body_calibration.hpp"
 #include "hand_pose.hpp"
 #include "limbs.hpp"
@@ -271,6 +272,12 @@ void guardPose(uint64_t enemyRecord, uint32_t move, float strength = 1.f);
 // character whose model-space joints are at `address`, once a pose job wrote
 // them; and who is held or thrown now. Any thread.
 bool limbJoints(uint64_t address, limbs::Joints* out);
+// The black suit's tendrils (tendril_rig.hpp): the lines they lie on, from the
+// hero's own place, and the actor whose skeleton they are (0 none).
+void tendrilLines(const tendril_rig::Lines&);
+void tendrilActor(uint64_t record);
+// Whether that skeleton was laid along them in the last moments.
+bool tendrilsSeen();
 // The player's fingers, live, by hand; again each frame, or the command's fists
 // are the hands' again. Any thread.
 void fingers(const Fingers (&hands)[2]);

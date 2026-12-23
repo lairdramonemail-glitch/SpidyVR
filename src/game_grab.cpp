@@ -174,6 +174,11 @@ GrabConfig easier() {
     // slightly further", December 22).
     c.handReach = .34f;
     c.moves = true;
+    // What is in the hand is in the hand ("I don't want it to look like there's
+    // a force pulling it out my hand", December 23).
+    c.handResponse = 70;
+    c.handSpin = 900;
+    c.handSlip = 2.5f;
     return c;
 }
 WebGrab core{easier()};
@@ -339,7 +344,18 @@ limbs::Wrench wrenches[2];
 limbs::Shoves shoves;
 // The player's palms at the latest sample.
 Vec3 palms[2]{};
+Quat palmTurns[2]{};
+Vec3 tips[2]{}; // the fingertips, a hand's length down the grip
 bool palmsKnown[2]{};
+// Whom each empty hand was last stopped by: a grip then has that one ("if the
+// hand collides with the npc it should be easier to grab", December 23).
+uint64_t bumped[2]{}, bumpedAt[2]{};
+bool bumps(uint64_t who, Vec3 hand) {
+    for (unsigned i = 0; i < 2; ++i)
+        if (bumped[i] == who && GetTickCount64() - bumpedAt[i] < 400 && length(hand - palms[i]) < .3f)
+            return true;
+    return false;
+}
 float squeezes[2]{};
 limbs::Choke chokes[2];
 Vec3 wristBefore[2]{};
@@ -425,6 +441,8 @@ class Targets final : public TargetQueries {
                     }
                 }
             }
+            if (s.core == TargetKind::Character && gap < reach + 1 && bumps(c.record, hand))
+                gap = std::min(gap - .3f, -.01f); // his hand is on this one
             if (!(gap <= nearestGap))
                 continue;
             part = touched;
@@ -1150,6 +1168,43 @@ void grip(Tracked& t, const TargetCommand& c, float dt, const WorldQueries& worl
     t.steering = true;
     t.falling = false;
 }
+// A thing in the hand keeps the turn it was taken with: its spin alone, the
+// wrist's, let the two drift apart.
+struct Kept {
+    uint64_t who{};
+    Vec3 axis[3]{}; // the thing's own, as the hand sees them
+};
+Kept kept[2];
+void keepTurned(float dt) {
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto& g = core.grabs()[i];
+        auto& k = kept[i];
+        if (g.phase == GrabPhase::None || !g.byHand || g.kind == TargetKind::Character || !palmsKnown[i]) {
+            k = {};
+            continue;
+        }
+        float m[16]{};
+        const auto entity = pointer(g.target);
+        if (!entity || !read(entity, m, sizeof(m)))
+            continue;
+        const Vec3 now[3]{normalized({m[0], m[1], m[2]}), normalized({m[4], m[5], m[6]}), normalized({m[8], m[9], m[10]})};
+        if (k.who != g.target) {
+            k.who = g.target;
+            for (int a = 0; a < 3; ++a)
+                k.axis[a] = palmTurns[i].conjugate().rotate(now[a]);
+            continue;
+        }
+        Vec3 off{};
+        for (int a = 0; a < 3; ++a)
+            off += cross(now[a], palmTurns[i].rotate(k.axis[a])) * .5f;
+        // In two hands neither wrist alone turns it.
+        const auto& o = core.grabs()[1 - i];
+        const float share = o.phase != GrabPhase::None && o.byHand && o.target == g.target ? .5f : 1.f;
+        for (auto& c : commands)
+            if (c.id == g.target && c.spins && !c.thrown && finite(off))
+                c.spin += off * (share * std::min(35.f, .6f / std::max(dt, .001f)));
+    }
+}
 void release(Tracked& t, bool thrown, Vec3 velocity, bool flung);
 // Somebody of the crowd: no body and no state machine to push, so the hand's
 // law moves him here, under Spidy's rays, and native_bodies draws him there.
@@ -1558,6 +1613,19 @@ bool vehicle(uint32_t handle) {
             return false;
     return true;
 }
+// native_rays::setSolids: all of those, and the loose things too, but not one
+// that a hand or a web has.
+bool solidToHands(uint32_t handle) {
+    if (!handle || (hero && actorHandle(hero) == handle))
+        return false;
+    for (const auto& c : candidates)
+        if (actorHandle(c.record) == handle)
+            return c.kind != Kind::bot && c.kind != Kind::pedestrian &&
+                   !std::any_of(core.grabs().begin(), core.grabs().end(), [&](const Grab& g) {
+                       return g.phase != GrabPhase::None && g.target == c.record;
+                   });
+    return true;
+}
 } // namespace
 
 uint32_t game_grab::start(uintptr_t gameBase, Call drive, Call driven, uint32_t kinds) {
@@ -1571,7 +1639,7 @@ uint32_t game_grab::start(uintptr_t gameBase, Call drive, Call driven, uint32_t 
     uint32_t result{};
     if (offered && (result = native_bodies::start(base)))
         offered = 0;
-    core = WebGrab(GrabConfig{});
+    core = WebGrab(easier()); // his own reach and aim: they were lost here before
     core.handGrab(true); // this build
     ties = WebTies(TieConfig{});
     tieReady = tiesAllowed = statesWatched = false;
@@ -1585,6 +1653,7 @@ uint32_t game_grab::start(uintptr_t gameBase, Call drive, Call driven, uint32_t 
     if (offered)
         watch.start(base, offered);
     native_rays::setVehicles(offered ? &vehicle : nullptr);
+    native_rays::setSolids(offered ? &solidToHands : nullptr);
     stepped = botsLanded = 0;
     AcquireSRWLockExclusive(&output);
     SpidyGrabData = {};
@@ -1601,6 +1670,7 @@ uint32_t game_grab::stop() {
     cancel();
     watch.stop();
     native_rays::setVehicles(nullptr);
+    native_rays::setSolids(nullptr);
     const auto result = offered ? native_bodies::stop() : 0u;
     offered = 0;
     AcquireSRWLockExclusive(&output);
@@ -1676,6 +1746,8 @@ Input game_grab::claim(float inputSeconds, const Input& in, const WorldQueries& 
     heroBody = player;
     for (unsigned i = 0; i < 2; ++i) {
         palms[i] = in.hands[i].palm.position;
+        palmTurns[i] = in.hands[i].palm.orientation;
+        tips[i] = palms[i] + in.hands[i].palm.orientation.rotate({0, -.1f, 0});
         palmsKnown[i] = in.hands[i].palmKnown && finite(palms[i]);
         squeezes[i] = in.hands[i].tracked && std::isfinite(in.hands[i].trigger) ? in.hands[i].trigger : 0.f;
     }
@@ -2430,6 +2502,7 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
     watchNeighbours(dt);
     commands.clear();
     core.step(dt, world, targets, commands);
+    keepTurned(dt);
     for (unsigned i = 0; i < 2; ++i) {
         const auto& g = core.grabs()[i];
         if (g.phase != GrabPhase::None && g.kind == TargetKind::Character)
@@ -2758,7 +2831,7 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
                 palmSpeed[i] = (from - palmBefore[i]) * (1 / dt);
             palmBefore[i] = from;
         }
-        const Vec3 eyes = heroBody.position + Vec3{0, .6f, 0};
+        const Vec3 eyes = heroBody.position + Vec3{0, .6f, 0}, shoulder = heroBody.position + Vec3{0, .4f, 0};
         for (const auto& c : candidates) {
             Vec3 at{};
             if ((c.kind != Kind::bot && c.kind != Kind::pedestrian && c.kind != Kind::throwable) ||
@@ -2783,14 +2856,36 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
                 continue;
             }
             Bones b;
-            if ((!hands[0] && !hands[1]) || !game_targets::live(base, c) || !bones(c, b))
+            if ((!hands[0] && !hands[1]) || !game_targets::live(base, c))
                 continue;
+            if (!bones(c, b)) {
+                // His bones are not known: a post as high and wide as he is.
+                const auto s = shape(c);
+                const Vec3 middle = at + Vec3{0, s.lift, 0};
+                for (unsigned i = 0; i < 2; ++i)
+                    if (hands[i]) {
+                        const Vec3 out = limbs::outOfPost(palms[i], middle, std::max(s.lift - .2f, 0.f), .2f, eyes);
+                        if (length(out) > length(push[i]))
+                            push[i] = out;
+                        if (length(out) > 0) {
+                            bumped[i] = c.record;
+                            bumpedAt[i] = GetTickCount64();
+                            gaps[i] = 0;
+                        }
+                    }
+                continue;
+            }
             for (unsigned i = 0; i < 2; ++i)
                 if (hands[i]) {
                     const auto where = [&](int joint) { return b.at(joint); };
                     if (const float gap = limbs::touch(b.joints, palms[i], where).gap; std::isfinite(gap))
                         gaps[i] = std::min(gaps[i], gap);
-                    const Vec3 out = limbs::outOf(b.joints, palms[i], eyes, where);
+                    const Vec3 out = limbs::handOut(b.joints, palms[i], tips[i], eyes, shoulder, where);
+                    if (length(out) > 0) {
+                        bumped[i] = c.record;
+                        bumpedAt[i] = GetTickCount64();
+                        gaps[i] = std::min(gaps[i], 0.f);
+                    }
                     if (length(out) > length(push[i]))
                         push[i] = out;
                     // Pushed, slower than a blow: he goes back, further from both hands.
@@ -2813,6 +2908,35 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
             if (limbCalls.note)
                 limbCalls.note(shove.both ? "hands: he is shoved with both" : "hands: he is shoved");
         }
+        // A hand that has something is drawn at the very place it took hold of,
+        // wherever that is now ("it should still be at the exact point I grabbed
+        // it", December 23); how thick that is, for its fingers.
+        float thick[2]{};
+        for (unsigned i = 0; i < 2; ++i) {
+            const auto& g = core.grabs()[i];
+            const auto* t = g.phase != GrabPhase::None && g.byHand && palmsKnown[i] ? track(g.target) : nullptr;
+            if (!t || t->gone)
+                continue;
+            const bool character = g.kind == TargetKind::Character;
+            Vec3 off{};
+            if (character && g.limb) {
+                Vec3 root{};
+                float reach{};
+                if (targets.limbRoot(g.target, g.limb, root, reach)) {
+                    const Vec3 way = g.limbAt - root;
+                    if (const float span = length(way); span > reach && span > .05f)
+                        off = way * (reach / span - 1);
+                }
+                thick[i] = limbs::isArm(g.limb) ? .04f : g.limb == limbs::skull ? .075f : .06f;
+            } else {
+                off = t->position + t->velocity * dt - core.heldCentre(static_cast<int>(i));
+                thick[i] = character ? .03f : std::clamp(shape(t->who).radius * .35f, .016f, .055f);
+            }
+            if (finite(off))
+                push[i] = limited(off, character ? .6f : .3f);
+        }
+        if (limbCalls.holding)
+            limbCalls.holding(thick);
         limbCalls.skin(push);
         if (limbCalls.nearby)
             limbCalls.nearby(gaps);

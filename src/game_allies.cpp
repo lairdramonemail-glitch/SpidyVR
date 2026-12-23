@@ -212,6 +212,7 @@ struct Comer {
     uint32_t handle{};
     uint64_t askedMs{}, sinceMs{}, farMs{};
     bool street{};
+    unsigned told{};
 };
 std::vector<Comer> comers;
 foes::Fight fightOn;
@@ -225,7 +226,7 @@ constexpr const char* rivalPaths[] = {"character/enemy/enm_meleethug/npc_tombsto
                                       "character/enemy/enm_meleethug/enm_shadow_melee.actor"};
 struct Trainee {
     uint32_t handle{};
-    unsigned body{}, dressed{}, round{};
+    unsigned body{}, dressed{}, round{}, told{};
     uint64_t sinceMs{}, askedMs{}, lookMs{}, beatenMs{}, awayMs{};
 };
 Trainee trainees[rival::most];
@@ -486,6 +487,17 @@ void readVoices() {
         if (is != INVALID_FILE_ATTRIBUTES && (is & FILE_ATTRIBUTE_DIRECTORY))
             own = beside + "\\voices";
     }
+    // Or in the game's own folder, which outlives a new Spidy folder (they were
+    // lost with the old one, December 23: "I only hear the old ones").
+    if (own.empty()) {
+        char game[MAX_PATH]{};
+        GetModuleFileNameA(nullptr, game, MAX_PATH);
+        std::string with = game;
+        with.resize(std::min(with.size(), with.find_last_of("\\/")));
+        const DWORD is = GetFileAttributesA((with + "\\spidy_voices").c_str());
+        if (is != INVALID_FILE_ATTRIBUTES && (is & FILE_ATTRIBUTE_DIRECTORY))
+            own = with + "\\spidy_voices";
+    }
     const bool here_ = !own.empty();
     if (here_ && !kept.empty())
         CreateDirectoryA(kept.c_str(), nullptr);
@@ -727,6 +739,142 @@ bool stands(uint32_t handle) {
     }
     return true;
 }
+// An enemy the game spawns is given to a fight's manager, which hands out what
+// each does (its "jobs"); one made here had none, never left its first state and
+// stood with his arms out (the player, December 23: "they all do t poses no
+// animation at all"). So as the game's own (c76600) does: a group of theirs, the
+// manager on an actor of its own, and whom they are after.
+constexpr const char* standInPath = "actors/conduitactor/conduit_actor_miles_standin.actor";
+constexpr uintptr_t newGroupRva = 0x190d0c0, joinRva = 0x159f760, addPartRva = 0x159cb80, managerOfRva = 0x498210,
+                    pairRva = 0x499670, targetsRva = 0x499260, againstRva = 0x4993c0, groupIsRva = 0x1d6c250,
+                    startRva = 0x48dea0, limitRva = 0x499240, dropGroupRva = 0x159f850,
+                    managerType = 0x6cb1fd0, combatType = 0x6cb14c0, machineType = 0x6c6d2f0;
+constexpr Check fightChecks[] = {
+    {newGroupRva, {0x40, 0x53, 0x55, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xec, 0x30, 0x48, 0x8b, 0xe9}},
+    {joinRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xec, 0x20, 0x8b}},
+    {addPartRva, {0x40, 0x55, 0x57, 0x41, 0x56, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0x74, 0x24, 0x50, 0x48, 0x8b}},
+    {managerOfRva, {0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x08, 0x48, 0x89, 0x70, 0x10, 0x57, 0x48, 0x83, 0xec, 0x70}},
+    {pairRva, {0x8b, 0x42, 0x14, 0x89, 0x81, 0xac, 0x04, 0x00, 0x00, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc}},
+    {targetsRva, {0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57, 0x48, 0x83, 0xec, 0x20, 0xb8}},
+    {againstRva, {0x40, 0x53, 0x55, 0x57, 0x48, 0x83, 0xec, 0x20, 0x33, 0xff, 0x89, 0x91, 0x44, 0x07, 0x00, 0x00}},
+    {groupIsRva, {0x89, 0x91, 0x68, 0x04, 0x00, 0x00, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc}},
+    {startRva, {0x40, 0x53, 0x48, 0x83, 0xec, 0x40, 0x48, 0x8b, 0xd9, 0x48, 0x8d, 0x05, 0xd0, 0xb4, 0x3c, 0x03}},
+    {limitRva, {0x45, 0x33, 0xc0, 0xb8, 0x80, 0x00, 0x00, 0x00, 0x85, 0xd2, 0x44, 0x0f, 0x45, 0xc2, 0x44, 0x3b}},
+    {dropGroupRva, {0x40, 0x57, 0x48, 0x83, 0xec, 0x20, 0x8b, 0x01, 0x48, 0x8b, 0xf9, 0x8b, 0xd0, 0xc1, 0xea, 0x14}},
+};
+int fightsKnown{}; // 1: the game's calls are where they should be; -1: not
+struct Side {
+    uint32_t group{}, owner{};
+    bool begun{};
+    std::vector<uint32_t> in;
+};
+Side foesSide, rivalsSide;
+uintptr_t heroNow{}; // the player's own actor, a frame old at most
+uintptr_t partOf(uintptr_t actor, uintptr_t type) {
+    using Find = uintptr_t(__fastcall*)(uintptr_t, uintptr_t);
+    return value<uint16_t>(actor + 0x88) ? at<Find>(findInTableRva)(actor + 0x80, base + type)
+                                         : at<Find>(findInListRva)(actor + 0x58, base + type);
+}
+uint32_t handleOf(uintptr_t actor) {
+    return (value<uint16_t>(actor + 0x10) & 0x7ffu) << 20 | (value<uint32_t>(actor + 0xc) & 0xfffffu);
+}
+void endSide(Side& s) {
+    if (s.owner && actorOf(s.owner))
+        at<void(__fastcall*)(uint32_t)>(removeRva)(s.owner);
+    if (s.group)
+        at<void(__fastcall*)(uint32_t*)>(dropGroupRva)(&s.group);
+    s = {};
+}
+// `who` (an actor's handle) is one of them from now on. False: not yet.
+bool joinSide(Side& s, uint32_t who, uintptr_t against) {
+    if (!fightsKnown)
+        fightsKnown = std::all_of(std::begin(fightChecks), std::end(fightChecks), same) ? 1 : -1;
+    if (fightsKnown < 0 || !who || !actorOf(who) || !against)
+        return fightsKnown < 0;
+    if (std::find(s.in.begin(), s.in.end(), who) != s.in.end())
+        return true;
+    if (!s.owner || !actorOf(s.owner)) {
+        s.owner = 0;
+        const auto asset = assetOf(standInPath);
+        if (!asset) {
+            ask(standInPath);
+            return false;
+        }
+        allies::Pose pose;
+        pose.position = value<uintptr_t>(actorOf(who)) ? value<Vec3>(value<uintptr_t>(actorOf(who)) + 0x30) : Vec3{};
+        pose.forward = {0, 0, 1};
+        alignas(16) float m[16];
+        matrixOf(pose, 0, m);
+        s.owner = create(asset, m);
+        if (!s.owner)
+            return false;
+        s.begun = false;
+    }
+    if (!s.group) {
+        uint32_t made{};
+        at<uint32_t*(__fastcall*)(uintptr_t, uint32_t*, const char*, uintptr_t)>(newGroupRva)(base + actorSystem, &made,
+                                                                                              "SpidyFight", 0);
+        s.group = made;
+        if (!made)
+            return false;
+    }
+    if (!at<bool(__fastcall*)(uint32_t*, const uint32_t*, int)>(joinRva)(&s.group, &who, 1))
+        return false;
+    s.in.push_back(who);
+    if (!s.begun) {
+        s.begun = true;
+        using Add = uintptr_t(__fastcall*)(uintptr_t, uintptr_t, uintptr_t);
+        using Set = void(__fastcall*)(uintptr_t, uint32_t);
+        const auto owner = actorOf(s.owner);
+        const auto manager = at<Add>(addPartRva)(owner, base + managerType, 0);
+        const auto combat = manager ? at<Add>(addPartRva)(value<uintptr_t>(manager + 8), base + combatType, 0) : 0;
+        if (combat) {
+            const uint32_t hero = handleOf(against);
+            at<void(__fastcall*)(uintptr_t, uintptr_t)>(pairRva)(manager, combat);
+            at<void(__fastcall*)(uintptr_t, const uint32_t*, int, int)>(targetsRva)(manager, &hero, 1, 1);
+            at<Set>(againstRva)(manager, hero);
+            at<Set>(groupIsRva)(manager, s.group);
+            at<Set>(groupIsRva)(combat, s.group);
+            at<void(__fastcall*)(uintptr_t)>(startRva)(combat);
+            at<Set>(limitRva)(manager, 0);
+        }
+        game_fp::note(combat ? "fight: the game's own manager has them" : "fight: no manager could be made");
+    }
+    return true;
+}
+// Its own guard: were the game to refuse, they are as they were before this.
+void join(Side& s, uint32_t who, uintptr_t against) {
+    __try {
+        joinSide(s, who, against);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        fightsKnown = -1;
+        game_fp::note("fight: the game refused the manager; they are without one");
+    }
+}
+// For the log: what he is doing, by the game's name for it.
+void tellState(uint32_t who, const char* name, unsigned after) {
+    const auto actor = actorOf(who);
+    if (!actor || fightsKnown <= 0)
+        return;
+    const auto machine = partOf(actor, machineType);
+    const auto state = machine ? value<uintptr_t>(machine + 0x70) : 0; // as 20de270 has it
+    char of[64] = "none";
+    if (state) {
+        // Its class, by the type information before its table.
+        const auto locator = value<uintptr_t>(value<uintptr_t>(state) - 8);
+        const auto text = reinterpret_cast<const char*>(base + value<uint32_t>(locator + 12) + 16);
+        std::snprintf(of, sizeof(of), "%.60s", text);
+    }
+    char line[160];
+    std::snprintf(line, sizeof(line), "fight: %s after %u s: %s", name, after, of);
+    game_fp::note(line);
+}
+void tell(uint32_t who, const char* name, unsigned after) {
+    __try {
+        tellState(who, name, after);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
 void come(foes::Foe who, bool street, uint64_t now) {
     if (comers.size() < 12)
         comers.push_back({who, 0, 0, now, 0, street});
@@ -783,6 +931,9 @@ void stepFoes(const allies::Exchange& e, bool street, uint64_t now) {
         const auto actor = actorOf(c.handle);
         if (!actor)
             continue;
+        join(foesSide, c.handle, heroNow);
+        if (c.told < 3 && now - c.sinceMs > (c.told == 0 ? 1500u : c.told == 1 ? 5000u : 15000u))
+            tell(c.handle, foes::names[k], static_cast<unsigned>((now - c.sinceMs) / 1000)), ++c.told;
         const auto instance = value<uintptr_t>(actor);
         const Vec3 at = instance ? value<Vec3>(instance + 0x30) : e.hero;
         c.farMs = length(at - e.hero) > 130 ? c.farMs ? c.farMs : now : 0;
@@ -802,6 +953,8 @@ void stepFoes(const allies::Exchange& e, bool street, uint64_t now) {
         }
         return late || gone || beaten;
     });
+    if (comers.empty() && !fightOn.waves && foesSide.begun)
+        endSide(foesSide);
     if (fightOn.waves && comers.empty() && now - waveMs > 2500) {
         if (++fightWave < fightOn.waves)
             wave(now);
@@ -820,6 +973,7 @@ void endTraining(const char* why) {
             at<void(__fastcall*)(uint32_t)>(removeRva)(t.handle);
         t = {};
     }
+    endSide(rivalsSide);
     char line[80];
     std::snprintf(line, sizeof(line), "training: over, %s", why);
     game_fp::note(line);
@@ -936,6 +1090,7 @@ void stepTraining(const allies::Exchange& e, uint64_t now) {
             t.handle = create(asset, m);
             t.lookMs = t.awayMs = t.beatenMs = 0;
             t.dressed = 0;
+            t.told = 0;
             t.sinceMs = now;
             ++t.round;
             char line[128];
@@ -961,6 +1116,9 @@ void stepTraining(const allies::Exchange& e, uint64_t now) {
             }
             continue;
         }
+        join(rivalsSide, t.handle, heroNow);
+        if (t.told < 3 && now - t.sinceMs > (t.told == 0 ? 1500u : t.told == 1 ? 5000u : 15000u))
+            tell(t.handle, names[i], static_cast<unsigned>((now - t.sinceMs) / 1000)), ++t.told;
         if (now - t.lookMs > 300) {
             t.lookMs = now;
             const auto model = assetId(modelPath(i));
@@ -989,11 +1147,65 @@ void stepTraining(const allies::Exchange& e, uint64_t now) {
         }
     }
 }
+// The black suit's tendrils, as the player's own mod has them: its actor, by
+// the hero, its joints laid by native_body along the lines the hands give.
+constexpr const char* tendrilPaths[2] = {"equipment/projectile/proj_holodecoy/tendrils.actor",
+                                         "environment/props/manmade/rv_gbl_prop_ottos_lab_tech_ball_01/tendrils.model"};
+uint32_t tendrilHandle{};
+uint64_t tendrilOnMs{}, tendrilTryMs{};
+unsigned tendrilMade{};
+void stepTendrils(uint64_t now) {
+    static int there{}; // the mod's files are installed: 1, or not: -1
+    if (!there)
+        there = archivedAs(assetId(tendrilPaths[0]), 0, "the symbiote's own tendrils");
+    if (there <= 0)
+        return;
+    if (formNow.load() == static_cast<uint32_t>(powers::Form::symbiote) &&
+        powerNow.load() == static_cast<uint32_t>(powers::Power::tendrils))
+        tendrilOnMs = now;
+    const bool on = tendrilOnMs && now - tendrilOnMs < 500 && heroNow;
+    const auto actor = actorOf(tendrilHandle);
+    if (!on) {
+        native_body::tendrilActor(0);
+        if (actor)
+            at<void(__fastcall*)(uint32_t)>(removeRva)(tendrilHandle);
+        tendrilHandle = 0;
+        return;
+    }
+    const auto his = value<uintptr_t>(heroNow);
+    if (!his)
+        return;
+    allies::Pose pose;
+    pose.position = value<Vec3>(his + 0x30);
+    pose.forward = {0, 0, 1};
+    alignas(16) float m[16];
+    matrixOf(pose, 0, m);
+    if (!actor) {
+        tendrilHandle = 0;
+        native_body::tendrilActor(0);
+        if (now - tendrilTryMs < 250 || tendrilMade > 60)
+            return;
+        tendrilTryMs = now;
+        const auto asset = assetOf(tendrilPaths[0]);
+        if (!asset)
+            return ask(tendrilPaths[0]);
+        tendrilHandle = create(asset, m);
+        ++tendrilMade;
+        game_fp::note(tendrilHandle ? "tendrils: the mod's own are out" : "tendrils: the mod's own could not be made");
+        return;
+    }
+    if (const auto instance = value<uintptr_t>(actor))
+        at<void(__fastcall*)(uintptr_t, const float*, uintptr_t)>(setMatrixRva)(instance, m, instance + 0x70);
+    native_body::tendrilActor(actor);
+}
 bool step(bool inGame, bool street) {
     __try {
         const auto now = GetTickCount64();
         if (!inGame) {
             // A loading screen: what was there goes with its level.
+            foesSide = rivalsSide = {};
+            tendrilHandle = 0;
+            native_body::tendrilActor(0);
             comers.clear();
             fightOn = {};
             training = 0;
@@ -1056,6 +1268,7 @@ bool step(bool inGame, bool street) {
         stepFoes(e, street, now);
         stepTraining(e, now);
         stepBlast(e, now);
+        stepTendrils(now);
         preyNow = e.prey;
         preyWatched = e.watched != 0;
         AcquireSRWLockExclusive(&boutLock);
@@ -1219,8 +1432,8 @@ template <class F> bool hook(uintptr_t rva, void* detour, F& original) {
 }
 } // namespace
 
-int game_allies::archived(uint64_t id, uint32_t bytes, const char* what) {
-    return archivedAs(id, bytes, what);
+int game_allies::archived(const char* path, const char* what) {
+    return archivedAs(assetId(path), 0, what);
 }
 void game_allies::install(uintptr_t gameBase) {
     base = gameBase;
@@ -1353,10 +1566,11 @@ game_allies::Seen game_allies::powersSeen() {
 void game_allies::pullUp() {
     pullPresses.fetch_add(1);
 }
-void game_allies::update(bool inGame, bool street) {
+void game_allies::update(uint64_t heroRecord, bool street) {
     if (!ready)
         return;
-    if (!step(inGame, street) && ++faults >= 3) {
+    heroNow = heroRecord;
+    if (!step(heroRecord != 0, street) && ++faults >= 3) {
         ready = false; // not again this session
         AcquireSRWLockExclusive(&webLock);
         webCount = 0;

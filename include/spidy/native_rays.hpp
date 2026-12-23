@@ -53,6 +53,10 @@ static_assert(sizeof(Hit) == 88 && sizeof(Data) == 784);
 inline bool vehicleSurface(const Hit& hit) {
     return hit.count && (hit.bodyMatches & 2);
 }
+// What a hand stops at (setSolids): bit 2, on the hands' own rays.
+inline bool handSurface(const Hit& hit) {
+    return hit.count && (hit.bodyMatches & 4);
+}
 inline bool fixedSurface(const Hit& hit) {
     // Reflected hknpBody layout: motionId +0x40, flags +0x44, ID +0x70.
     // Native motion-property updates skip flags bit 1; the captured static

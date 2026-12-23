@@ -16,7 +16,7 @@ void uninstall();
 void minds(unsigned long(__stdcall* exchange)(void*));
 // Called on the game's main thread each update (game_extras). street: free in
 // the city, where villains may join a crime (foes::Street).
-void update(bool inGame, bool street);
+void update(uint64_t heroRecord, bool street);
 // Starts a place's fight around him; false: one is on, or it cannot be. Main
 // thread.
 bool fight(const foes::Fight&);
@@ -70,7 +70,7 @@ struct Seen {
 Seen powersSeen();
 // Whether the game's archives hold this asset in this size (a mod's): 1, -1
 // for another, 0 not known yet. `what`: its name for the log.
-int archived(uint64_t id, uint32_t bytes, const char* what);
+int archived(const char* path, const char* what);
 // The game plays a scene of its own now (a cutscene, a load): they are gone for
 // as long, and beside him again after. Each frame; any thread.
 void scene(bool on);

@@ -743,6 +743,11 @@ void palmsNear(const float gap[2]) {
     palmGap[1] = gap[1];
     palmGapAt = GetTickCount64();
 }
+std::atomic<float> thickHeld[2]{};
+void handsHolding(const float thick[2]) {
+    thickHeld[0] = thick[0];
+    thickHeld[1] = thick[1];
+}
 float gapOf(unsigned hand) {
     return GetTickCount64() - palmGapAt.load() < 120 ? palmGap[hand].load() : 99.f;
 }
@@ -6221,7 +6226,9 @@ DWORD WINAPI run(void*) {
                                 f.stickY = hand.stickY;
                                 // An arm, a gun or a web: as thick as it is.
                                 f.held = his.phase && his.byHand
-                                             ? (his.kind == static_cast<uint32_t>(game_targets::Kind::throwable) ? .06f : .045f)
+                                             ? (thickHeld[i].load() > 0 ? thickHeld[i].load()
+                                                : his.kind == static_cast<uint32_t>(game_targets::Kind::throwable) ? .06f
+                                                                                                                 : .045f)
                                          : (doing.gripping || doing.holding) && std::max(hand.squeeze, doing.web) > .3f ? .012f
                                                                                                                        : 0.f;
                                 f.reaching = !his.phase && fightNear && length(skinNow[i]) < .001f && speed < 1.2f;
@@ -6231,7 +6238,9 @@ DWORD WINAPI run(void*) {
                             // Quickly out to an enemy's skin, softly back from it.
                             const Vec3 skin = skinOf(i);
                             skinNow[i] += (skin - skinNow[i]) *
-                                          (1 - std::exp(-seconds * (length(skin) > length(skinNow[i]) ? 60.f : 18.f)));
+                                          (1 - std::exp(-seconds * (grabState.hands[i].phase && grabState.hands[i].byHand ? 120.f
+                                                                 : length(skin) > length(skinNow[i])                  ? 60.f
+                                                                                                      : 18.f)));
                             pose.hands[i] = {motion.grips[i].position + skinNow[i] - motion.anchor, motion.grips[i].orientation,
                                              tracked && !knockedOver ? 1u : 0u, fingered.fist}; // limp: the arms are not his
                             pose.shoot[i] = fingered.shoot;
@@ -6290,6 +6299,41 @@ DWORD WINAPI run(void*) {
                         native_body::fingers(liveHands);
                         native_body::crouching(lowNow && !motion.ventCrawl);
                         native_body::submit(pose);
+                        // The black suit's tendrils, where the mod's own are
+                        // drawn: the hands' two, and two over his shoulders.
+                        static float outNow{};
+                        const bool out = formWas == powers::Form::symbiote && powerIs == powers::Power::tendrils;
+                        outNow = std::clamp(outNow + (out ? 4.f : -4.f) * std::clamp(frame.seconds, 0.f, .05f), 0.f, 1.f);
+                        if (outNow > 0 && validTrackedPose(motion.headPose)) {
+                            const auto reach_ = game_allies::powersSeen();
+                            const Vec3 look = motion.headPose.orientation.rotate({0, 0, -1});
+                            const Vec3 level = length(Vec3{look.x, 0, look.z}) > .2f ? normalized(Vec3{look.x, 0, look.z})
+                                                                                     : Vec3{0, 0, -1};
+                            const Vec3 right = cross(level, {0, 1, 0});
+                            const float moment = static_cast<float>(GetTickCount64() % 1'000'000) * .001f;
+                            tendril_rig::Lines lines;
+                            for (unsigned hand = 0; hand < 2; ++hand) {
+                                const Vec3 side = right * (hand ? 1.f : -1.f);
+                                const Vec3 root = motion.headPose.position + Vec3{0, -.38f, 0} - level * .2f + side * .1f;
+                                const Vec3 idle = root + (side * .55f + Vec3{0, .75f, 0} + level * .15f) * outNow;
+                                Vec3 tip = idle + side * .1f;
+                                if (motion.swing.hands[hand].tracked) {
+                                    const Vec3 at = motion.grips[hand].position;
+                                    Vec3 more = powers::tendrilBeyond(at - motion.headPose.position, outNow);
+                                    if (length(more) > reach_.tendril[hand] + .3f && length(more) > .01f)
+                                        more = normalized(more) * (reach_.tendril[hand] + .1f); // a wall stops it
+                                    tip = root + (at + more - root) * outNow;
+                                }
+                                for (unsigned k = 0; k < tendril_rig::points; ++k) {
+                                    const float u = static_cast<float>(k) / (tendril_rig::points - 1);
+                                    lines[hand].at[k] = powers::tendrilAt(root, tip, side, u, moment, hand * 2.f) - motion.anchor;
+                                    lines[hand + 2].at[k] = powers::tendrilAt(root + Vec3{0, .1f, 0}, idle, side, u, moment, hand * 3.f + 1) -
+                                                            motion.anchor;
+                                }
+                                lines[hand].thick = lines[hand + 2].thick = std::max(outNow, .02f);
+                            }
+                            native_body::tendrilLines(lines);
+                        }
                     }
                     // Keep publishing tracking while the engine renders earlier
                     // commands. The presentation loop no longer waits for this pose.
@@ -6817,7 +6861,7 @@ DWORD WINAPI run(void*) {
                             shownOut = std::clamp(shownOut + (tendrilsOn ? 4.f : -4.f) *
                                                                  std::clamp(static_cast<float>(shown - shownAt) * 1e-9f, 0.f, .05f), 0.f, 1.f);
                             shownAt = shown;
-                            if (shownOut > 0 && validTrackedPose(rendered.headPose)) {
+                            if (shownOut > 0 && !native_body::tendrilsSeen() && validTrackedPose(rendered.headPose)) {
                                 const Vec3 look = rendered.headPose.orientation.rotate({0, 0, -1});
                                 const Vec3 level = length(Vec3{look.x, 0, look.z}) > .2f
                                                        ? normalized(Vec3{look.x, 0, look.z}) : Vec3{0, 0, -1};
@@ -7457,6 +7501,7 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyXrStart(void* input) {
         calls.skin = &handSkin;
         calls.note = &game_fp::note;
         calls.nearby = &palmsNear;
+        calls.holding = &handsHolding;
         grabLimbs(&calls);
     }
     sampleTie = reinterpret_cast<BridgeCall>(GetProcAddress(rays, "SpidyTieSample"));

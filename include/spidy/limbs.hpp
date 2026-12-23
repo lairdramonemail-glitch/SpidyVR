@@ -262,6 +262,34 @@ template <class At> Vec3 outOf(const Joints& joints, Vec3 hand, Vec3 eyes, At at
     return limited(best, .4f);
 }
 
+// The whole hand, palm to fingertips, out of him; and an arm that goes in at
+// his front does not come out of his back (the player, December 23: "I don't
+// want my hands passing through anything"): from the shoulder on, it stops where
+// it first meets his trunk or his head.
+template <class At> Vec3 handOut(const Joints& joints, Vec3 palm, Vec3 tip, Vec3 eyes, Vec3 shoulder, At at) {
+    const Vec3 arm = palm - shoulder;
+    const float span = length(arm);
+    Vec3 out;
+    if (finite(arm) && span > .25f && span < 2.5f && joints.pelvis >= 0 && joints.chest >= 0) {
+        const Vec3 low = at(joints.pelvis), high = at(joints.chest);
+        const Vec3 skull = joints.head >= 0 ? headCentre(high, at(joints.head)) : high;
+        const auto inside = [&](Vec3 p) {
+            float s{};
+            return toSegment(p, low, high, s) < .145f || (joints.head >= 0 && length(p - skull) < .1f);
+        };
+        // Someone already in his face: the skin alone, below.
+        if (!inside(shoulder + arm * (.2f / span)))
+            for (float d = .22f; d < span; d += .02f)
+                if (inside(shoulder + arm * (d / span))) {
+                    out = arm * ((d - .02f) / span - 1);
+                    break;
+                }
+    }
+    out += outOf(joints, palm + out, eyes, at);
+    out += outOf(joints, (palm + tip) * .5f + out, eyes, at);
+    out += outOf(joints, tip + out, eyes, at);
+    return finite(out) ? limited(out, .8f) : Vec3{};
+}
 // The same out of a thing about as wide as it is high.
 inline Vec3 outOfBall(Vec3 hand, Vec3 centre, float round, Vec3 eyes) {
     Vec3 d = hand - centre;
@@ -270,6 +298,10 @@ inline Vec3 outOfBall(Vec3 hand, Vec3 centre, float round, Vec3 eyes) {
     const Vec3 way = normalized(eyes - centre);
     d -= way * dot(d, way);
     return limited(centre + d + way * std::sqrt(std::max(round * round - dot(d, d), 0.f)) - hand, .4f);
+}
+// Somebody whose bones are not known: as a post of his own height and width.
+inline Vec3 outOfPost(Vec3 hand, Vec3 middle, float half, float round, Vec3 eyes) {
+    return outOfBall(hand, middle + Vec3{0, std::clamp(hand.y - middle.y, -half, half), 0}, round, eyes);
 }
 // A palm pushed into somebody, slower than a blow: a shove, which sends him
 // back; with both palms at once, further. One at a time, with a pause.
@@ -587,6 +619,9 @@ struct Calls {
     void (*nearby)(const float gap[2]){};
     // A line for the session's log.
     void (*note)(const char* text){};
+    // How thick what each hand has is where it has it (a radius, metres; 0
+    // nothing): its fingers close round that.
+    void (*holding)(const float thick[2]){};
 };
 constexpr std::uint32_t most = 4;
 // A weapon comes out of the hand of an arm the player pulls: this far from

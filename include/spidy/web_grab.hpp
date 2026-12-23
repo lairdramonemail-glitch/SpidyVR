@@ -135,6 +135,10 @@ struct GrabConfig {
     // is held. He stays on his feet until the hand lifts or drags him: it is
     // liftMiss metres from where it holds him, or moves at liftSpeed.
     bool handGrabCharacters = false;
+    // With `moves`, in between he stands where he stands: pulled along on his
+    // feet he slid ("their whole body acting as if it's on roller skates", the
+    // player, December 23). By a limb it is limbGive past its reach.
+    float limbGive = .22f;
     float liftMiss = .25f, liftSpeed = 2, characterReach = 1.3f, characterSlip = 3;
     // On his feet (or hanging from a web), a grip squeezed with the hand
     // within handNear of something it could take shoots no web: kept squeezed,
@@ -275,6 +279,11 @@ class WebGrab {
         config_.yankOnlyCharacters = on;
     }
     // GrabConfig::handGrab, switched during play.
+    // Where the centre of what this hand has should be, for it to be just where
+    // the hand took it: the hand is drawn off by what is missing.
+    Vec3 heldCentre(int hand) const {
+        return hands_[hand].palm + holdFrame(hand).rotate(hands_[hand].offset);
+    }
     void handGrab(bool on) {
         config_.handGrab = config_.handGrabCharacters = on;
     }

@@ -99,6 +99,20 @@ bool vehicleBody(uintptr_t world, const Hit& hit) {
            read(pointer(world + 0x28) + (hit.bodyId & 0xffffffull) * 0xc0 + 0x98, &handle, 4) && (handle >> 24) &&
            test(handle);
 }
+// What a hand stops at (the player, December 23: "my hands pass through ...
+// certain objects and walls"): the city, cars, and whatever else has a body of
+// its own, also what he himself walks through; but nobody (their bones stop a
+// hand, limbs::handOut), not himself and not what a hand has.
+std::atomic<VehicleTest> solids{};
+bool handBody(uintptr_t world, const Hit& hit) {
+    if (fixedSurface(hit))
+        return true;
+    const auto test = solids.load();
+    uint32_t handle{};
+    return test && hit.count && hit.bodyMatches && hit.broadPhaseId != 0xffffffff &&
+           read(pointer(world + 0x28) + (hit.bodyId & 0xffffffull) * 0xc0 + 0x98, &handle, 4) && (handle >> 24) &&
+           test(handle);
+}
 // The player's body (native_rays::BodyFilter): his MoverManager (the registry's
 // component of that table on his record), the game's collision profiles and
 // what was last read of his. Packed as categories | types << 32.
@@ -131,7 +145,8 @@ BodyFilter currentBody() {
 uint32_t queryOne(void* world, const void* nativeQuery, const Ray& ray, Hit& result, bool bodyOnly = false,
                   bool cityOnly = false) {
     result.ray = ray;
-    const BodyFilter body = bodyOnly ? currentBody() : BodyFilter{};
+    const bool handOnly = bodyOnly && !cityOnly && (ray.tag == 8 || ray.tag == 9); // HandCollision::firstTag
+    const BodyFilter body = bodyOnly && !handOnly ? currentBody() : BodyFilter{};
     alignas(16) uint8_t query[0x70]{};
     if (!read(reinterpret_cast<uintptr_t>(nativeQuery), query, 0x30))
         return 2101;
@@ -172,6 +187,17 @@ uint32_t queryOne(void* world, const void* nativeQuery, const Ray& ray, Hit& res
             return 2104;
         if (!meets(body, get<uint32_t>(hit, 0x78)))
             continue;
+        if (handOnly) {
+            if (fraction > result.fraction)
+                continue;
+            Hit one;
+            one.count = 1;
+            one.bodyId = get<uint32_t>(hit, 0x48);
+            one.filter = get<uint32_t>(hit, 0x78);
+            bodyMetadata(reinterpret_cast<uintptr_t>(world), one);
+            if (!handBody(reinterpret_cast<uintptr_t>(world), one))
+                continue;
+        }
         if (cityOnly) {
             // Only what stays where it is, and cars: somebody's body is no
             // floor and no wall (the other Spider-Men's own among them).
@@ -328,6 +354,8 @@ void cast(void* world, const void* nativeQuery, void* nativeCollector) {
             break;
         if (vehicleBody(reinterpret_cast<uintptr_t>(world), results[i]))
             results[i].bodyMatches |= 2;
+        if (batch.rays[i].tag == 8 || batch.rays[i].tag == 9)
+            results[i].bodyMatches |= results[i].count ? 4 : 0; // sorted above
         ++count;
     }
     LARGE_INTEGER qpc{};
@@ -358,6 +386,9 @@ void cast(void* world, const void* nativeQuery, void* nativeCollector) {
 } // namespace
 void spidy::native_rays::setVehicles(VehicleTest value) {
     vehicles = value;
+}
+void spidy::native_rays::setSolids(VehicleTest value) {
+    solids = value;
 }
 void spidy::native_rays::setVisitor(Visitor value) {
     visitor = value;

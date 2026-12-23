@@ -34,7 +34,7 @@ class HandCollision {
             if (hit.ray.tag < firstTag || hit.ray.tag >= firstTag + 2) continue;
             auto& plane = planes_[hit.ray.tag - firstTag];
             plane = {};
-            if ((native_rays::fixedSurface(hit) || native_rays::vehicleSurface(hit)) && std::isfinite(hit.fraction) &&
+            if ((native_rays::fixedSurface(hit) || native_rays::vehicleSurface(hit) || native_rays::handSurface(hit)) && std::isfinite(hit.fraction) &&
                 hit.fraction >= 0 && hit.fraction < 1 && finite(hit.position) && finite(hit.normal) &&
                 finite(hit.ray.origin) && finite(hit.ray.direction) &&
                 std::abs(length(hit.ray.direction) - 1) < .001f &&
