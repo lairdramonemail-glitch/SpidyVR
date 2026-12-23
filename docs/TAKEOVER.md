@@ -8,6 +8,7 @@ Not built yet.
 - Off: webs of every kind, mask gesture, gadget wheel, perch, every other Spider-Man power.
 - Combat: fists first. Lock on and lunge within 5 m; the lunge is sometimes a kick.
 - Guns: picked up by hand and fired. Down at the waist it reloads. Magazine by weapon.
+- Reload: a sound (the game's own if it has one, else a clip of the player's) and a display: rounds left by the gun, low, empty, reloading; in the chosen UI style.
 - Guns are solid: they pass through neither the player, others nor the world.
 
 Notes
