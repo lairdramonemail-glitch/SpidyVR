@@ -15509,6 +15509,14 @@ int main() {
             const auto w=takeover::wave(on,44100);check(w.size()>44+2*44100&&w[0]=='R'&&w[8]=='W'&&w.size()%2==0,"no sound");}
         takeover::Takeover k;k.start(true);float t=0;for(;k.view().on&&t<20;t+=1.f/90)k.update(1.f/90,false);check(t<10,"a suit that never comes keeps him covered");
     });
+    test("a T-pose switches his arms for the tendrils once, held, open, level; nothing else he does is one", [] {
+        const float dt=1.f/90;const auto held=[&](Vec3 l,Vec3 r_,bool sq,float seconds,int times){powers::TPose p;int n=0;const bool tr[2]{true,true},s_[2]{sq,sq};
+            for(int k=0;k<times;++k){for(float t=0;t<seconds;t+=dt){const Vec3 h[2]{l,r_};n+=p.update(dt,true,h,tr,s_);}for(int i=0;i<30;++i){const Vec3 h[2]{{-.2f,-.6f,-.3f},{.2f,-.6f,-.3f}};n+=p.update(dt,true,h,tr,s_);}}return n;};
+        const Vec3 l{-.72f,-.2f,-.05f},r_{.72f,-.18f,-.05f};check(held(l,r_,false,1.5f,1)==1&&held(l,r_,false,1.f,3)==3,"not once a pose");
+        check(held(l,r_,false,.3f,1)==0&&held(l,r_,true,1,1)==0,"too soon, or with the grips held");
+        check(held({-.5f,-.2f,-.5f},{.5f,-.2f,-.5f},false,1,1)==0&&held({-.72f,.3f,0},{.72f,-.5f,0},false,1,1)==0&&held({-.3f,-.2f,0},{.3f,-.2f,0},false,1,1)==0&&held({-.4f,-.9f,0},{.4f,-.9f,0},false,1,1)==0,"by another pose");
+        const float a=.8f;check(held({-.72f*std::cos(a),-.2f,.72f*std::sin(a)},{.72f*std::cos(a),-.2f,-.72f*std::sin(a)},false,1,1)==1,"only as he faces one way");
+    });
     test("tendril limbs: the arm ends in the hand and leaves the eyes free; the legs stand still, step after him one at a time and trail in the air", [] {
         namespace tl=tendril_limbs;const Vec3 eyes{0,1.7f,0};
         for(int n=0;n<200;++n){const float a=n*.37f,r=.2f+.017f*n;const Vec3 tip=eyes+Vec3{std::sin(a)*r,-.2f+.5f*std::sin(a*1.7f),-std::cos(a)*r},root{.17f,1.43f,.08f};

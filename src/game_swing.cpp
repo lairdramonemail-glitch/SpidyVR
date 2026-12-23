@@ -1024,7 +1024,7 @@ void visit(const native_rays::QueryContext& world) {
                 const bool free[2]{!(busy & 1u) && !knock.on(), !(busy & 2u) && !knock.on()};
                 if (game_grab::powers(seconds, in, free, world))
                     busy = 3; // the triggers are a power's
-                game_shooter::update(seconds, in, busy, config.record, feet, world);
+                game_shooter::update(seconds, game_grab::fromTendrils(in), busy, config.record, feet, world);
             }
             if (enabled && !world.error())
                 previewAims(c, in, player, world);

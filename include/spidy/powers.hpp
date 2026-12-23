@@ -264,6 +264,45 @@ class TendrilsOut {
     bool out_{};
     float since_{};
 };
+// His own arms or the tendrils (the player, December 23: "in symbiote mode you
+// do a t pose and the tendrils come out, switch controls from hands to
+// tendrils", "revert back t pose again or switch back to Spidey"): both arms
+// straight out to the sides, open, held a moment. The arms down again before
+// the next. Hands from the head and the way he looks, level; metres.
+class TPose {
+  public:
+    static constexpr float out = .5f, held = .45f;
+    // The share of the hold that is done.
+    float share() const {
+        return std::clamp(for_ / held, 0.f, 1.f);
+    }
+    bool update(float dt, bool may, const Vec3 (&hands)[2], const bool (&tracked)[2], const bool (&squeezed)[2]) {
+        dt = std::isfinite(dt) ? std::clamp(dt, 0.f, .1f) : 0.f;
+        bool pose = may && tracked[0] && tracked[1] && !squeezed[0] && !squeezed[1] && finite(hands[0]) && finite(hands[1]);
+        if (pose) {
+            const Vec3 a{hands[0].x, 0, hands[0].z}, b{hands[1].x, 0, hands[1].z};
+            const float la = length(a), lb = length(b);
+            pose = la > out && lb > out && dot(a, b) < -.88f * la * lb && std::abs(hands[0].y - hands[1].y) < .22f &&
+                   hands[0].y > -.45f && hands[0].y < .12f && hands[1].y > -.45f && hands[1].y < .12f;
+        }
+        if (!pose) {
+            for_ = 0;
+            done_ = false;
+            return false;
+        }
+        if (done_)
+            return false;
+        for_ += dt;
+        if (for_ < held)
+            return false;
+        for_ = 0;
+        return done_ = true;
+    }
+
+  private:
+    float for_{};
+    bool done_{};
+};
 // The slam: both fists up at his head, then both down hard together.
 // Hands from the head, metres, in his own space.
 class FistSlam {

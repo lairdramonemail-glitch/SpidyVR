@@ -124,6 +124,7 @@ bool powers(float dt, const Input&, const bool (&free)[2], const WorldQueries&);
 // The black suit's tendrils out: the same input, each hand at its tendril's
 // end, for what takes hold and strikes; else as it was. Never through a wall.
 Input tendrils(float dt, const Input&, const WorldQueries&);
+Input fromTendrils(const Input& in);
 bool symbiote();
 // What that makes of a fist's blow as it lands.
 struct Boost {

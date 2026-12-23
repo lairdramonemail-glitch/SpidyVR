@@ -2801,6 +2801,19 @@ Input game_grab::tendrils(float dt, const Input& in, const WorldQueries& world) 
     ReleaseSRWLockExclusive(&allyLock);
     return r;
 }
+// The web shooter's aim from the tendrils' ends.
+Input game_grab::fromTendrils(const Input& in) {
+    Input r = in;
+    AcquireSRWLockShared(&allyLock);
+    const float beyond[2]{allyData.tendril[0], allyData.tendril[1]};
+    ReleaseSRWLockShared(&allyLock);
+    for (int i = 0; i < 2; ++i) {
+        const Vec3 arm = trackingTurn(in).rotate(in.hands[i].gripRelativeToHead) - powers::tendrilRoot;
+        if (tendrilsOut.load() && beyond[i] > .02f && in.hands[i].tracked && finite(arm) && length(arm) > .05f)
+            r.hands[i].aim.position += normalized(arm) * beyond[i];
+    }
+    return r;
+}
 bool game_grab::symbiote() {
     return symbioteOn.load();
 }

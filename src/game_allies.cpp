@@ -7,6 +7,7 @@
 #include "spidy/limbs.hpp"
 #include "spidy/native_body.hpp"
 #include "spidy/native_webs.hpp"
+#include "spidy/venom_webs.hpp"
 #include "spidy/voice_pool.hpp"
 #include <algorithm>
 #include <atomic>
@@ -1309,6 +1310,117 @@ void stepTraining(const allies::Exchange& e, uint64_t now) {
 // the hero, its joints laid by native_body along the lines the hands give.
 constexpr const char* tendrilPaths[2] = {"equipment/projectile/proj_holodecoy/tendrils.actor",
                                          "environment/props/manmade/rv_gbl_prop_ottos_lab_tech_ball_01/tendrils.model"};
+// Every web of the game's in the black suit's own look, and back: each thing
+// drawn whose model has one of the web materials (its list at +a8, +4e of
+// them) is given the player's for it, as the game itself lays one over another
+// (1772530), and freed of it again (1778170).
+constexpr uintptr_t instancesRva = 0x7a436e8, instanceCountRva = 0x7a43704, overrideRva = 0x1772530, freeRva = 0x1778170,
+                    overriddenRva = 0x1774fa0, materialOfRva = 0x17534d0, materials = 0x6058200;
+constexpr Check webChecks[] = {
+    {overrideRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x6c, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57}},
+    {freeRva, {0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x6c, 0x24, 0x18, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48}},
+    {overriddenRva, {0x44, 0x0f, 0xb6, 0x91, 0x9f, 0x00, 0x00, 0x00, 0x45, 0x33, 0xc9, 0x48, 0x8b, 0x81, 0xa0, 0x00}},
+    {materialOfRva, {0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xd9, 0x8b, 0xc2, 0x48, 0xb9, 0x00, 0x00, 0x00}},
+};
+struct Laid {
+    uintptr_t instance, model;
+    uint32_t handle, slot;
+    uintptr_t black;
+};
+std::vector<Laid> laid;
+uint32_t handleAt(uintptr_t table, uint32_t index) {
+    return static_cast<uint32_t>(value<uint8_t>(table + index * 16ull + 8)) << 24 | index;
+}
+void blackenAll(bool black, uint64_t now) {
+    static int known{};
+    static uint64_t readMs{}, toldMs{};
+    static uint32_t next{};
+    static std::vector<std::pair<uintptr_t, uintptr_t>> looks; // the game's, his
+    if (!known)
+        known = std::all_of(std::begin(webChecks), std::end(webChecks), same) ? 1 : -1;
+    if (known < 0)
+        return;
+    const auto table = value<uintptr_t>(base + instancesRva);
+    const auto count = value<uint32_t>(base + instanceCountRva);
+    if (!table || count > 0xffffff)
+        return;
+    if (!black) {
+        for (unsigned n = 0; !laid.empty() && n < 200; ++n) {
+            const auto l = laid.back();
+            laid.pop_back();
+            const auto index = l.handle & 0xffffff;
+            // Only while it is still that very one.
+            if (index < count && handleAt(table, index) == l.handle && value<uintptr_t>(table + index * 16ull) == l.instance &&
+                value<uintptr_t>(l.instance + 0x88) == l.model)
+                at<bool(__fastcall*)(uintptr_t, uint32_t, uint8_t, uint8_t)>(freeRva)(l.instance, l.slot, 0, 0);
+        }
+        return;
+    }
+    if (now - readMs > 1000) {
+        readMs = now;
+        looks.clear();
+        const auto find = at<uintptr_t(__fastcall*)(uintptr_t, uint64_t)>(materialOfRva);
+        uintptr_t his[std::size(venom_webs::paths)]{};
+        for (size_t k = 0; k < std::size(his); ++k)
+            if (!(his[k] = find(base + materials, assetId(venom_webs::paths[k]))))
+                ask(venom_webs::paths[k]);
+        for (const auto& w : venom_webs::webs)
+            if (his[w.kind])
+                if (const auto one = find(base + materials, w.id))
+                    looks.push_back({one, his[w.kind]});
+        std::sort(looks.begin(), looks.end());
+        // Those that are gone meanwhile.
+        std::erase_if(laid, [&](const Laid& l) {
+            const auto index = l.handle & 0xffffff;
+            return index >= count || handleAt(table, index) != l.handle;
+        });
+    }
+    if (looks.empty())
+        return;
+    for (unsigned n = 0; n < 2500 && n < count; ++n) {
+        next = next + 1 < count ? next + 1 : 0;
+        const auto instance = value<uintptr_t>(table + next * 16ull);
+        const auto model = instance > 0x10000 ? value<uintptr_t>(instance + 0x88) : 0;
+        if (model < 0x10000 || !value<uint8_t>(table + next * 16ull + 8))
+            continue;
+        const auto list = value<uintptr_t>(model + 0xa8);
+        const unsigned size = value<uint16_t>(model + 0x4e);
+        if (list < 0x10000 || !size || size > 64)
+            continue;
+        for (unsigned k = 0; k < size; ++k) {
+            const auto was = value<uintptr_t>(list + k * 16ull);
+            const auto look = std::lower_bound(looks.begin(), looks.end(), std::pair<uintptr_t, uintptr_t>{was, 0});
+            if (look == looks.end() || look->first != was)
+                continue;
+            const auto slot = value<uint32_t>(list + k * 16ull + 8);
+            // One of the game's own over it (the ropes', by the suit) stays.
+            if (!slot || at<uintptr_t(__fastcall*)(uintptr_t, uint32_t, uint8_t)>(overriddenRva)(instance, slot, 0) ||
+                at<uintptr_t(__fastcall*)(uintptr_t, uint32_t, uint8_t)>(overriddenRva)(instance, 0, 0) || laid.size() > 4000)
+                continue;
+            if (at<bool(__fastcall*)(uintptr_t, uint32_t, uintptr_t, uint8_t)>(overrideRva)(instance, slot, look->second, 0))
+                laid.push_back({instance, model, handleAt(table, next), slot, look->second});
+        }
+    }
+    if (!laid.empty() && now - toldMs > 20000) {
+        toldMs = now;
+        char line[112];
+        std::snprintf(line, sizeof(line), "webs: %u things have the black ones, of %u materials here", static_cast<unsigned>(laid.size()),
+                      static_cast<unsigned>(looks.size()));
+        game_fp::note(line);
+    }
+}
+// Its own guard: whatever it meets, the rest goes on without it.
+void blacken(bool black, uint64_t now) {
+    static bool off{};
+    if (off)
+        return;
+    __try {
+        blackenAll(black, now);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        off = true;
+        game_fp::note("webs: something was not as expected, only the lines are black");
+    }
+}
 uint32_t tendrilHandle[tendril_rig::most]{};
 uint64_t tendrilTryMs{};
 unsigned tendrilMade{};
@@ -1332,6 +1444,13 @@ void stepTendrils(uint64_t now) {
             ask(tendrilPaths[0]);
     }
     native_webs::black(black && web > 0 ? assetId(blackWebPath) : 0);
+    if (web > 0)
+        blacken(black && heroNow, now);
+    static bool toldBlack{};
+    if (const bool is = native_webs::isBlack(); is != toldBlack) {
+        toldBlack = is;
+        game_fp::note(is ? "webs: the lines are the player's black ones" : "webs: the lines are the suit's own");
+    }
     native_body::tendrilsMod(there > 0);
     if (there <= 0)
         return;
@@ -1407,6 +1526,7 @@ bool step(bool inGame, bool street) {
         if (!inGame) {
             // A loading screen: what was there goes with its level.
             forgetSides();
+            laid.clear();
             for (unsigned i = 0; i < tendril_rig::most; ++i) {
                 tendrilHandle[i] = 0;
                 native_body::tendrilActor(i, 0);
