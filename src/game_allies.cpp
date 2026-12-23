@@ -62,6 +62,13 @@ constexpr const char* doublePath = "characters/npc/npc_spiderman_proxy/npc_spide
 constexpr const char* traversalPath = "characters/hero/hma_master/spiderman_traversal.animset";
 constexpr const char* modelPaths[allies::count] = {"characters/hero/hero_spiderman_raimi/hero_spiderman_raimi.model",
                                                    "characters/hero/hero_spiderman_tasm/hero_spiderman_tasm.model"};
+// The second one's better suit, when the player has that mod (Enhanced TASM 2
+// Suit 3.0): it dresses the Future Foundation suit's model, by its materials.
+// One of those is 756 bytes in the game and 1124 in the mod.
+constexpr const char* enhancedPath =
+    "characters/hero/hero_spiderman_futurefoundation/hero_spiderman_futurefoundation.model";
+constexpr uint64_t enhancedMaterial = 0x9CD0DA1818F60691ull;
+constexpr uint32_t enhancedBytes = 1124;
 constexpr const char* names[allies::count] = {"Raimi suit", "Amazing suit"};
 // The game's names for his moves, the first that he has.
 constexpr const char* moves[static_cast<size_t>(Clip::count)][3] = {
@@ -110,6 +117,7 @@ constexpr uint64_t assetId(const char* path) {
     return (c >> 2) | 0x8000000000000000ull;
 }
 static_assert(assetId(modelPaths[0]) == 13101293873981252377ull && assetId(doublePath) == 11558927846412578093ull);
+static_assert(assetId(enhancedPath) == 0x9ADDC7E68CE91C47ull);
 constexpr uint32_t nameHash(const char* s) {
     uint32_t c = 0xEDB88320u;
     for (; *s; ++s) {
@@ -294,6 +302,33 @@ uintptr_t entryOf(uintptr_t table, unsigned group, uint64_t id) {
     }
     return low < end && value<uint64_t>(ids + low * 8) == id ? value<uintptr_t>(table + 0x20) + low * 12 : 0;
 }
+// Whether the archives hold the second one's better suit. 0: not known yet.
+int enhancedSuit() {
+    static std::atomic<int> known{};
+    if (const int k = known.load())
+        return k;
+    __try {
+        const auto table = archiveTable.load();
+        const auto entry = table ? entryOf(table, 0, enhancedMaterial) : 0;
+        if (!table)
+            return 0;
+        uint32_t words[3]{};
+        if (entry)
+            std::memcpy(words, reinterpret_cast<const void*>(entry), sizeof(words));
+        const bool there = words[0] == enhancedBytes || words[1] == enhancedBytes || words[2] == enhancedBytes;
+        char line[128];
+        std::snprintf(line, sizeof(line), "allies: Enhanced TASM 2 suit %s (%u %u %u)",
+                      there ? "installed, he wears it" : "not installed, the game's own", words[0], words[1], words[2]);
+        game_fp::note(line);
+        known = there ? 1 : -1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        known = -1;
+    }
+    return known;
+}
+const char* modelPath(unsigned i) {
+    return i == 1 && enhancedSuit() > 0 ? enhancedPath : modelPaths[i];
+}
 // Norman's entries say where Peter's things are, or their own again. In
 // memory alone. False: the table is not as it should be.
 bool swapEntries(bool peters) {
@@ -368,7 +403,7 @@ uintptr_t assetOf(const char* path) {
     return asset && value<uint8_t>(asset) == 4 && !at<bool(__fastcall*)(uintptr_t)>(pendingRva)(asset) ? asset : 0;
 }
 bool modelReady(unsigned i) {
-    return at<bool(__fastcall*)(uint64_t)>(modelReadyRva)(assetId(modelPaths[i]));
+    return at<bool(__fastcall*)(uint64_t)>(modelReadyRva)(assetId(modelPath(i)));
 }
 void matrixOf(const allies::Pose& p, float ahead, float (&m)[16]) {
     const Vec3 up = normalized(p.up);
@@ -693,7 +728,7 @@ void stepTraining(const allies::Exchange& e, uint64_t now) {
             if (now - t.askedMs > 1500) {
                 t.askedMs = now;
                 ask(rivalPaths[t.body]);
-                ask(modelPaths[i]);
+                ask(modelPath(i));
             }
             // One that never loads: the other.
             if (now - t.sinceMs > 9000 && t.body + 1 < std::size(rivalPaths)) {
@@ -758,7 +793,7 @@ void stepTraining(const allies::Exchange& e, uint64_t now) {
         }
         if (now - t.lookMs > 300) {
             t.lookMs = now;
-            const auto model = assetId(modelPaths[i]);
+            const auto model = assetId(modelPath(i));
             if (modelOf(actor) != model && t.dressed < 12 && modelReady(i)) {
                 at<bool(__fastcall*)(uintptr_t, uint64_t)>(swapModelRva)(actor, model);
                 ++t.dressed;
@@ -874,7 +909,7 @@ bool step(bool inGame, bool street) {
             askedMs = now;
             ask(doublePath);
             for (unsigned i = 0; i < allies::count; ++i)
-                ask(modelPaths[i]); // both at once: the second is there when he is called
+                ask(modelPath(i)); // both at once: the second is there when he is called
         }
         game_allies::Web lines[game_allies::mostWebs];
         unsigned count{};
@@ -909,13 +944,13 @@ bool step(bool inGame, bool street) {
             // Into his suit; and again when the double copies the hero's.
             if (now - d.lookMs > 400) {
                 d.lookMs = now;
-                if (modelOf(actor) != assetId(modelPaths[i]) && d.dressed < 12 && modelReady(i)) {
-                    at<bool(__fastcall*)(uintptr_t, uint64_t)>(swapModelRva)(actor, assetId(modelPaths[i]));
+                if (modelOf(actor) != assetId(modelPath(i)) && d.dressed < 12 && modelReady(i)) {
+                    at<bool(__fastcall*)(uintptr_t, uint64_t)>(swapModelRva)(actor, assetId(modelPath(i)));
                     ++d.dressed;
                     d.played = 0;
                     char line[96];
                     std::snprintf(line, sizeof(line), "allies: %s put on (%u), model %s", names[i], d.dressed,
-                                  modelOf(actor) == assetId(modelPaths[i]) ? "his" : "not his");
+                                  modelOf(actor) == assetId(modelPath(i)) ? "his" : "not his");
                     game_fp::note(line);
                 }
             }
