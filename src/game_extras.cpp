@@ -1,4 +1,5 @@
 // The hero's outfit and enemies' weapons (game_extras.hpp).
+#include "spidy/torn_suit.hpp"
 #include "spidy/game_extras.hpp"
 #include "spidy/game_allies.hpp"
 #include "spidy/game_fp.hpp"
@@ -366,6 +367,64 @@ void put(uintptr_t system, const char* name) {
     change.on = preload(system, change.path);
 }
 std::atomic<bool> changing{}; // a suit is on its way (dressing())
+// The classic suit tears under what he takes, and stays so, through Peter's
+// clothes, any other suit and the next session, until he puts it on again at
+// home, from the closet or the game's own menu (the player, December 23).
+constexpr const char *wholeSuit = "spiderman_classic", *tornSuit = "spiderman_classic_damaged";
+torn_suit::Wear wear;
+torn_suit::Mend mend;
+bool inWhole{};
+bool tornFile(wchar_t (&path)[MAX_PATH]) {
+    const auto n = GetEnvironmentVariableW(L"APPDATA", path, MAX_PATH);
+    return n && n < MAX_PATH - 32 && !wcscat_s(path, L"\\Spidy\\torn_suit.txt");
+}
+void keepTorn(bool torn) {
+    wchar_t path[MAX_PATH]{};
+    if (!tornFile(path))
+        return;
+    if (!torn) {
+        DeleteFileW(path);
+        return;
+    }
+    const auto file = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file != INVALID_HANDLE_VALUE)
+        CloseHandle(file);
+}
+void stepTorn(uintptr_t system, uint64_t now) {
+    static uint64_t was{};
+    const float dt = was ? static_cast<float>(now - was) * .001f : 0.f;
+    was = now;
+    if (change.on || !wear.update(dt, inWhole && !mend.torn(), game_allies::heroHealth()))
+        return;
+    mend.tear();
+    keepTorn(true);
+    inWhole = false;
+    put(system, tornSuit);
+    game_fp::note("classic suit: torn");
+}
+// Seen in it, whole, every two seconds.
+void wearsWhole(uintptr_t system) {
+    static bool asked{};
+    if (!asked) {
+        asked = true;
+        wchar_t path[MAX_PATH]{};
+        if (tornFile(path) && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES)
+            mend.tear();
+    }
+    switch (mend.puts(game_extras::atHome())) {
+    case torn_suit::Mend::Now::mended:
+        keepTorn(false);
+        game_fp::note("classic suit: put on again at home, and whole");
+        break;
+    case torn_suit::Mend::Now::stillTorn:
+        inWhole = false;
+        put(system, tornSuit);
+        game_fp::note("classic suit: still torn, he has not been home for it");
+        break;
+    default:
+        break;
+    }
+}
 void stepForm() {
     static uint64_t next{};
     static bool wasMiles{};
@@ -392,10 +451,14 @@ void stepForm() {
         put(system, blackSuits[++blackTry]);
         game_fp::note("symbiote: that suit is not installed, the game's own black one");
     }
+    stepTorn(system, now);
     if (now < next)
         return;
     next = now + 2000;
     const char* worn = wearing(system, record, true);
+    inWhole = worn && !change.on && !std::strcmp(worn, wholeSuit);
+    if (inWhole)
+        wearsWhole(system);
     // Between two suits he wears nothing it knows: a moment more, then.
     static int unknown{};
     unknown = worn ? 0 : unknown + 1;

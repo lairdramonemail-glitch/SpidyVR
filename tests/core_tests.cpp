@@ -17,6 +17,7 @@
 #include "spidy/frame_stats.hpp"
 #include "spidy/gadget_wheel.hpp"
 #include "spidy/allies.hpp"
+#include "spidy/torn_suit.hpp"
 #include "spidy/rival.hpp"
 #include "spidy/powers.hpp"
 #include "spidy/home_decor.hpp"
@@ -15422,6 +15423,15 @@ int main() {
         check(reached({0,1,0},{0,0,-1},9,.85f,m,4,hit,4)==2&&hit[0]==1&&hit[1]==0,"not those before him, the nearest first");
         check(reached({0,1,0},{0,0,-1},9,-1,m,4,hit,3)==3&&hit[0]==1,"not all round");check(reached({0,1,0},{0,0,-1},2,.85f,m,4,hit,4)==0,"too far");
         check(length(jagged({0,0,0},{0,0,-4},0,3))<1e-4f&&length(jagged({0,0,0},{0,0,-4},1,3)-Vec3{0,0,-4})<1e-3f&&length(jagged({0,0,0},{0,0,-4},.5f,3)-jagged({0,0,0},{0,0,-4},.5f,4))>1e-3f,"the bolt");
+    });
+    test("the classic suit tears by all he takes, or one huge hit, once, and only while he wears it whole", [] {
+        using namespace torn_suit;const float dt=1.f/72;
+        const auto run=[&](Wear& w,float share,int n){int t=0;for(int i=0;i<n;++i)t+=w.update(dt,true,share);return t;};
+        Wear w;check(!run(w,1,50)&&!run(w,.9f,100)&&!run(w,.8f,100),"a blow or two");check(run(w,.5f,100)==1&&!run(w,.1f,100),"a rocket, once");
+        Wear two;check(!run(two,1,50)&&!run(two,.85f,10)&&run(two,.7f,10)==1,"two halves of one hit");
+        Wear slow;int blows=0,torn=0;run(slow,1,10);while(!torn&&blows<40){++blows;torn=run(slow,.9f,60);if(!torn)torn=run(slow,1,60);}check(blows>=9&&blows<=11,"damage over time, healed between");
+        Wear other;for(int i=0;i<200;++i)check(!other.update(dt,false,i%2?.1f:1.f),"another suit");check(!run(other,.1f,50),"worn at little health");check(!run(other,-1,50)&&!run(other,.1f,50),"health not known for a moment");
+        Mend m;check(m.puts(false)==Mend::Now::nothing,"never torn");m.tear();check(m.puts(false)==Mend::Now::stillTorn&&m.torn(),"mended out in the street");check(m.puts(true)==Mend::Now::mended&&!m.torn()&&m.puts(false)==Mend::Now::nothing,"not mended at home");m.tear();int gives=0;for(int i=0;i<50;++i)gives+=m.puts(false)==Mend::Now::stillTorn;check(gives==5,"without end");
     });
     test("the takeover: X and Y once a press, the one the arm is at, his walk, in and out, and back when he is gone", [] {
         using namespace ride;const float dt=1.f/90;

@@ -162,6 +162,7 @@ struct Exchange {
     // body he is in does; out, whom he could take, and how that one is.
     ride::Wish ride{};
     ride::Seen ridden{};
+    float health = -1; // out: his own, as a share of the most he can have; -1: not known
     // Out: what the symbiote does with Spider-Man's body, while he is attacked.
     Pose alone{};
     std::uint32_t aloneOn{};

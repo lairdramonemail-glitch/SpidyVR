@@ -2344,7 +2344,24 @@ void stepAllies(float dt, const WorldQueries& world) {
         allyFight = false;
         over = true;
     }
+    // His own health, for the suit that tears (torn_suit.hpp).
+    float share = -1;
+    {
+        static uint64_t of{}, health{};
+        static float again{};
+        again -= dt;
+        if (of != hero || (!health && again <= 0)) {
+            of = hero;
+            health = hero ? game_targets::healthOf(base, hero) : 0;
+            again = 2;
+        }
+        float left{}, most{};
+        if (health && read(health + 0x88, &left, 4) && read(health + 0x80, &most, 4) && std::isfinite(left) && std::isfinite(most) &&
+            most > 0)
+            share = std::clamp(left / most, 0.f, 1.f);
+    }
     AcquireSRWLockExclusive(&allyLock);
+    allyData.health = share;
     allyData.fighters = fighters;
     allyData.ledge = ledge;
     allyData.hero = heroBody.position;

@@ -28,6 +28,8 @@ void goingHome();
 // One of them comes in at this enemy with a takedown. False: neither is
 // there. Any thread.
 bool takedown(uint64_t enemy);
+// Spider-Man's health as a share of the most he can have; -1: not known now.
+float heroHealth();
 bool here();
 // Where the player's stick goes, and how far off the ground ends that way
 // (ledge_care.hpp). Any thread.

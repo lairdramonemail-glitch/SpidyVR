@@ -2028,6 +2028,7 @@ void stepAlone(const allies::Exchange& e, uint64_t) {
         on = false;
     }
 }
+std::atomic<float> healthNow{-1.f};
 uintptr_t turnedOn{};
 uint64_t turnedMs{};
 int turnFaults{};
@@ -2134,6 +2135,7 @@ bool step(bool inGame, bool street) {
             return true;
         hereNow = e.here;
         ledgeNow = e.ledge;
+        healthNow = e.health;
         ledgeMs = now;
         fightersNear = e.fighters != 0;
         talk(e, now);
@@ -2386,6 +2388,9 @@ float game_allies::ledge() {
 }
 bool game_allies::here() {
     return ready && hereNow.load() != 0;
+}
+float game_allies::heroHealth() {
+    return GetTickCount64() - ledgeMs.load() < 250 ? healthNow.load() : -1.f;
 }
 bool game_allies::takedown(uint64_t enemy) {
     if (!ready || !enemy || !hereNow.load())
