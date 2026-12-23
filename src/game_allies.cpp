@@ -778,6 +778,10 @@ uintptr_t partOf(uintptr_t actor, uintptr_t type) {
 uint32_t handleOf(uintptr_t actor) {
     return (value<uint16_t>(actor + 0x10) & 0x7ffu) << 20 | (value<uint32_t>(actor + 0xc) & 0xfffffu);
 }
+void forgetSides() { // they went with their level
+    foesSide = {};
+    rivalsSide = {};
+}
 void endSide(Side& s) {
     if (s.owner && actorOf(s.owner))
         at<void(__fastcall*)(uint32_t)>(removeRva)(s.owner);
@@ -1203,7 +1207,7 @@ bool step(bool inGame, bool street) {
         const auto now = GetTickCount64();
         if (!inGame) {
             // A loading screen: what was there goes with its level.
-            foesSide = rivalsSide = {};
+            forgetSides();
             tendrilHandle = 0;
             native_body::tendrilActor(0);
             comers.clear();
