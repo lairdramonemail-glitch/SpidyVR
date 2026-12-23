@@ -344,6 +344,12 @@ class GameTrackingRig {
     void hang(bool upsideDown) {
         hang_ = upsideDown;
     }
+    // Knocked flying with FULL TUMBLE (rival.hpp): the view goes over with the
+    // body, about a turn a second, this way; none: it does not.
+    void tumble(float sideways, float ahead) {
+        tumble_[0] = std::isfinite(sideways) ? std::clamp(sideways, -1.f, 1.f) : 0.f;
+        tumble_[1] = std::isfinite(ahead) ? std::clamp(ahead, -1.f, 1.f) : 0.f;
+    }
     void flips(bool on) {
         flips_ = on;
     }
@@ -492,6 +498,8 @@ class GameTrackingRig {
         sceneRuns_{}, facingValid_{};
     float facing_{}, activeFor_{};
     bool controlledFlips_{};
+    float tumble_[2]{}, tumbled_{};
+    bool tumbling_{}; // until level again
     // The trigger webs, and the web button changed since the last frame of play.
     bool triggerWebs_{}, buttonsChanged_{};
     float snap_ = .5235988f, smooth_{};

@@ -84,6 +84,10 @@ constexpr int depthSteps[] = {0, 1, 2, 3};
 // A level: OFF, then LOW, MEDIUM and HIGH (ELASTIC WEB, SOFT RELEASE).
 constexpr int levelSteps[] = {0, 1, 2, 3};
 constexpr const char* levelChoices[] = {"OFF", "LOW", "MEDIUM", "HIGH"};
+constexpr int mirrorDelays[] = {100, 200, 330, 450, 600};
+constexpr const char* mirrorDelayChoices[] = {"0.1 S", "0.2 S", "0.33 S", "0.45 S", "0.6 S"};
+constexpr int trainingLevels[] = {0, 1, 2};
+constexpr const char* trainingLevelChoices[] = {"EASY", "NORMAL", "FULL POWER"};
 static_assert(std::size(swingChoices) == std::size(swingSpeeds) && std::size(snapChoices) == std::size(snapTurns) &&
               std::size(smoothChoices) == std::size(smoothTurns) &&
               std::size(hapticChoices) == std::size(hapticLevels) && std::size(screenChoices) == std::size(screenSizes) &&
@@ -171,6 +175,10 @@ std::span<const int> steps(Item item) {
     case Item::comfortVignette:
     case Item::aimHelp:
         return levelSteps;
+    case Item::mirrorDelay:
+        return mirrorDelays;
+    case Item::trainingLevel:
+        return trainingLevels;
     case Item::slingshotSpeed:
         return slingshotSpeeds;
     case Item::recordingSmoothing:
@@ -258,6 +266,10 @@ float numberOf(Item item, const Values& v) {
         return static_cast<float>(v.comfortVignette);
     case Item::aimHelp:
         return static_cast<float>(v.aimHelp);
+    case Item::mirrorDelay:
+        return static_cast<float>(v.mirrorDelay);
+    case Item::trainingLevel:
+        return static_cast<float>(v.trainingLevel);
     case Item::slingshotSpeed:
         return static_cast<float>(v.slingshotSpeed);
     case Item::recordingSmoothing:
@@ -363,6 +375,10 @@ template <class V> auto switchOf(Item item, V& v) -> decltype(&v.aimMarkers) {
         return &v.webLines;
     case Item::airFists:
         return &v.airFists;
+    case Item::mirrorMatch:
+        return &v.mirrorMatch;
+    case Item::fullTumble:
+        return &v.fullTumble;
     case Item::view:
         return &v.flatScreen;
     case Item::realisticFlips:
@@ -444,6 +460,8 @@ Values sanitized(Values v) {
     v.softRelease = std::clamp(v.softRelease, 0, 3);
     v.comfortVignette = std::clamp(v.comfortVignette, 0, 3);
     v.aimHelp = std::clamp(v.aimHelp, 0, 3);
+    v.mirrorDelay = std::clamp(v.mirrorDelay, 100, 600);
+    v.trainingLevel = std::clamp(v.trainingLevel, 0, 2);
     v.slingshotSpeed = v.slingshotSpeed <= 0 ? 0 : std::clamp(v.slingshotSpeed, 20, 300);
     v.recordingSmoothing = std::clamp(v.recordingSmoothing, 0, 100);
     v.webRange = std::clamp(v.webRange, 10, 1000);
@@ -473,9 +491,9 @@ Values sanitized(Values v) {
     v.automaticHandThreshold = std::clamp(v.automaticHandThreshold, 50, 300);
     return v;
 }
-const std::array<Row, 101>& rows() {
+const std::array<Row, 105>& rows() {
     // The help fits the game's description column beside the rows.
-    static const std::array<Row, 101> all{{
+    static const std::array<Row, 105> all{{
         {Item::none, "WEBS", nullptr, {}},
         {Item::webStyle, "WEB STYLE",
          "Arcade: webs pass lamp posts, signs and cars, and swings stay above the street.", webStyleChoices},
@@ -768,6 +786,13 @@ const std::array<Row, 101>& rows() {
         {Item::penthouse, "PETER'S PENTHOUSE",
          "Fast travel to Norman's old place. Inside it, takes you back to the city.", penthouseChoices},
         {Item::aimHelp, "AIM HELP", "Steadies where a still hand points. A fast hand is as quick as ever.", levelChoices},
+        {Item::mirrorMatch, "MIRROR MATCH",
+         "In training, Tobey or Andrew does whatever you do, a moment later.", {}},
+        {Item::mirrorDelay, "MIRROR DELAY", "How far behind you he is. Shorter is harder.", mirrorDelayChoices},
+        {Item::trainingLevel, "TRAINING LEVEL",
+         "How tough he is, how soon he breaks free, how often he sends you flying.", trainingLevelChoices},
+        {Item::fullTumble, "FULL TUMBLE",
+         "Knocked flying, your view rolls with your body. Can cause motion sickness.", {}},
     }};
     return all;
 }
@@ -793,7 +818,7 @@ const std::array<Screen, categoryCount>& screens() {
         Item::palmShooters, Item::webAngle, Item::webTie, Item::webLines,
     };
     static constexpr Item swinging[] = {
-        Item::penthouse,
+        Item::penthouse, Item::mirrorMatch, Item::mirrorDelay, Item::trainingLevel, Item::fullTumble,
         Item::swingSpeed, Item::weight, Item::elasticWeb, Item::softRelease,
         Item::swingAssist, Item::webSlingshot, Item::airSlingshot, Item::slingshotSpeed,
         Item::betterClimbing, Item::singleHandYankStrength, Item::twoHandZip, Item::ropeSteering,
@@ -977,6 +1002,12 @@ bool choose(Item item, int index, Values& v) {
     case Item::aimHelp:
         v.aimHelp = s[index];
         break;
+    case Item::mirrorDelay:
+        v.mirrorDelay = s[index];
+        break;
+    case Item::trainingLevel:
+        v.trainingLevel = s[index];
+        break;
     case Item::slingshotSpeed:
         v.slingshotSpeed = s[index];
         break;
@@ -1145,6 +1176,10 @@ constexpr TabOnly tabOnly[] = {
     {"air_fists", &Values::airFists, nullptr},
     {"comfort_vignette", nullptr, &Values::comfortVignette},
     {"aim_help", nullptr, &Values::aimHelp},
+    {"mirror_match", &Values::mirrorMatch, nullptr},
+    {"mirror_delay_ms", nullptr, &Values::mirrorDelay},
+    {"training_level", nullptr, &Values::trainingLevel},
+    {"full_tumble", &Values::fullTumble, nullptr},
 };
 } // namespace
 std::string tabOnlyText(const Values& v) {

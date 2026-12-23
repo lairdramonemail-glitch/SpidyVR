@@ -1,5 +1,6 @@
 // Swing prediction runs inside a native world-query lease. MoverStandard remains
 // responsible for body collision and committing the resulting position.
+#include "spidy/rival.hpp"
 #include "spidy/game_swing.hpp"
 #include "spidy/game_dodge.hpp"
 #include "spidy/game_focus.hpp"
@@ -86,6 +87,10 @@ bool lineReady{};
 // Web lines' telemetry (game_lines::LineData), as an export the report reads.
 extern "C" {
 __declspec(dllexport) game_lines::LineData SpidyLineData;
+}
+namespace {
+rival::Knock knock;
+bool knockSpent{}; // the A that ended it is held yet
 }
 namespace {
 void publishLines() {
@@ -570,6 +575,39 @@ void visit(const native_rays::QueryContext& world) {
     };
     const float sampleSeconds = focused ? grabInputClock.consume(c) : 0.f;
     const Vec3 currentUp = normalized({feet[4], feet[5], feet[6]});
+    // Knocked flying (rival.hpp): off what he holds, limp until he has landed and
+    // lain a moment, or until A.
+    {
+        const bool a = focused && (in.jump || in.hop);
+        if (Vec3 blow; game_grab::takeKnock(blow) && focused && knock.hit(blow)) {
+            game_grab::cancel();
+            game_punch::cancelStrike();
+            solver.releaseAll();
+            lineZip.stop();
+            takeoffTransition.reset();
+            game_grab::note("training: he is sent flying");
+        }
+        const auto k = knock.update(sampleSeconds, motion.grounded != 0, a, at + Vec3{0, 1, 0}, motion.achievedVelocity,
+                                    world, game_grab::fenced());
+        if (k.go)
+            solver.knock(*k.go);
+        solver.tumbling(knock.on());
+        if (k.recovered)
+            game_grab::note("training: A, he has himself again");
+        knockSpent = k.recovered || (knockSpent && a);
+        game_grab::knocked(static_cast<uint32_t>(knock.phase()), k.impact, k.recovered);
+        if (knock.on() || knockSpent) {
+            // The A that ended it is no jump.
+            in.jump = in.hop = false;
+            in.leap = 0;
+        }
+        if (knock.on()) {
+            in.move = {};
+            in.pull = in.pin = in.lock = in.wallRotate = false;
+            for (auto& hand : in.hands)
+                hand.grip = hand.trigger = hand.wallGrip = 0;
+        }
+    }
     const bool supported = focused && !owned && motion.grounded &&
         (motion.status == 1 || motion.status == 2) && !(motion.moverFlags & 0x80000000u) &&
         finite(currentUp) && length(currentUp) > .9995f;
@@ -682,7 +720,18 @@ void visit(const native_rays::QueryContext& world) {
     // request 24): no grab here, no shot (Swing::inputs), no web ball (the
     // shooter's busy below). Refused, not zeroed, so a button held on as the
     // wall is let go of fires nothing; webs already out keep their buttons.
-    const unsigned noNewWebs = wallHands ? 3u : 0u;
+    const unsigned noNewWebs = wallHands || knock.on() ? 3u : 0u;
+    {
+        // Head down on a web, or on a ceiling: as good as a perch.
+        const auto& wall = solver.wall();
+        Vec3 holdsAt{};
+        for (const auto& web : solver.webs())
+            if (web.ready() && !web.airAnchor && web.end().y > at.y)
+                holdsAt = web.end();
+        game_grab::overhead(focused && !knock.on() && !in.civilian &&
+                                ((in.hanging && !motion.grounded) || (wall.on && wall.normal.y < -.5f)),
+                            in.look, wall.on ? wall.point : holdsAt);
+    }
     game_warp::observe(steppedView | (focused ? 2u : 0u), false);
     const Body player{at + Vec3{0, 1, 0}, fresh ? motion.achievedVelocity : Vec3{}, motion.grounded != 0};
     // The grab takes every input sample as it comes, so the swing never sees
@@ -919,7 +968,7 @@ void visit(const native_rays::QueryContext& world) {
             // The mover's velocity is in the game's time: in real m/s, as
             // the strikes' speeds are.
             fighter.velocity = player.velocity * game_punch::worldScale();
-            fighter.busy = noBlows.load(std::memory_order_relaxed);
+            fighter.busy = noBlows.load(std::memory_order_relaxed) | (knock.on() ? 3u : 0u);
             fighter.combatVisuals = combatVisuals.load(std::memory_order_relaxed);
             fighter.halfPunchDamage = halfPunchDamage.load(std::memory_order_relaxed);
             for (unsigned i = 0; i < 2; ++i) {
@@ -1424,7 +1473,7 @@ void visit(const native_rays::QueryContext& world) {
     const bool drive = !handCrawl && !grasped && !handing && !gameRun && !yielding &&
                        (striking || groundRun || (lineDriving && !lineWalking) ||
                         (collidable && !body.grounded && !transition.waiting &&
-                         (attached || owned || transition.resumed || wall.on || solver.parkouring())));
+                         (attached || owned || transition.resumed || wall.on || solver.parkouring() || knock.flying())));
     if (solver.groundRunning() || solver.landCarrying()) {
         // Does the body go where the run sends it? Measured against the last command's speed across.
         const float asked = std::hypot(groundRunAsked.x, groundRunAsked.z);

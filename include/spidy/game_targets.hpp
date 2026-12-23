@@ -213,6 +213,10 @@ bool health(const Candidate&, float& out);
 // Enemy types (guard.hpp): the most hit points he can have (his health component's float at +0x80), false for
 // none or one that cannot be read.
 bool maxHealth(const Candidate&, float& out);
+// An actor's health component, the hero's too (his components: a list of
+// {type, component}), 0 for none; and its hit points, now and at most.
+uint64_t healthOf(uintptr_t base, uint64_t record);
+bool setHealth(uint64_t component, float now, float most);
 // The rules the classes' guard bits are read by (the built-in ones until set). Set at any time: every class
 // is read again by the next scan.
 void setGuardRules(const guards::Rules& rules);

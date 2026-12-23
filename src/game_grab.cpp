@@ -8,6 +8,7 @@
 #include "spidy/ledge_care.hpp"
 #include "spidy/game_grab.hpp"
 #include "spidy/allies.hpp"
+#include "spidy/rival.hpp"
 #include "spidy/limbs.hpp"
 #include "spidy/game_focus.hpp"
 #include "spidy/game_guard.hpp"
@@ -188,6 +189,17 @@ struct Lately {
     float since = 1e9f;
 };
 Lately lately[2];
+// Those he trains against (rival.hpp), by their actor records.
+struct Rival {
+    uint64_t record{}, health{};
+    float left = -1, webbed{}, inHand{}, stuck{}, told{};
+    rival::Mirror mirror;
+    rival::Mirror::Out does;
+};
+Rival rivals[rival::most];
+bool isRival(uint64_t record) {
+    return record && (record == rivals[0].record || record == rivals[1].record);
+}
 uint64_t tiesDown{}, tiesStuck{};
 const StrikeConfig strikes{};
 uint64_t driveSerial{}, stepped{}, botsLanded{};
@@ -1351,6 +1363,8 @@ void fresh(Tracked& t) {
 constexpr float pinSpeed = 7;
 bool pin(Tracked& t, float dt, const WorldQueries& world) {
     t.pinnable -= dt;
+    if (isRival(t.who.record))
+        return false;
     const Vec3 v = length(t.expected) > length(t.paced) ? t.expected : t.paced;
     const float speed = length(v);
     if (!finite(v) || speed < pinSpeed || t.free < 0 || (t.who.traits & game_targets::boss) || brute(t.who) ||
@@ -1720,9 +1734,9 @@ void stepAllies(float dt, const WorldQueries& world) {
     std::vector<allies::Enemy> enemies;
     for (const auto& c : candidates) {
         Vec3 at{};
-        if (game_targets::enemy(c) && game_targets::live(base, c) && game_targets::fighting(base, c) &&
-            game_targets::up(base, c) && game_targets::position(c, at))
-        {
+        // The one he trains against is his alone.
+        if (!isRival(c.record) && game_targets::enemy(c) && game_targets::live(base, c) &&
+            game_targets::fighting(base, c) && game_targets::up(base, c) && game_targets::position(c, at)) {
             float left = -1, most = 0;
             if (!game_targets::health(c, left))
                 left = -1;
@@ -1844,7 +1858,272 @@ void stepAllies(float dt, const WorldQueries& world) {
     ++allyData.step;
     ReleaseSRWLockExclusive(&allyLock);
 }
+// The blow that is to send him flying, from the step to the swing.
+SRWLOCK knockLock = SRWLOCK_INIT;
+Vec3 knockAt{};
+bool knockSet{}, knockedNow{};
+std::atomic<bool> trainingNow{}, fencedNow{};
+uint64_t heroHealth{}, heroHealthOf{};
+float heroLeft = -1;
+unsigned heroBlows{};
+void sendFlying(Vec3 way, float speed) {
+    AcquireSRWLockExclusive(&knockLock);
+    knockAt = rival::launched(way, fencedNow.load() ? speed * .75f : speed);
+    knockSet = true;
+    ReleaseSRWLockExclusive(&knockLock);
+}
+void tellHeadset(bool struck, bool blocked) {
+    AcquireSRWLockExclusive(&allyLock);
+    allyData.struck += struck;
+    allyData.blocked += blocked;
+    ReleaseSRWLockExclusive(&allyLock);
+}
+void stepRivals(float dt, const WorldQueries& world) {
+    AcquireSRWLockShared(&allyLock);
+    const uint64_t who[rival::most]{allyData.rivals[0], allyData.rivals[1]};
+    const bool mirrored = allyData.mirror != 0;
+    const int level = static_cast<int>(allyData.level);
+    const float delay = std::isfinite(allyData.delay) ? allyData.delay : .33f;
+    fencedNow = allyData.fenced != 0;
+    ReleaseSRWLockShared(&allyLock);
+    const auto how = rival::tuning(level);
+    const bool on = who[0] || who[1];
+    trainingNow = on;
+    AcquireSRWLockShared(&knockLock);
+    const bool down = knockedNow;
+    ReleaseSRWLockShared(&knockLock);
+    // The player's own health: it never runs out here, and a drop of it is a
+    // blow of the game's that landed.
+    float drop{};
+    if (!on || !hero) {
+        heroHealth = heroHealthOf = 0;
+        heroLeft = -1;
+        heroBlows = 0;
+    } else {
+        if (heroHealthOf != hero) {
+            heroHealthOf = hero;
+            heroHealth = game_targets::healthOf(base, hero);
+            heroLeft = -1;
+            game_grab::note(heroHealth ? "training: his health is known" : "training: his health is not known");
+        }
+        float now{}, most{};
+        if (heroHealth && read(heroHealth + 0x88, &now, 4) && read(heroHealth + 0x80, &most, 4) && std::isfinite(now) &&
+            std::isfinite(most) && most > 0) {
+            if (heroLeft >= 0 && now < heroLeft - .01f)
+                drop = (heroLeft - now) / most;
+            // In a mirror match only the mirror's own blows count.
+            const float least = std::max(most * rival::leastHealth, mirrored && drop > 0 ? heroLeft : 0.f);
+            if (now < least && game_targets::setHealth(heroHealth, least, most))
+                now = least;
+            heroLeft = now;
+        }
+    }
+    const Vec3 feet = heroBody.position - Vec3{0, 1, 0};
+    Vec3 nearestWay{0, 0, 1};
+    float nearestFar = 1e9f;
+    for (unsigned i = 0; i < rival::most; ++i) {
+        auto& r = rivals[i];
+        if (r.record != who[i]) {
+            r = {};
+            r.record = who[i];
+        }
+        r.does = {};
+        if (!r.record || !finite(heroBody.position))
+            continue;
+        const Candidate* c{};
+        for (const auto& each : candidates)
+            if (each.record == r.record && each.kind == Kind::bot)
+                c = &each;
+        Vec3 at{};
+        if (!c || !game_targets::live(base, *c) || !game_targets::position(*c, at) || !finite(at))
+            continue;
+        if (!r.health && c->health) {
+            r.health = c->health;
+            r.left = how.health;
+            game_grab::note(game_targets::setHealth(r.health, how.health, how.health)
+                                ? "training: he has his hit points"
+                                : "training: his hit points could not be set");
+        }
+        if (const float away = length(at - feet); away < nearestFar && away > .05f) {
+            nearestFar = away;
+            nearestWay = feet - at;
+        }
+        float left = r.left;
+        game_targets::health(*c, left);
+        const bool struck = left < r.left - .5f;
+        r.left = left;
+        const bool up = game_targets::up(base, *c);
+        const bool flung = native_bodies::flung(c->machine);
+        // Webbed up he tears himself loose; stuck to a wall he does not stay.
+        const bool webbed = game_targets::inWebbedState(base, *c) || game_targets::cocooned(base, *c);
+        r.webbed = webbed && !flung ? r.webbed + dt : 0;
+        r.stuck = game_targets::wallStuck(base, *c) ? r.stuck + dt : 0;
+        if (r.webbed > how.webbed || r.stuck > .3f) {
+            const Vec3 off = length(nearestWay) > .1f ? normalized(Vec3{nearestWay.x, 0, nearestWay.z}) : Vec3{};
+            ties.drop(r.record);
+            native_bodies::fling(c->machine, c->record, off * (r.stuck > 0 ? 2.5f : .4f) + Vec3{0, 3, 0});
+            game_grab::note(r.stuck > 0 ? "training: he does not stick to the wall" : "training: he tears the web");
+            r.webbed = r.stuck = 0;
+        }
+        bool held{};
+        for (unsigned h = 0; h < 2; ++h)
+            held |= core.grabs()[h].phase != GrabPhase::None && core.grabs()[h].target == r.record;
+        r.inHand = held ? r.inHand + dt : 0;
+        if (r.inHand > how.inHand) {
+            for (int h = 0; h < 2; ++h)
+                if (core.grabs()[h].phase != GrabPhase::None && core.grabs()[h].target == r.record)
+                    core.handOver(h);
+            r.inHand = 0;
+            game_grab::note("training: he breaks out of the hand");
+        }
+        if (!mirrored) {
+            r.mirror.reset();
+            continue;
+        }
+        rival::Mirror::Hero me;
+        me.feet = feet;
+        me.velocity = heroBody.velocity;
+        me.grounded = heroBody.grounded;
+        for (unsigned h = 0; h < 2; ++h) {
+            me.hands[h] = palms[h];
+            me.tracked[h] = palmsKnown[h] && !down;
+        }
+        Tracked body{*c};
+        body.mover = game_targets::botMover(base, *c);
+        body.position = at + Vec3{0, shape(*c).lift, 0};
+        rival::Mirror::Him him;
+        him.feet = at;
+        Vec3 still{0, -.5f, 0};
+        him.grounded = guard(body, still, dt, world);
+        him.free = up && !struck && !held && !flung && !webbed && !down && !track(r.record) &&
+                   !game_targets::held(base, *c) && !game_targets::isStunned(base, *c) &&
+                   !game_targets::inOpenState(base, *c);
+        r.does = r.mirror.update(dt, delay, me, him);
+        if (r.does.drive) {
+            Vec3 v = r.does.velocity;
+            guard(body, v, dt, world);
+            steer(body, true, v);
+        }
+        if (r.does.blocked)
+            tellHeadset(false, true);
+        if (r.does.blow) {
+            const auto& b = *r.does.blow;
+            tellHeadset(true, false);
+            float now{}, most{};
+            if (heroHealth && read(heroHealth + 0x88, &now, 4) && read(heroHealth + 0x80, &most, 4) && most > 0) {
+                now = std::max(most * rival::leastHealth, now - most * (.03f + .07f * b.power));
+                game_targets::setHealth(heroHealth, now, most);
+                heroLeft = now;
+            }
+            if (b.power > .55f)
+                sendFlying(b.way + Vec3{0, .12f, 0}, how.launch * (.75f + .35f * b.power));
+        }
+    }
+    // The game's own fight: every so many blows, and every hard one, is heavy.
+    if (on && !mirrored && drop > .004f) {
+        ++heroBlows;
+        tellHeadset(true, false);
+        if (heroBlows % how.heavyEvery == 0 || drop > .16f)
+            sendFlying(Vec3{nearestWay.x, 0, nearestWay.z} + Vec3{0, .1f * nearestFar, 0}, how.launch);
+    }
+}
+// The takedown up to a ceiling (rival::overheadTakedown).
+bool overheadOn{};
+Vec3 overheadLook{}, overheadAnchor{};
+uint64_t pulledUp{};
+float pulledFor{};
+void stepOverhead(float dt, const WorldQueries& world) {
+    static uint32_t asked{};
+    AcquireSRWLockShared(&allyLock);
+    const auto pulls = allyData.pulls;
+    ReleaseSRWLockShared(&allyLock);
+    const bool now = pulls != asked;
+    asked = pulls;
+    pulledFor = pulledUp && ties.tied(pulledUp) ? pulledFor + dt : 0;
+    if (pulledFor <= 0 || pulledFor > 9)
+        pulledUp = 0;
+    std::optional<rival::Pull> found;
+    if (overheadOn && finite(heroBody.position)) {
+        rival::Prey prey[24];
+        unsigned n{};
+        for (const auto& c : candidates) {
+            Vec3 at{};
+            if (n >= std::size(prey) || !game_targets::enemy(c) || !game_targets::position(c, at) ||
+                length(at - heroBody.position) > 40 || !game_targets::live(base, c) || !game_targets::fighting(base, c) ||
+                ties.tied(c.record))
+                continue;
+            prey[n++] = {c.record, at + Vec3{0, c.size.height(1.2f), 0}, !(c.traits & game_targets::guardEngaged),
+                         c.machine && !brute(c) && !(c.traits & (game_targets::boss | game_targets::hover)) &&
+                             !isRival(c.record)};
+        }
+        found = rival::overheadTakedown(heroBody.position, overheadLook, prey, n, world);
+    }
+    if (now && found) {
+        // Up beside him: the ceiling there, or what his own web holds.
+        const Vec3 to = found->chest - heroBody.position;
+        const float across = std::hypot(to.x, to.z);
+        const Vec3 aside = across > .1f ? Vec3{to.x / across, 0, to.z / across} * 1.1f : Vec3{1.1f, 0, 0};
+        const auto roof = safeRay(world, heroBody.position + aside, {0, 1, 0}, 40);
+        const bool ceiling = roof && roof->fixed && finite(roof->normal) && roof->normal.y < -.4f;
+        const Vec3 anchor = ceiling ? roof->point : overheadAnchor;
+        for (const auto& c : candidates) {
+            Vec3 at{};
+            if (c.record != found->id || !finite(anchor) || (!ceiling && length(anchor) < .1f) ||
+                !game_targets::position(c, at))
+                continue;
+            auto* t = follow(c, at + Vec3{0, shape(c).lift, 0});
+            if (t && ties.add(described(c, t->position, t->velocity), anchor, ceiling ? normalized(roof->normal) : Vec3{0, -1, 0})) {
+                native_bodies::logStates();
+                lineTies.erase(c.record);
+                fresh(*t);
+                pulledUp = c.record;
+                pulledFor = dt;
+                game_grab::note(ceiling ? "overhead: he is pulled up to the ceiling" : "overhead: he is pulled up to the web's end");
+            }
+            break;
+        }
+        found.reset();
+    }
+    AcquireSRWLockExclusive(&allyLock);
+    allyData.prey = found ? found->id : 0;
+    allyData.preyAt = found ? found->chest : Vec3{};
+    allyData.watched = found && found->watched;
+    ReleaseSRWLockExclusive(&allyLock);
+}
 } // namespace
+bool game_grab::takeKnock(Vec3& velocity) {
+    AcquireSRWLockExclusive(&knockLock);
+    const bool set = knockSet;
+    velocity = knockAt;
+    knockSet = false;
+    ReleaseSRWLockExclusive(&knockLock);
+    return set;
+}
+bool game_grab::fenced() {
+    return fencedNow.load();
+}
+bool game_grab::training() {
+    return trainingNow.load();
+}
+void game_grab::knocked(uint32_t phase, float impact, bool recovered) {
+    AcquireSRWLockExclusive(&knockLock);
+    knockedNow = phase != 0;
+    ReleaseSRWLockExclusive(&knockLock);
+    AcquireSRWLockExclusive(&allyLock);
+    allyData.launches += phase == 1 && allyData.knocked != 1;
+    allyData.knocked = phase;
+    allyData.recovered += recovered;
+    if (impact > 0) {
+        ++allyData.impacts;
+        allyData.impact = impact;
+    }
+    ReleaseSRWLockExclusive(&allyLock);
+}
+void game_grab::overhead(bool hangs, Vec3 look, Vec3 anchor) {
+    overheadOn = hangs;
+    overheadLook = look;
+    overheadAnchor = anchor;
+}
 void game_grab::note(const char* text) {
     if (limbCalls.note)
         limbCalls.note(text);
@@ -1869,6 +2148,12 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyAllies(void* inout) {
     allyData.callAt = e->callAt;
     allyData.heading = e->heading;
     allyData.pace = e->pace;
+    std::copy(std::begin(e->rivals), std::end(e->rivals), std::begin(allyData.rivals));
+    allyData.mirror = e->mirror;
+    allyData.level = e->level;
+    allyData.fenced = e->fenced;
+    allyData.delay = e->delay;
+    allyData.pulls = e->pulls;
     paceAt = GetTickCount64();
     *e = allyData;
     ReleaseSRWLockExclusive(&allyLock);
@@ -1880,6 +2165,8 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
     hero = player;
     observe(dt);
     stepAllies(dt, world);
+    stepRivals(dt, world);
+    stepOverhead(dt, world);
     watchNeighbours(dt);
     commands.clear();
     core.step(dt, world, targets, commands);
@@ -1952,6 +2239,8 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
                 game_targets::position(c, at))
                 fightOn = !finite(heroBody.position) || length(at - heroBody.position) <= fightReach;
         }
+        // One pulled up unseen makes no fight, and is held all the same.
+        fightOn |= pulledUp != 0;
         ties.step(dt, targets, fightOn, taken, commands);
         // The stuck, finished where they hang (Finish).
         finishing.erase(
@@ -2181,6 +2470,18 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
             h.limp = (mine && t.flying) || (!mine && t.free >= 0 && t.free < freeFlightSeconds);
             if (mine || h.limp)
                 holds[n++] = h;
+        }
+        // The mirror's arms.
+        for (const auto& r : rivals) {
+            if (!r.record || n >= limbs::most || (!r.does.arm[0] && !r.does.arm[1]))
+                continue;
+            limbs::Hold h{r.record};
+            for (unsigned i = 0; i < 2; ++i)
+                if (r.does.arm[i]) {
+                    h.limb[i] = i ? limbs::rightArm : limbs::leftArm;
+                    h.at[i] = r.does.at[i];
+                }
+            holds[n++] = h;
         }
         limbCalls.hold(holds, n);
     }
@@ -2550,7 +2851,7 @@ bool game_grab::tie(unsigned hand, Vec3 anchor, Vec3 normal, uint32_t lineSurfac
                 break;
             }
         }
-    if (!t || t->gone || t->who.kind != Kind::bot)
+    if (!t || t->gone || t->who.kind != Kind::bot || isRival(t->who.record))
         return false;
     if (!ties.add(described(t->who, t->position, t->velocity), anchor, normal))
         return false;

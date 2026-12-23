@@ -631,6 +631,39 @@ bool game_targets::maxHealth(const Candidate& c, float& out) {
     out = points;
     return true;
 }
+uint64_t game_targets::healthOf(uintptr_t base, uint64_t record) {
+    uint16_t tabled{}, count{};
+    if (!record || !read(record + 0x88, &tabled, sizeof(tabled)))
+        return 0;
+    const auto list = pointer(record + (tabled ? 0x80 : 0x68));
+    if (!list || !read(record + (tabled ? 0x88 : 0x70), &count, sizeof(count)))
+        return 0;
+    std::lock_guard lock(classesLock);
+    const auto size = imageSize(base);
+    for (unsigned i = 0; i < count && i < 256; ++i) {
+        const auto component = pointer(list + i * 16ull + 8);
+        const auto table = component ? pointer(component) : 0;
+        if (!table || table - base >= size)
+            continue;
+        float points{}, most{};
+        if ((table == base + botHealth || table == base + plainHealth || (lookup(base, table) & (healthClass | botHealthClass))) &&
+            read(component + 0x88, &points, 4) && read(component + 0x80, &most, 4) && std::isfinite(points) &&
+            std::isfinite(most) && most > 0 && most < 1e7f)
+            return component;
+    }
+    return 0;
+}
+bool game_targets::setHealth(uint64_t component, float now, float most) {
+    if (!component || !std::isfinite(now) || !std::isfinite(most) || most <= 0)
+        return false;
+    __try {
+        std::memcpy(reinterpret_cast<void*>(component + 0x80), &most, sizeof(most));
+        std::memcpy(reinterpret_cast<void*>(component + 0x88), &now, sizeof(now));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
 void game_targets::setGuardRules(const guards::Rules& rules) {
     std::lock_guard lock(classesLock);
     guardRules = rules;

@@ -1,6 +1,7 @@
 // The other two Spider-Men in the game (game_allies.hpp).
 #include "spidy/game_allies.hpp"
 #include "spidy/allies.hpp"
+#include "spidy/rival.hpp"
 #include "spidy/game_fp.hpp"
 #include "spidy/home_decor.hpp"
 #include "spidy/limbs.hpp"
@@ -185,6 +186,26 @@ foes::Fight fightOn;
 unsigned fightWave{};
 uint64_t waveMs{}, streetMs{};
 foes::Street streetFights;
+// Training: the enemies in the two suits. Enemies of the game's own with bare
+// fists and no head of their own under the mask: one of Tombstone's men, else
+// one of Mister Negative's shadows.
+constexpr const char* rivalPaths[] = {"character/enemy/enm_meleethug/npc_tombstone_rick.actor",
+                                      "character/enemy/enm_meleethug/enm_shadow_melee.actor"};
+struct Trainee {
+    uint32_t handle{};
+    unsigned body{}, dressed{}, round{};
+    uint64_t sinceMs{}, askedMs{}, lookMs{}, beatenMs{}, awayMs{};
+};
+Trainee trainees[rival::most];
+uint32_t training{}; // a bit for each of them
+std::atomic<bool> mirrorOn{};
+std::atomic<int> mirrorMs{330}, trainLevel{1};
+std::atomic<uint32_t> pullPresses{};
+std::atomic<uint64_t> preyNow{};
+std::atomic<bool> preyWatched{};
+SRWLOCK boutLock = SRWLOCK_INIT;
+game_allies::Bout boutNow;
+Vec3 preySpot{};
 uint32_t wanted{};
 bool leaving{}, tried[static_cast<size_t>(Clip::count)]{};
 int chosen[static_cast<size_t>(Clip::count)]{};
@@ -565,6 +586,127 @@ void stepFoes(const allies::Exchange& e, bool street, uint64_t now) {
         }
     }
 }
+void endTraining(const char* why) {
+    if (!training)
+        return;
+    training = 0;
+    for (auto& t : trainees) {
+        if (t.handle && actorOf(t.handle))
+            at<void(__fastcall*)(uint32_t)>(removeRva)(t.handle);
+        t = {};
+    }
+    char line[80];
+    std::snprintf(line, sizeof(line), "training: over, %s", why);
+    game_fp::note(line);
+}
+void stepTraining(const allies::Exchange& e, uint64_t now) {
+    for (unsigned i = 0; i < rival::most; ++i) {
+        auto& t = trainees[i];
+        if (!((training >> i) & 1u)) {
+            if (t.handle && actorOf(t.handle))
+                at<void(__fastcall*)(uint32_t)>(removeRva)(t.handle);
+            t = {};
+            continue;
+        }
+        if (!t.sinceMs)
+            t.sinceMs = now;
+        if (!t.handle) {
+            if (t.beatenMs && now - t.beatenMs < 4000)
+                continue; // a breath between two rounds
+            if (now - t.askedMs > 1500) {
+                t.askedMs = now;
+                ask(rivalPaths[t.body]);
+                ask(modelPaths[i]);
+            }
+            // One that never loads: the other.
+            if (now - t.sinceMs > 9000 && t.body + 1 < std::size(rivalPaths)) {
+                ++t.body;
+                t.sinceMs = now;
+                t.askedMs = 0;
+                game_fp::note("training: that body does not load, the other");
+                continue;
+            }
+            const auto asset = e.places && modelReady(i) ? assetOf(rivalPaths[t.body]) : 0;
+            if (!asset)
+                continue;
+            // Before the player, or as near to it as there is room.
+            unsigned best{};
+            float most = -1e9f;
+            const Vec3 way{wayX.load(), 0, wayZ.load()};
+            for (unsigned k = 0; k < e.places && k < 8; ++k) {
+                const Vec3 to{e.place[k].x - e.hero.x, 0, e.place[k].z - e.hero.z};
+                float good = dot(to, way) - (std::abs(e.place[k].y + 1 - e.hero.y) > .8f ? 10.f : 0.f);
+                for (const auto& other : trainees)
+                    if (&other != &t && other.handle)
+                        good -= k % 2 ? 4.f : 0.f; // not both in one place
+                if (good > most) {
+                    most = good;
+                    best = k;
+                }
+            }
+            allies::Pose pose;
+            pose.position = e.place[best];
+            const Vec3 to{e.hero.x - pose.position.x, 0, e.hero.z - pose.position.z};
+            if (length(to) > .1f)
+                pose.forward = normalized(to);
+            alignas(16) float m[16];
+            matrixOf(pose, 0, m);
+            t.handle = create(asset, m);
+            t.lookMs = t.awayMs = t.beatenMs = 0;
+            t.dressed = 0;
+            t.sinceMs = now;
+            ++t.round;
+            char line[128];
+            std::snprintf(line, sizeof(line), "training: %s %s (%08x), body %u, round %u, at %.0f %.0f %.0f", names[i],
+                          t.handle ? "comes" : "could not be made", t.handle, t.body, t.round, pose.position.x,
+                          pose.position.y, pose.position.z);
+            game_fp::note(line);
+            continue;
+        }
+        const auto actor = actorOf(t.handle);
+        if (!actor || (now - t.sinceMs > 1500 && !stands(t.handle))) {
+            // Beaten: a moment on the floor, then the next round.
+            if (!t.beatenMs) {
+                t.beatenMs = now;
+                game_fp::note("training: he is beaten, the round is won");
+            }
+            if (now - t.beatenMs > 2500 || !actor) {
+                if (actor)
+                    at<void(__fastcall*)(uint32_t)>(removeRva)(t.handle);
+                t.handle = 0;
+                t.askedMs = 0;
+                t.sinceMs = now;
+            }
+            continue;
+        }
+        if (now - t.lookMs > 300) {
+            t.lookMs = now;
+            const auto model = assetId(modelPaths[i]);
+            if (modelOf(actor) != model && t.dressed < 12 && modelReady(i)) {
+                at<bool(__fastcall*)(uintptr_t, uint64_t)>(swapModelRva)(actor, model);
+                ++t.dressed;
+                char line[96];
+                std::snprintf(line, sizeof(line), "training: %s dressed (%u), model %s", names[i], t.dressed,
+                              modelOf(actor) == model ? "his" : "not his");
+                game_fp::note(line);
+            }
+        }
+        // Lost somewhere, or behind a wall for good: again, near the player.
+        const auto instance = value<uintptr_t>(actor);
+        const Vec3 his = instance ? value<Vec3>(instance + 0x30) : e.hero;
+        const Vec3 off = his - e.hero;
+        const bool away = !finite(his) || length(off) > 14 || std::abs(off.y) > 6;
+        t.awayMs = away ? t.awayMs ? t.awayMs : now : 0;
+        if (t.awayMs && now - t.awayMs > (length(off) > 40 ? 1500u : 6000u)) {
+            at<void(__fastcall*)(uint32_t)>(removeRva)(t.handle);
+            t.handle = 0;
+            t.askedMs = 0;
+            t.awayMs = 0;
+            t.sinceMs = now;
+            game_fp::note("training: he was lost, again near by");
+        }
+    }
+}
 bool step(bool inGame, bool street) {
     __try {
         const auto now = GetTickCount64();
@@ -572,6 +714,9 @@ bool step(bool inGame, bool street) {
             // A loading screen: what was there goes with its level.
             comers.clear();
             fightOn = {};
+            training = 0;
+            for (auto& t : trainees)
+                t = {};
             backMs = now + 900;
             std::fill(std::begin(thingHandles), std::end(thingHandles), 0u);
             return true;
@@ -590,7 +735,15 @@ bool step(bool inGame, bool street) {
             if (wanted)
                 game_fp::note(away ? "allies: gone for the scene" : "allies: back after the scene");
         }
-        e.wanted = away ? 0 : wanted;
+        // One against one: the two on his side stay out of it.
+        e.wanted = away || training ? 0 : wanted;
+        for (unsigned i = 0; i < rival::most; ++i)
+            e.rivals[i] = trainees[i].beatenMs ? 0 : actorOf(trainees[i].handle);
+        e.mirror = mirrorOn.load();
+        e.level = static_cast<uint32_t>(trainLevel.load());
+        e.delay = static_cast<float>(mirrorMs.load()) * .001f;
+        e.fenced = home;
+        e.pulls = pullPresses.load();
         e.calls = calls.load();
         e.callAt = callAt.load();
         e.heading = {wayX.load(), 0, wayZ.load()};
@@ -603,6 +756,9 @@ bool step(bool inGame, bool street) {
         const bool waiting = std::any_of(comers.begin(), comers.end(), [](const Comer& c) { return !c.handle; });
         e.ring = !waiting ? 0.f : comers.front().street ? 11.f : 5.5f;
         e.aroundFight = waiting && comers.front().street;
+        for (unsigned i = 0; i < rival::most; ++i)
+            if (!waiting && ((training >> i) & 1u) && !trainees[i].handle)
+                e.ring = 2.6f;
         const auto minds = exchange.load();
         if (!minds || minds(&e) != 0)
             return true;
@@ -612,6 +768,13 @@ bool step(bool inGame, bool street) {
         fightersNear = e.fighters != 0;
         talk(e, now);
         stepFoes(e, street, now);
+        stepTraining(e, now);
+        preyNow = e.prey;
+        preyWatched = e.watched != 0;
+        AcquireSRWLockExclusive(&boutLock);
+        preySpot = e.preyAt;
+        boutNow = {training != 0, e.knocked, e.launches, e.impacts, e.struck, e.blocked, e.recovered, e.impact};
+        ReleaseSRWLockExclusive(&boutLock);
         if (e.step != stepSeen) {
             stepSeen = e.step;
             stepMs = now;
@@ -822,6 +985,9 @@ void game_allies::goingHome() {
                   changedCount, archiveHooked ? "on" : "off", archiveTable.load() ? "known" : "unknown");
     game_fp::note(line);
 }
+void game_allies::leftPlace() {
+    endTraining("he left");
+}
 void game_allies::atHome(bool now) {
     lease.see(now, GetTickCount64());
     home = now;
@@ -829,13 +995,47 @@ void game_allies::atHome(bool now) {
         swapEntries(false);
 }
 bool game_allies::fight(const foes::Fight& f) {
-    if (!ready || !exchange.load() || fightOn.waves || !comers.empty())
+    if (!ready || !exchange.load() || fightOn.waves || !comers.empty() || training)
         return false;
     fightOn = f;
     fightWave = 0;
     wave(GetTickCount64());
     game_fp::note("foes: a fight is asked for");
     return true;
+}
+const char* game_allies::train(bool big) {
+    if (!ready || !exchange.load() || fightOn.waves || !comers.empty())
+        return "NOT NOW";
+    // The first, the second, where there is room both, and none.
+    const uint32_t next = training == 0 ? 1 : training == 1 ? 2 : training == 2 && big ? 3 : 0;
+    if (!next) {
+        endTraining("by the player");
+        return "TRAINING OVER";
+    }
+    training = next;
+    game_fp::note(next == 1 ? "training: the Raimi suit" : next == 2 ? "training: the Amazing suit" : "training: both");
+    return next == 1 ? "TOBEY: FIGHT" : next == 2 ? "ANDREW: FIGHT" : "BOTH: FIGHT";
+}
+void game_allies::trainAs(bool mirror, int delayMs, int level) {
+    mirrorOn = mirror;
+    mirrorMs = delayMs;
+    trainLevel = level;
+}
+game_allies::Bout game_allies::bout() {
+    AcquireSRWLockShared(&boutLock);
+    const auto out = boutNow;
+    ReleaseSRWLockShared(&boutLock);
+    return out;
+}
+uint64_t game_allies::prey(Vec3& at, bool& watched) {
+    AcquireSRWLockShared(&boutLock);
+    at = preySpot;
+    ReleaseSRWLockShared(&boutLock);
+    watched = preyWatched.load();
+    return ready ? preyNow.load() : 0;
+}
+void game_allies::pullUp() {
+    pullPresses.fetch_add(1);
 }
 void game_allies::update(bool inGame, bool street) {
     if (!ready)

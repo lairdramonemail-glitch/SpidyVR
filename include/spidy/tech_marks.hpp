@@ -36,8 +36,9 @@ void appendSlowMotionMeter(std::vector<Vertex>& out, const SlowMotionView& view,
                            float pixelAngle, float seconds);
 // A place in the penthouse (home_spots.hpp): a tag standing over it, its
 // name, and once he is at it what Y does there, or what came of it.
+// over: for one who hangs head down; warns: in red.
 void appendPlaceSign(std::vector<Vertex>& out, Vec3 point, std::string_view name, std::string_view does, bool here,
-                     Vec3 viewer, float pixelAngle);
+                     Vec3 viewer, float pixelAngle, bool over = false, bool warns = false);
 // The pad layer's sign: a tag as the knockout's over the right wrist.
 void appendPadLayerSign(std::vector<Vertex>& out, Pose hand, Vec3 viewer, float pixelAngle);
 // A landed blow: a hit marker's four strokes springing out and a ring going

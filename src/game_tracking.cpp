@@ -484,6 +484,17 @@ GameMotionFrame GameTrackingRig::update(const XrFrame& f, Vec3 feet, Vec3 gameFo
         flip.stickX = flipHand.stickX;
         flip.stickY = flipHand.stickY;
     }
+    // Knocked over: as a stick held that way would turn him.
+    const bool tumbles = tumble_[0] != 0 || tumble_[1] != 0;
+    tumbling_ = tumbles || (tumbling_ && !flip_.level());
+    tumbled_ = tumbles ? tumbled_ + std::max(f.seconds, 0.f) : 0;
+    if (tumbles) {
+        flip.airborne = flip.stickTracked = true;
+        flip.jump = flip.surface = flip.controlled = false;
+        const bool first = tumbled_ <= std::max(f.seconds, 0.f) * 1.5f;
+        flip.stickX = first ? 0 : tumble_[0];
+        flip.stickY = first ? 0 : tumble_[1];
+    }
     flip.head = f.head.orientation;
     flip.seconds = f.seconds;
     constexpr float hangSeconds = .7f;
@@ -538,7 +549,7 @@ GameMotionFrame GameTrackingRig::update(const XrFrame& f, Vec3 feet, Vec3 gameFo
             rig_.yaw += heading;
             rig_.tilt = automatic_.orientation();
         }
-    } else if (flips_ || controlledFlips_) {
+    } else if (flips_ || controlledFlips_ || tumbles || tumbling_) {
         automatic_.reset();
         automaticHands_.reset();
         rig_.tilt = flip_.update(flip);

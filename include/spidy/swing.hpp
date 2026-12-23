@@ -440,6 +440,16 @@ class Swing {
     void settleStep(float predictedSeconds, float actualSeconds);
     void reset(Body body = {});
     void releaseAll();
+    // Knocked flying (rival.hpp): off his webs and walls at this velocity from
+    // the next step, off the ground by the game's jump. tumbling: no wall takes
+    // him meanwhile.
+    void knock(Vec3 velocity) {
+        if (finite(velocity))
+            knock_ = velocity;
+    }
+    void tumbling(bool on) {
+        tumbling_ = on;
+    }
     // Lets go of one hand's web at once, without SOFT RELEASE's pull: the web
     // becomes another's (the web tie, web_tie.hpp). A grip still held shoots
     // nothing until it is let go.
@@ -1075,5 +1085,7 @@ class Swing {
     void parkourInputs(float dt, const Input&, const WorldQueries&);
     parkour::Look parkourLook(float dt, const Input&) const;
     std::uint32_t strands_{};
+    std::optional<Vec3> knock_;
+    bool tumbling_{};
 };
 } // namespace spidy

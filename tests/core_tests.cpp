@@ -17,6 +17,7 @@
 #include "spidy/frame_stats.hpp"
 #include "spidy/gadget_wheel.hpp"
 #include "spidy/allies.hpp"
+#include "spidy/rival.hpp"
 #include "spidy/home_decor.hpp"
 #include "spidy/auto_dodge.hpp"
 #include "spidy/home_spots.hpp"
@@ -15277,6 +15278,96 @@ int main() {
         Lease l;l.see(true,5);check(!l.on,"the story's own visit");l.ask(1000);l.see(false,90000);check(l.on,"gone while it loads");l.see(true,100000);l.see(false,110000);check(l.on,"at once");l.see(false,121000);check(!l.on,"for ever");l.ask(1);l.see(false,130000);check(!l.on,"a visit that never came");
         for(const auto& t:things)check(std::abs(t.at.y-home_spots::floorY)<.05f&&std::abs(length(t.forward)-1)<.05f,"not on the floor");
     });
+    test("training: the mirror's arms, steps, jump and blow, late and only while he stands; a guard stops it", [] {
+        using namespace rival;
+        const float dt=1.f/60;
+        Mirror m;Mirror::Hero h;Mirror::Him him{{0,0,-1.2f},true,true};
+        const auto hands=[&](Vec3 l,Vec3 r){h.hands[0]=h.feet+l;h.hands[1]=h.feet+r;h.tracked[0]=h.tracked[1]=true;};
+        hands({-.2f,1.2f,-.2f},{.2f,1.2f,-.2f});
+        Mirror::Out o;for(int i=0;i<60;++i)o=m.update(dt,.3f,h,him);
+        check(o.drive&&o.arm[0]&&o.arm[1]&&!o.blow,"he does nothing");
+        // The player's right hand up: the arm across from it, his left.
+        hands({-.2f,1.2f,-.2f},{.3f,2,-.1f});o=m.update(dt,.3f,h,him);check(o.at[0].y<1.3f,"at once");
+        for(int i=0;i<30;++i)o=m.update(dt,.3f,h,him);
+        check(length(o.at[0]-Vec3{.3f,2,-1.1f})<.01f&&o.at[1].y<1.3f,"not as a mirror has it");
+        // In as the player comes in; to the same side; no nearer than an arm.
+        h.velocity={1,0,-2};for(int i=0;i<30;++i)o=m.update(dt,.3f,h,him);
+        him.feet.z=-3;o=m.update(dt,.3f,h,him);check(o.velocity.z>1.5f&&o.velocity.x>.8f,"he steps another way");
+        h.velocity={};him.feet.z=-.6f;for(int i=0;i<30;++i)o=m.update(dt,.3f,h,him);check(o.velocity.z<-1,"in the player's face");
+        // A jump is a jump, once.
+        him.feet.z=-1.2f;h.grounded=false;h.velocity={0,5,0};int up=0;for(int i=0;i<60;++i){o=m.update(dt,.3f,h,him);if(i>8){h.velocity={0,-2,0};}up+=o.velocity.y>4;}
+        check(up>3&&up<40,"no jump of his");h.grounded=true;h.velocity={};
+        // A fist thrown comes back, once, as hard; with a hand in its way it is stopped.
+        const auto blows=[&](bool guard,int& blocked){int n=0;blocked=0;him.feet={0,0,-.95f};
+            for(int i=0;i<90;++i){const float t=i*dt,f=t<.15f?-.1f:t<.27f?-.1f-.6f*(t-.15f)/.12f:t<.35f?-.7f:-.1f;
+                hands(guard&&t>.4f?Vec3{.1f,1.45f,-.3f}:Vec3{-.3f,.9f,.1f},{.1f,1.45f,f});o=m.update(dt,.3f,h,him);
+                if(o.blow){++n;check(o.blow->way.z>.8f&&o.blow->power>.3f,"a blow the other way");}blocked+=o.blocked;}return n;};
+        int stopped{};for(int i=0;i<40;++i){hands({-.3f,.9f,.1f},{.1f,1.45f,-.1f});m.update(dt,.3f,h,him);}
+        check(blows(false,stopped)==1&&!stopped,"not one blow");check(blows(true,stopped)==0&&stopped==1,"the guard stopped nothing");
+        // Struck, he stops; and starts once he stands again.
+        him.free=false;o=m.update(dt,.3f,h,him);check(!o.drive&&!o.arm[0],"struck he goes on");
+        him.free=true;for(int i=0;i<10;++i)o=m.update(dt,.3f,h,him);check(!o.drive,"at once again");for(int i=0;i<30;++i)o=m.update(dt,.3f,h,him);check(o.drive,"never again");
+        check(tuning(0).health<tuning(1).health&&tuning(1).health<tuning(2).health,"the levels");
+    });
+    test("training: a heavy blow sends the player flying into a wall or the ground; A ends it, or a moment on the floor", [] {
+        using namespace rival;
+        struct Room:World{std::optional<RayHit> raycast(Vec3 o,Vec3 d,float reach)const override{
+                if(d.z<-.5f&&o.z>-5){const float t=(-5-o.z)/d.z;if(t<=reach)return RayHit{o+d*t,{0,0,1},1,true};}
+                if(d.y<-.5f&&o.x<4){const float t=-o.y/d.y;if(t>=0&&t<=reach)return RayHit{o+d*t,{0,1,0},1,true};}
+                return {};}
+            bool exists(std::uint64_t)const override{return true;}MoveResult sweep(Vec3,Vec3 to,float)const override{return {to,{},false};}} room;
+        const Vec3 hook=launched({0,.1f,-1},11),upper=launched({0,.9f,-.3f},11),slam=launched({0,-.9f,-.2f},11);
+        check(hook.z<-8&&hook.y>2&&upper.y>8&&std::abs(upper.z)<6&&slam.y<3,"not the way it was struck");
+        const float dt=1.f/60;
+        const auto fly=[&](Vec3 v,int until,bool fenced,Knock& k,Vec3& at){Vec3 vel=v;float hit=0;int n=0;at={0,1,0};check(k.hit(v),"not knocked");
+            for(;k.on()&&n<900;++n){const bool grounded=at.y<=1.001f&&vel.y<=0;const auto s=k.update(dt,grounded,n==until,at,vel,room,fenced);if(s.go)vel=*s.go;hit=std::max(hit,s.impact);
+                if(k.flying()){vel.y-=9.8f*dt;at+=vel*dt;if(at.y<1){at.y=1;vel={0,0,0};}}}
+            return std::pair{hit,n};};
+        {Knock k;Vec3 at;const auto [hit,n]=fly(hook,-1,false,k,at);check(hit>7&&at.z>-5&&at.z<-3,"through the wall");check(n>90&&n<400,"he lies there for ever");check(!k.hit(hook),"knocked again at once");
+         for(int i=0;i<200;++i)k.update(dt,true,false,{},{},room,false);check(k.hit(hook),"never again");}
+        {Knock k;Vec3 at;const auto [hit,n]=fly(hook,20,false,k,at);check(n==21&&at.y>1,"A did not end it in the air");}
+        {Knock k;Vec3 at;fly({9,4,0},-1,true,k,at);check(at.x<4.5f,"over the edge");}
+        {Knock k;Vec3 at;fly({9,4,0},-1,false,k,at);check(at.x>4.5f,"held back in the open");}
+        // In the swing: off the ground by its jump, with that velocity; no wall takes him.
+        {Swing w;w.reset({{0,1,0},{},true});Input in;w.tumbling(true);w.knock({0,4,-10});const auto p=w.predictNativeStep(dt,in,room,{{0,1,0},{},true});
+         check(p.valid&&p.velocity.z<-8&&p.velocity.y>3,"the swing does not carry him");
+         w.knock({5,1,0});const auto q=w.predictNativeStep(dt,in,room,{{0,3,0},{0,0,-9},false});check(q.velocity.x>4&&std::abs(q.velocity.z)<.5f,"nor turn him");}
+    });
+    test("a takedown up to the ceiling: the one looked at below, unseen, not through a floor; watched when another sees", [] {
+        using namespace rival;
+        struct Hall:World{bool floor{};std::optional<RayHit> raycast(Vec3 o,Vec3 d,float reach)const override{
+                if(floor&&d.y<-.01f&&o.y>5){const float t=(5-o.y)/d.y;if(t<=reach)return RayHit{o+d*t,{0,1,0},1,true};}return {};}
+            bool exists(std::uint64_t)const override{return true;}MoveResult sweep(Vec3,Vec3 to,float)const override{return {to,{},false};}} hall;
+        Prey p[]{{1,{0,1.2f,-2},true,true},{2,{6,1.2f,0},true,true}};const Vec3 me{0,9,0};
+        auto o=overheadTakedown(me,p[0].chest-me,p,1,hall);check(o&&o->id==1&&!o->watched,"not him");
+        o=overheadTakedown(me,p[0].chest-me,p,2,hall);check(o&&o->id==1&&o->watched,"nobody watches");
+        o=overheadTakedown(me,p[1].chest-me,p,2,hall);check(o&&o->id==2,"not the one looked at");
+        check(!overheadTakedown(me,{0,0,-1},p,2,hall),"looking away");
+        p[0].unaware=false;check(!overheadTakedown(me,p[0].chest-me,p,1,hall),"he saw");p[0].unaware=true;p[0].able=false;check(!overheadTakedown(me,p[0].chest-me,p,1,hall),"a brute");
+        p[0].able=true;hall.floor=true;check(!overheadTakedown(me,p[0].chest-me,p,1,hall),"through a floor");
+    });
+    test("the other two Spider-Men never hang in the air for good: down to what there is, and on again", [] {
+        using namespace allies;
+        struct City:World{std::optional<RayHit> raycast(Vec3 o,Vec3 d,float reach)const override{
+                if(d.y<-1e-4f&&o.y>=0&&-o.y/d.y<=reach)return RayHit{o+d*(-o.y/d.y),{0,1,0},1,true};return {};}
+            bool exists(std::uint64_t)const override{return true;}MoveResult sweep(Vec3,Vec3 to,float)const override{return {to,{},false};}} city;
+        Ally one(0);Around a;a.hero={0,1,0};a.heroGrounded=true;one.join(a,city);const float dt=1.f/60;
+        // An enemy who hovers where there is nothing to stand on.
+        const Enemy up[]{{7,{10,22,0},50}};a.enemies=up;
+        const auto longest=[&](int n){Vec3 at=one.pose().position;float still=0,worst=0;for(int i=0;i<n;++i){one.update(dt,a,city,0);const Vec3 p=one.pose().position;
+                if(length(p-at)>1.5f||p.y<.3f){at=p;still=0;}else worst=std::max(worst,still+=dt);}return worst;};
+        check(longest(3600)<4,"stuck in the air in a fight");
+        // Beside a hero who hangs high up on a web.
+        a.enemies={};a.hero={0,30,0};a.heroGrounded=false;check(longest(3600)<4,"stuck in the air beside him");
+        a.hero={0,1,0};a.heroGrounded=true;for(int i=0;i<900;++i)one.update(dt,a,city,0);check(one.pose().position.y<.01f&&length(one.pose().position)<4,"never back");
+    });
+    test("FULL TUMBLE: knocked over, the view turns with him, and is level again once he is down", [] {
+        GameTrackingRig rig;XrFrame f;f.valid=f.focused=true;f.seconds=1.f/72;f.head.position={0,1.6f,0};f.head.orientation={};
+        const Mat4 seat{1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};(void)seat;
+        FlipMotion flip;FlipMotion::Sample s;s.seconds=1.f/72;s.airborne=s.stickTracked=true;flip.update(s);s.stickY=-1;
+        for(int i=0;i<40;++i)flip.update(s);check(!flip.level()&&flip.turned()>.8f,"no turn");
+        s.airborne=false;s.stickY=0;for(int i=0;i<200;++i)flip.update(s);check(flip.level(),"not level on the ground");
+    });
     test("the penthouse's places: one at a time, each within reach, and a Y at one is only that place's", [] {
         using namespace home_spots;
         for(int v=0;v<venueCount;++v)for(const auto& p:std::span(venues[v].spots,venues[v].count)){check(home_spots::at(p.at+Vec3{0,1,0},v)==p.spot,"standing at it is not at it");
@@ -25215,7 +25306,7 @@ int main() {
                   all[87].choices.size() == 4 && all[87].place == Place::tab,
               "COMFORT VIGNETTE: OFF to HIGH, after CUTSCENES");
         constexpr size_t firstRealistic = 88;
-        check(all.size() == firstRealistic + std::size(realistic) + 2 && all.back().item == Item::aimHelp && Values{}.aimHelp == 2 && withTabOnly({}, "aim_help=0\n").aimHelp == 0, "the realistic flips' rows are not the last");
+        check(all.size() == firstRealistic + std::size(realistic) + 6 && all.back().item == Item::fullTumble && !Values{}.mirrorMatch && !Values{}.fullTumble && Values{}.trainingLevel == 1 && withTabOnly({}, "mirror_match=1\ntraining_level=2\n").mirrorMatch && Values{}.aimHelp == 2 && withTabOnly({}, "aim_help=0\n").aimHelp == 0, "the realistic flips' rows are not the last");
         for (size_t i = 0; i < std::size(realistic); ++i)
             check(all[firstRealistic + i].item == realistic[i], "the realistic flips' rows out of order");
         check(std::strcmp(all[firstRealistic].title, "REALISTIC FLIPS") == 0 && all[firstRealistic].choices.empty(),
@@ -25433,7 +25524,7 @@ int main() {
                                                          : Place::tab),
                   "a row in the wrong place");
         }
-        check(std::count_if(all.begin(), all.end(), [](const Row& r) { return r.place == Place::tab; }) == 95,
+        check(std::count_if(all.begin(), all.end(), [](const Row& r) { return r.place == Place::tab; }) == 99,
               "the tab's own rows");
         check(all[1].item == Item::webStyle && std::strcmp(all[1].title, "WEB STYLE") == 0 &&
                   all[1].choices.size() == 2 && std::strcmp(all[1].choices[0], "REALISTIC") == 0 &&
@@ -25870,7 +25961,7 @@ int main() {
                   "jump=0\nsoft_landing=0\nspidy_run=0\nspidy_run_from_standing=0\nweb_aim_source=0\nforearm_"
                   "blend=100\nweb_landing_smooth=0\nweb_landing_impact_speed=24\nsteady_states=0\ncombat_"
                   "responsive=0\nspidy_run_jump=1\nforearm_aim_limit=180\npalm_shooters=0\nweb_lines=0\nair_"
-                  "fists=1\ncomfort_vignette=0\naim_help=2\n",
+                  "fists=1\ncomfort_vignette=0\naim_help=2\nmirror_match=0\nmirror_delay_ms=330\ntraining_level=1\nfull_tumble=0\n",
               "the defaults' text");
         Values changed = defaults;
         changed.recordingFov = 140;

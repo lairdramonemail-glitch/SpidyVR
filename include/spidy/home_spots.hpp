@@ -17,7 +17,10 @@
 namespace spidy::home_spots {
 // elevator: the way back to the city, whatever it looks like there. mask: the
 // shirt or the suit. fight: the place's own; the rest: that villain alone.
-enum class Spot : std::uint8_t { none, elevator, bed, closet, save, mask, fight, shocker, scorpion, rhino, taskmaster };
+// train: one of the other two Spider-Men to fight (rival.hpp).
+enum class Spot : std::uint8_t { none, elevator, bed, closet, save, mask, fight, shocker, scorpion, rhino, taskmaster, train };
+inline constexpr const char* trains = "PRESS Y: TOBEY, THEN ANDREW, THEN STOP",
+    *trainsBoth = "PRESS Y: TOBEY, ANDREW, BOTH, THEN STOP";
 struct Place {
     Spot spot{};
     Vec3 at{};       // on the floor
@@ -31,6 +34,7 @@ inline constexpr Place places[] = {
     {Spot::bed, {339.0f, floorY, -1361.6f}, 2.1f, "BED", "PRESS Y: CHANGE TIME OF DAY"},
     {Spot::closet, {347.5f, floorY, -1361.0f}, 1.6f, "CLOSET", "PRESS Y: NEXT SUIT"},
     {Spot::save, {360.9f, floorY, -1346.4f}, 1.8f, "DESK", "PRESS Y: SAVE GAME"},
+    {Spot::train, {352.0f, floorY, -1348.0f}, 1.8f, "TRAINING", trains},
 };
 // The other places (the player, December 22: "more places to go to like feast
 // maybe king pin tower etc they all have options to do something"): the
@@ -85,10 +89,18 @@ inline constexpr Place barSpots[] = {
 inline constexpr Place stationSpots[] = {
     {Spot::elevator, {382.5f, -4, 12.0f}, 2, "WAY OUT", "PRESS Y: BACK TO THE CITY"},
     {Spot::fight, {384.7f, -4, 42.1f}, 2.5f, "MAIN HALL", "PRESS Y: FIGHT THE DEMONS"},
+    {Spot::train, {384.7f, -4, 27.0f}, 2.2f, "TRAINING", trainsBoth},
+};
+// Mister Negative's own world, where the story has Spider-Man fight him: the
+// steps of City Hall, black and white (the player, December 22: "places from
+// the story that seem like a simulation"). Its checkpoint is the fight's.
+inline constexpr Place negativeSpots[] = {
+    {Spot::train, {183.9f, .9f, 2252.4f}, 2.5f, "TRAINING", trainsBoth},
+    {Spot::elevator, {183.9f, .9f, 2262.4f}, 2.2f, "WAY OUT", "PRESS Y: BACK TO THE CITY"},
 };
 constexpr int cityRegions = 740, levelRegions = 1843;
 inline constexpr Venue venues[] = {
-    {"PENTHOUSE", "NORMAN'S OLD PLACE", 766, 768, 0x4701a16e, 0x857c3cd6, places, 4},
+    {"PENTHOUSE", "NORMAN'S OLD PLACE", 766, 768, 0x4701a16e, 0x857c3cd6, places, 5},
     {"F.E.A.S.T.", "AUNT MAY'S SHELTER", 746, 747, 0xb6abb012, 0x4c40b524, shelterSpots, 4},
     {"FISK TOWER", "KINGPIN'S OFFICE", 851, 855, 0xeb0968aa, 0x4701e773, fiskSpots, 2, &foes::fiskFight},
     {"PETER'S APARTMENT", "RENT IS DUE", 896, 898, 0x0d80eaa3, 0xe5218641, peterSpots, 4},
@@ -96,7 +108,8 @@ inline constexpr Venue venues[] = {
     {"OTTO'S LAB", "OCTAVIUS INDUSTRIES", 752, 753, 0x7f84dc40, 0x339756e1, labSpots, 4},
     {"THE RAFT", "PICK A VILLAIN", 790, 791, 0xe50b5bb6, 0x153b6885, raftSpots, 5},
     {"TOMBSTONE'S BAR", "BAR FIGHT", 894, 895, 0xbb2fd223, 0xf7185bd7, barSpots, 1, &foes::barFight},
-    {"GRAND CENTRAL", "DEMONS IN THE HALL", 760, 761, 0xe27fd53d, 0xf2aee5ed, stationSpots, 2, &foes::demonFight},
+    {"GRAND CENTRAL", "DEMONS IN THE HALL", 760, 761, 0xe27fd53d, 0xf2aee5ed, stationSpots, 3, &foes::demonFight},
+    {"NEGATIVE WORLD", "TRAIN: TOBEY AND ANDREW", 1159, 1163, 0x28854f06, 0x33ea98d8, negativeSpots, 2},
 };
 constexpr int venueCount = static_cast<int>(std::size(venues));
 // The venue region `at` of a level of `regions` belongs to; -1 the city, -2

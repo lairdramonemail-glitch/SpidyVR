@@ -109,6 +109,15 @@ bool due(float& dt);
 void step(float dt, const WorldQueries&, uint64_t player);
 // The share of the game's own steps the player goes on foot now (SpidyAllies).
 float pace();
+// Training (rival.hpp). The blow that sends the player flying, once; whether
+// he is kept over the floor there is; and what became of him, for the headset.
+bool takeKnock(Vec3& velocity);
+bool fenced();
+bool training();
+void knocked(uint32_t phase, float impact, bool recovered);
+// He is head down on a web or a ceiling: whom he looks at below, unseen, he
+// can pull up to it. Each input sample.
+void overhead(bool hangs, Vec3 look, Vec3 anchor);
 // A line for the session's log.
 void note(const char* text);
 // Lets every web go; a bot on a flight the web steered is handed to the game.

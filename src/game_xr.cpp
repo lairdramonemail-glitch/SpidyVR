@@ -1247,6 +1247,10 @@ DWORD WINAPI run(void*) {
         bool lockKey{}, lockTakes{}, cuePinned{};
         float pullAsk{}; // Y at an enemy, told the same way; and that this press was ours
         bool pullTaken{}, pullKey{};
+        // Knocked flying in training, and the takedown up to a ceiling (rival.hpp).
+        game_allies::Bout boutSeen;
+        bool knockKey{}, knockAsk{}, preyBefore{};
+        float knockDrop{};
         float callWait{};
         bool callTaken{}, callKey{}, callOver{}; // X and A: a takedown by one of the other two
         uint64_t yTarget{}; // the marked enemy at the latest sample, and where
@@ -1752,6 +1756,7 @@ DWORD WINAPI run(void*) {
             rig.snapTurn(static_cast<float>(values.snapTurn) * 3.14159265f / 180);
             rig.smoothTurn(static_cast<float>(values.smoothTurn) * 3.14159265f / 180);
             rig.flips(values.flips);
+            game_allies::trainAs(values.mirrorMatch, values.mirrorDelay, values.trainingLevel);
             rig.controlledFlips(values.controlledFlips);
             rig.flipSpeed(static_cast<float>(values.flipSpeed) * 3.14159265f / 180);
             rig.triggerWebs(values.triggerWebs);
@@ -2042,6 +2047,62 @@ DWORD WINAPI run(void*) {
                         SpidyXrData.flatScreen = flatScreen;
                         InterlockedIncrement64(&SpidyXrData.sequence);
                     }
+                    // Knocked flying (rival.hpp): the sticks and the buttons are nobody's
+                    // until he has himself again, and A gives him that.
+                    const auto bout = game_allies::bout();
+                    const bool knockedOver = bout.knocked != 0;
+                    {
+                        knockAsk = frame.jump && (knockedOver || knockKey);
+                        knockKey = frame.jump && (knockedOver || knockKey);
+                        if (knockKey) {
+                            frame.jump = false;
+                            frame.buttons &= ~static_cast<uint32_t>(buttonA);
+                        }
+                        if (knockedOver) {
+                            frame.buttons &= ~static_cast<uint32_t>(buttonX | buttonY | buttonB);
+                            for (auto& hand : frame.hands) {
+                                hand.stickX = hand.stickY = 0;
+                                hand.trigger = hand.squeeze = 0;
+                            }
+                        }
+                        const auto both = [&](float strength, float seconds) {
+                            runtime.haptic(0, strength, seconds);
+                            runtime.haptic(1, strength, seconds);
+                        };
+                        if (bout.on || boutSeen.on) {
+                            if (bout.launches != boutSeen.launches) {
+                                both(1.f, .25f);
+                                // The view goes over the way he flies, if he will have it.
+                                const Vec3 v = swingState.velocity;
+                                const Vec3 look = motion.headPose.orientation.rotate({0, 0, -1});
+                                const Vec3 flat = normalized(Vec3{look.x, 0, look.z});
+                                const float speed = std::hypot(v.x, v.z);
+                                float side = 0, ahead = -1;
+                                if (finite(v) && finite(flat) && speed > .5f) {
+                                    ahead = (v.x * flat.x + v.z * flat.z) / speed;
+                                    side = (v.x * -flat.z + v.z * flat.x) / speed;
+                                }
+                                if (values.fullTumble)
+                                    rig.tumble(side, ahead);
+                                message(3, 0, "Training: you were sent flying");
+                            } else if (bout.impacts != boutSeen.impacts) {
+                                both(std::clamp(bout.impact / 9, .5f, 1.f), .2f);
+                            } else if (bout.struck != boutSeen.struck) {
+                                both(.7f, .08f);
+                            } else if (bout.blocked != boutSeen.blocked) {
+                                both(.4f, .05f);
+                            }
+                            if (bout.recovered != boutSeen.recovered)
+                                both(.5f, .05f);
+                        }
+                        if (bout.knocked != 1)
+                            rig.tumble(0, 0);
+                        boutSeen = bout;
+                        // On the floor his eyes are down there, and come up again with him.
+                        const float to = bout.knocked == 2 ? std::max(0.f, std::max(standingEye, 1.2f) - .55f) : 0.f;
+                        const float step = std::clamp(frame.seconds, 0.f, .1f) * (to > knockDrop ? 4.5f : 2.6f);
+                        knockDrop += std::clamp(to - knockDrop, -step, step);
+                    }
                     // X and A together with an enemy marked: one of the other two
                     // Spider-Men comes in with a takedown. The two buttons are
                     // nothing else until both are let go of.
@@ -2110,7 +2171,7 @@ DWORD WINAPI run(void*) {
                         runtime.haptic(1, .35f, .03f);
                         game_fp::note(crouch.stage() == 1 ? "crouch: down" : crouch.stage() == 2 ? "crouch: hands and knees" : "crouch: up");
                     }
-                    const float seatRaise = seatedRaise + floorRaise - crouchDrop;
+                    const float seatRaise = seatedRaise + floorRaise - crouchDrop - knockDrop;
                     if (std::abs(floorRaise - floorTold) > .05f) {
                         floorTold = floorRaise;
                         char line[128];
@@ -3185,7 +3246,7 @@ DWORD WINAPI run(void*) {
                             std::isfinite(frame.seconds) && frame.seconds > 0 && frame.seconds <= .1f
                                 ? frame.seconds
                                 : 1.f / 90.f;
-                        input.jump = motion.swing.jump;
+                        input.jump = motion.swing.jump || knockAsk;
                         input.move = motion.swing.move;
                         input.trackingYaw = motion.swing.trackingYaw;
                         input.tilt = motion.swing.tilt;
@@ -4607,6 +4668,20 @@ DWORD WINAPI run(void*) {
                         // for its wind-up.
                         {
                             const bool y = (origins.play() & buttonY) != 0;
+                            // Head down, unseen, over somebody: up to the ceiling with him.
+                            Vec3 preyAt;
+                            bool watched{};
+                            const bool prey = immersive && swingFresh && !phone.open() && !gadgetWheel.open() &&
+                                              game_allies::prey(preyAt, watched) != 0;
+                            if (prey && !preyBefore)
+                                runtime.haptic(1, .3f, .04f);
+                            preyBefore = prey;
+                            if (y && !pullKey && prey && !homePress.taken()) {
+                                pullTaken = pullKey = true;
+                                game_allies::pullUp();
+                                runtime.haptic(0, .8f, .08f);
+                                runtime.haptic(1, .8f, .08f);
+                            }
                             if (!y)
                                 pullTaken = false;
                             else if (!pullKey && yTarget && !(origins.play() & buttonB) && immersive && swingFresh && !peter && !phone.open() &&
@@ -5899,7 +5974,7 @@ DWORD WINAPI run(void*) {
                         stereoScene = !code;
                         return true;
                     }
-                    if (const float h = frame.head.position.y + seatRaise + crouchDrop; std::isfinite(h) && h > .8f && h < 2.4f)
+                    if (const float h = frame.head.position.y + seatRaise + crouchDrop + knockDrop; std::isfinite(h) && h > .8f && h < 2.4f)
                         standingEye = standingEye <= 0 ? h
                                       : h > standingEye
                                           ? standingEye + (h - standingEye) * std::min(1.f, frame.seconds * 4)
@@ -6043,7 +6118,7 @@ DWORD WINAPI run(void*) {
                             skinNow[i] += (skin - skinNow[i]) *
                                           (1 - std::exp(-seconds * (length(skin) > length(skinNow[i]) ? 60.f : 18.f)));
                             pose.hands[i] = {motion.grips[i].position + skinNow[i] - motion.anchor, motion.grips[i].orientation,
-                                             tracked ? 1u : 0u, fingered.fist};
+                                             tracked && !knockedOver ? 1u : 0u, fingered.fist}; // limp: the arms are not his
                             pose.shoot[i] = fingered.shoot;
                             touchSpeed[i] = speed;
                         }
@@ -6687,6 +6762,15 @@ DWORD WINAPI run(void*) {
                                 tech::appendPlaceSign(translucent, place.at + Vec3{0, 1.45f, 0}, place.name,
                                                       told ? came : place.does, here == place.spot, viewer,
                                                       pixelAngle);
+                        }
+                        // The takedown up to a ceiling, over him.
+                        if (Vec3 at; !bare && !saved->flatScreen) {
+                            bool watched{};
+                            if (game_allies::prey(at, watched))
+                                tech::appendPlaceSign(translucent, at + Vec3{0, .75f, 0}, "CEILING TAKEDOWN",
+                                                      watched ? "PRESS Y: SOMEONE WILL SEE" : "PRESS Y: NOBODY SEES", true,
+                                                      viewer, pixelAngle,
+                                                      rendered.headPose.orientation.rotate({0, 1, 0}).y < 0, watched);
                         }
                         // The pad layer's sign over the back of the right wrist while
                         // it is on: until October 25 only a buzz said so.

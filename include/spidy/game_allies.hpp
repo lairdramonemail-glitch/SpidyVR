@@ -38,6 +38,24 @@ struct Web {
 };
 constexpr unsigned mostWebs = 4;
 unsigned webs(Web (&out)[mostWebs]);
+// Training (rival.hpp): a press at its place brings the next of them, then
+// ends it. big: there is room for both. What the sign says of it. Main thread.
+const char* train(bool big);
+void leftPlace(); // out of it: it is over
+// How he fights; from the VR settings. Any thread.
+void trainAs(bool mirror, int delayMs, int level);
+// What became of the player, each counted since the start; any thread.
+struct Bout {
+    bool on{};
+    uint32_t knocked{}; // rival::Knock::Phase
+    uint32_t launches{}, impacts{}, struck{}, blocked{}, recovered{};
+    float impact{};
+};
+Bout bout();
+// Whom he could pull up to the ceiling now (0: nobody), where, and whether
+// another would see it; and the press that does it. Any thread.
+uint64_t prey(Vec3& at, bool& watched);
+void pullUp();
 // The game plays a scene of its own now (a cutscene, a load): they are gone for
 // as long, and beside him again after. Each frame; any thread.
 void scene(bool on);

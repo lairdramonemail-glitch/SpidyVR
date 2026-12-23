@@ -65,6 +65,13 @@ struct Values {
     // AIM HELP (hand_feel.hpp): how much of a still hand's shake is taken out of
     // where it points, 0 (none) to 3.
     int aimHelp = 2;
+    // Training (rival.hpp): the other one does what the player does; how late;
+    // how strong he is; and whether a blow that sends the player flying turns
+    // his view over with his body.
+    bool mirrorMatch = false;
+    int mirrorDelay = 330; // ms
+    int trainingLevel = 1; // 0 easy, 1 normal, 2 full power
+    bool fullTumble = false;
     // Experimental, off unless chosen: airborne basic flips use the right
     // stick, release holds the angle, and A returns upright (FlipMotion).
     // REALISTIC FLIPS retains its own controls and optional left-stick steering.
@@ -489,8 +496,12 @@ enum class Item : uint8_t {
     // PETER'S PENTHOUSE (game_extras::visit).
     penthouse,
     aimHelp,
+    mirrorMatch,
+    mirrorDelay,
+    trainingLevel,
+    fullTumble,
 };
-inline constexpr Item lastItem = Item::aimHelp;
+inline constexpr Item lastItem = Item::fullTumble;
 // Where a row shows: in the tab; on the pause menu's first page instead,
 // under RESUME: VR VIEW (the user, October 15: "move the VIEW: GAME SCREEN to
 // the first menu (the one with resume)"); or only in the launcher's options:
@@ -514,7 +525,7 @@ struct Row {
     Place place{};
 };
 // Stable row/setting numbers; categories below determine presentation order.
-const std::array<Row, 101>& rows();
+const std::array<Row, 105>& rows();
 const Row* rowFor(Item);
 enum class Category : uint8_t { setup, webs, swinging, movement, flips, feedback, display, count };
 inline constexpr size_t categoryCount = static_cast<size_t>(Category::count);

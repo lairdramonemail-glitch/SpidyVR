@@ -127,6 +127,19 @@ struct Exchange {
     Vec3 heading{};
     float ledge = 99;
     float pace = 1; // in: the share of the game's own steps he goes (game_pad::LinearPace)
+    // Training (rival.hpp): in, the actors he trains against, how, and whether
+    // he is kept over the floor there; out, what became of the player.
+    std::uint64_t rivals[2]{};
+    std::uint32_t mirror{}, level = 1, fenced{};
+    float delay = .33f;
+    std::uint32_t knocked{}; // rival::Knock::Phase
+    std::uint32_t launches{}, impacts{}, struck{}, blocked{}, recovered{};
+    float impact{}; // how hard the last one was, m/s
+    // The takedown up to a ceiling: out, whom he could take now, and whether
+    // another would see it; in, how many times it was asked for.
+    std::uint64_t prey{};
+    Vec3 preyAt{};
+    std::uint32_t watched{}, pulls{};
 };
 struct Enemy {
     std::uint64_t id{};
@@ -233,6 +246,14 @@ class Ally {
         hop_ = std::max(0.f, hop_ - dt);
         watch(dt, a, world);
         rest_ = std::max(0.f, rest_ - dt);
+        // Up in the air, on nothing and going nowhere: down (the player's session,
+        // December 22: both hung in a fight 22 m up, starting the same swing
+        // again and again).
+        if (adrift(dt, world)) {
+            drop(dt, a, world);
+            pose_.velocity = (pose_.position - before) * (1 / dt);
+            return {};
+        }
         const bool flew = flying_;
         if (flying_) {
             fly(dt, a, world, enemy);
@@ -666,6 +687,41 @@ class Ally {
         blocked_ = 0;
         start(goal, a, world, length(goal - pose_.position) < 16);
     }
+    // Whether he has hung in one place in the air for too long, and falls now.
+    static constexpr float hangsAtMost = 2.5f;
+    bool adrift(float dt, const WorldQueries& world) {
+        if (dropping_) {
+            // Until he is on something.
+            if (flying_ || ground(pose_.position + Vec3{0, 1.1f, 0}, world, 1.3f, .3f)) {
+                dropping_ = false;
+                hung_ = 0;
+                hungAt_ = pose_.position;
+            }
+            return dropping_;
+        }
+        if (length(pose_.position - hungAt_) > 1.5f) {
+            hungAt_ = pose_.position;
+            hung_ = 0;
+            return false;
+        }
+        if ((hung_ += dt) < hangsAtMost)
+            return false;
+        hung_ = hangsAtMost * .5f;
+        if (ground(pose_.position + Vec3{0, 1.1f, 0}, world, 2.6f, .3f))
+            return false; // he stands
+        dropping_ = true;
+        flying_ = released_ = false;
+        swinging_ = 0;
+        bumps_ = 0;
+        pose_.webbed = 0;
+        fallSpeed_ = 0;
+        if (target_) {
+            shunned_ = target_;
+            shunLeft_ = 6;
+            called_ = target_ = chased_ = 0;
+        }
+        return true;
+    }
     // Nothing under him: down, to what there is.
     void drop(float dt, const Around& a, const WorldQueries& world) {
         speed_ = 0;
@@ -685,6 +741,7 @@ class Ally {
             fallSpeed_ = 0;
             clip(Clip::land);
             rest_ = .3f;
+            waits_ = 12;
             return;
         }
         pose_.position.y -= down;
@@ -775,6 +832,12 @@ class Ally {
         }
         const Vec3 to = goal - pose_.position;
         const float far = length(to);
+        if (up && !landing_ && waits_ > 0 && !cruising(a) && far < 120) {
+            // He came down from there: on what he stands on he waits.
+            waits_ -= dt;
+            walk(dt, pose_.position, .5f, 0, 1, a, world);
+            return;
+        }
         if (up && !landing_) {
             // Beside a hero who hangs in the air or on a wall: on a web too.
             if (far > 2.5f) {
@@ -829,5 +892,8 @@ class Ally {
     Vec3 from_{}, to_{};
     float t_{}, seconds_ = 1, height_{}, rest_{}, swinging_{};
     int bumps_{};
+    Vec3 hungAt_{};
+    float hung_{}, waits_{};
+    bool dropping_{};
 };
 } // namespace spidy::allies

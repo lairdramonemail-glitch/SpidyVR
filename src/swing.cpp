@@ -348,6 +348,8 @@ void Swing::rideEnd(float dt) {
     carry_ = {};
 }
 void Swing::joinWall(const RayHit& hit) {
+    if (tumbling_)
+        return;
     Vec3 n = hit.normal;
     // A car's side leans in at the windows: he holds on upright.
     if (!hit.fixed)
@@ -1749,6 +1751,23 @@ void Swing::step(float dt, const Input& in, const WorldQueries& world, const Wor
     if (body_.grounded || wall_.on) {
         releasePull_ = {};
         releaseLeft_ = 0;
+    }
+    if (knock_) {
+        const Vec3 v = limited(*knock_, speedLimit());
+        knock_.reset();
+        leaveWall();
+        parkourGo_.reset();
+        hopLeft_ = leapQueued_ = 0;
+        jumpQueued_ = false;
+        endGroundRun();
+        endLandCarry();
+        if (body_.grounded) {
+            runJumpVelocity_ = v;
+            runJump_ = runJumpSeconds;
+            events_.push_back({EventKind::Leap, -1, .1f});
+        } else {
+            body_.velocity = v;
+        }
     }
     if (leapQueued_ > 0) {
         // A charged leap: up, and along the stick. From the ground only.

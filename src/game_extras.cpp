@@ -670,6 +670,8 @@ void stepHome() {
             region = -1;
         }
         venueNow = std::max(-1, home_spots::venueAt(region, regions));
+        if (venueNow.load() < 0)
+            game_allies::leftPlace();
         inCity = home_spots::venueAt(region, regions) == -1;
         game_allies::atHome(venueNow == 0);
         __try {
@@ -691,6 +693,8 @@ void stepHome() {
         tell(done > 0 ? home_spots::modes[mode] : "NOT NOW");
     } else if (what == home_spots::Spot::closet) {
         nextSuit();
+    } else if (what == home_spots::Spot::train) {
+        tell(game_allies::train(venue != 0));
     } else if (what == home_spots::Spot::save) {
         const int done = saves ? autosave() : 0;
         saves = saves && done >= 0;
