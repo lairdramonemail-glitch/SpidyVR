@@ -108,6 +108,8 @@ constexpr const char* moves[static_cast<size_t>(Clip::count)][3] = {
     {"Web_Swing_Spin_Jump_Mid_LH", "Trick_Spin_L", "Air_Jump"},
     {"Web_Swing_Jump_Mid_Long", "Web_Swing_Jump", "Air_Jump"},
     {"Air_ToTrick_Flip_Bck", "Trick_Flip_Bck", "Sprint_Jump"},
+    {"LedgePerch_Idle", "Performance_Idle", "Idle"},
+    {"LedgePerch_Stealth_Kill_SwingGrab", "LedgePerch_Idle", "Idle"},
 };
 // The first one's own ways with some of them (the player, December 22: "use this
 // to fix tobey suit and animations", Raimi Resolute's traversal clips): the
@@ -2029,6 +2031,8 @@ void stepAlone(const allies::Exchange& e, uint64_t) {
     }
 }
 std::atomic<float> healthNow{-1.f};
+Vec3 gazeFrom{}, gazeWay{}, quietPoint{}; // under rideLock
+uint64_t quietNow{};
 // Peter's web shooter as he draws it from his side (web_shooters.hpp).
 constexpr const char* shooterPath = "characters/hero/hero_spiderman/hero_spiderman_webshooter_nostrap_rig.actor";
 std::atomic<int> shooterHand{-1};
@@ -2189,6 +2193,8 @@ bool step(bool inGame, bool street) {
         askForGuests(e);
         AcquireSRWLockShared(&rideLock);
         e.ride = rideWish;
+        e.eyes = gazeFrom;
+        e.gaze = gazeWay;
         ReleaseSRWLockShared(&rideLock);
         const auto minds = exchange.load();
         if (!minds || minds(&e) != 0)
@@ -2207,6 +2213,8 @@ bool step(bool inGame, bool street) {
         stepShooter(now);
         AcquireSRWLockExclusive(&rideLock);
         rideSeen = e.ridden;
+        quietNow = e.quiet;
+        quietPoint = e.quietAt;
         if (e.step != rideStep) {
             rideStep = e.step;
             QueryPerformanceCounter(&rideAt);
@@ -2455,6 +2463,21 @@ void game_allies::holdShooter(int hand) {
 }
 float game_allies::heroHealth() {
     return GetTickCount64() - ledgeMs.load() < 250 ? healthNow.load() : -1.f;
+}
+void game_allies::gaze(Vec3 eyes, Vec3 look) {
+    AcquireSRWLockExclusive(&rideLock);
+    gazeFrom = eyes;
+    gazeWay = look;
+    ReleaseSRWLockExclusive(&rideLock);
+}
+uint64_t game_allies::quietPrey(Vec3& at) {
+    if (!ready || !hereNow.load() || GetTickCount64() - ledgeMs.load() > 250)
+        return 0;
+    AcquireSRWLockShared(&rideLock);
+    const auto who = quietNow;
+    at = quietPoint;
+    ReleaseSRWLockShared(&rideLock);
+    return who;
 }
 bool game_allies::takedown(uint64_t enemy) {
     if (!ready || !enemy || !hereNow.load())

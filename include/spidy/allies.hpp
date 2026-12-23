@@ -1,6 +1,7 @@
 #pragma once
 #include "home_guests.hpp"
 #include "ride.hpp"
+#include "stealth.hpp"
 #include "powers.hpp"
 #include "swing.hpp"
 #include <algorithm>
@@ -72,6 +73,9 @@ enum class Clip : std::uint32_t {
     twirlL,
     leapOut,
     back,
+    // Quiet, with a hero who is (stealth.hpp): on a perch, and an enemy had up to it.
+    perch,
+    haul,
     count
 };
 constexpr bool strides(Clip c) {
@@ -163,6 +167,12 @@ struct Exchange {
     ride::Wish ride{};
     ride::Seen ridden{};
     float health = -1; // out: his own, as a share of the most he can have; -1: not known
+    // In: his eyes and where he looks; out: whom, unaware, one of the other two
+    // could have up to him from there, and whether nobody has noticed them.
+    Vec3 eyes{}, gaze{};
+    std::uint64_t quiet{};
+    Vec3 quietAt{};
+    std::uint32_t hushed{};
     // Out: what the symbiote does with Spider-Man's body, while he is attacked.
     Pose alone{};
     std::uint32_t aloneOn{};
@@ -203,6 +213,22 @@ class Ally {
         swinging_ = rest_ = hop_ = 0;
         finishing_ = calm_ = false;
         flying_ = false;
+    }
+    // His place while they keep quiet, or none; and whether he is at it.
+    void post(const std::optional<stealth::Post>& at) {
+        if (!at && post_) {
+            pose_.webbed = 0;
+            flying_ = released_ = going_ = false;
+            rest_ = hop_ = 0;
+            hungAt_ = pose_.position;
+            hung_ = 0;
+        }
+        if (at && (!post_ || length(at->at - post_->at) > .3f))
+            going_ = false;
+        post_ = at;
+    }
+    bool posted() const {
+        return here_ && post_ && length(pose_.position - post_->at) < .05f;
     }
     // The same mind in a body that stands here already, and where that body
     // really is (its walls are the game's).
@@ -255,6 +281,10 @@ class Ally {
             floor_.reset();
             watch(0, a, world);
             behind(a, world, 30);
+        }
+        if (post_ && !called_) {
+            keep(dt);
+            return {};
         }
         if ((shunLeft_ = std::max(0.f, shunLeft_ - dt)) <= 0)
             shunned_ = 0;
@@ -323,11 +353,52 @@ class Ally {
 
   private:
     static constexpr float lostAt = 90, fightReach = 26, arm = 1.05f, middle = 1;
+    // To his post in one leap, no web to be seen, and there he stays.
+    void keep(float dt) {
+        const Vec3 before = pose_.position;
+        const auto& p = *post_;
+        target_ = 0;
+        flying_ = released_ = dropping_ = false;
+        swinging_ = speed_ = fallSpeed_ = 0;
+        pose_.up = {0, 1, 0};
+        if (length(p.at - pose_.position) > .05f) {
+            if (!going_) {
+                going_ = true;
+                from_ = pose_.position;
+                t_ = 0;
+                seconds_ = std::clamp(length(p.at - from_) / 13, .35f, 2.5f);
+                height_ = std::clamp(length(p.at - from_) * .16f, .5f, 4.f);
+                pose_.webbed = 0;
+                clip(arcs_++ % 2 ? Clip::flip : Clip::jump);
+            }
+            t_ = std::min(1.f, t_ + dt / seconds_);
+            pose_.position = t_ >= 1 ? p.at : from_ + (p.at - from_) * t_ + Vec3{0, height_ * 4 * t_ * (1 - t_), 0};
+            face(p.at - from_, std::min(1.f, dt * 10));
+        } else {
+            going_ = false;
+            pose_.position = p.at;
+            face(p.look, std::min(1.f, dt * 8));
+            if (p.pulls) {
+                pose_.webbed = 1;
+                pose_.anchor = p.anchor;
+                clip(Clip::haul);
+            } else if (p.hangs) {
+                pose_.webbed = 3;
+                pose_.phase = .5f;
+                pose_.anchor = p.anchor;
+                clip(Clip::swingBoth);
+            } else {
+                pose_.webbed = 0;
+                clip(Clip::perch);
+            }
+        }
+        pose_.velocity = dt > 0 ? (pose_.position - before) * (1 / dt) : Vec3{};
+    }
     static Vec3 flat(Vec3 v) {
         return {v.x, 0, v.z};
     }
     void clip(Clip c) {
-        if (pose_.clip == c && (c == Clip::idle || c == Clip::fidget || swings(c) || kicks(c) || c == Clip::zip || c == Clip::fall || strides(c)))
+        if (pose_.clip == c && (c == Clip::perch || c == Clip::haul || c == Clip::idle || c == Clip::fidget || swings(c) || kicks(c) || c == Clip::zip || c == Clip::fall || strides(c)))
             return;
         pose_.clip = c;
         ++pose_.play;
@@ -937,6 +1008,7 @@ class Ally {
     int bumps_{};
     Vec3 hungAt_{};
     float hung_{}, waits_{};
-    bool dropping_{};
+    bool dropping_{}, going_{};
+    std::optional<stealth::Post> post_;
 };
 } // namespace spidy::allies

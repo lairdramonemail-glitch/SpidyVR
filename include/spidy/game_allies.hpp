@@ -28,6 +28,10 @@ void goingHome();
 // One of them comes in at this enemy with a takedown. False: neither is
 // there. Any thread.
 bool takedown(uint64_t enemy);
+// Where the player's eyes are and look; and whom one of them could take without
+// a sound now, unaware there (stealth.hpp): `at` his chest. 0: nobody.
+void gaze(Vec3 eyes, Vec3 look);
+uint64_t quietPrey(Vec3& at);
 // Spider-Man's health as a share of the most he can have; -1: not known now.
 float heroHealth();
 // One of Peter's web shooters in this hand of his (0 left, 1 right; -1 none):

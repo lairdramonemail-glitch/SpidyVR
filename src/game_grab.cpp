@@ -8,6 +8,7 @@
 #include "spidy/balance.hpp"
 #include "spidy/jolt.hpp"
 #include "spidy/ledge_care.hpp"
+#include "spidy/game_perch.hpp"
 #include "spidy/game_grab.hpp"
 #include "spidy/allies.hpp"
 #include "spidy/rival.hpp"
@@ -2224,6 +2225,17 @@ std::atomic<uint64_t> paceAt{};
 allies::Ally allyMinds[allies::count]{allies::Ally(0), allies::Ally(1)};
 bool allyFight{};
 float allyQuiet{}, allyLeft{};
+// Quiet with him (stealth.hpp).
+stealth::Alarm alarm_;
+std::optional<stealth::Post> posts[allies::count];
+struct Quiet {
+    uint64_t id{};
+    unsigned who{};
+    float age{}, pulled = -1;
+    stealth::Haul haul;
+} quiet;
+bool pullQuietly(uint64_t id, const stealth::Haul& by);
+bool overheadHangs();
 void stepAllies(float dt, const WorldQueries& world) {
     AcquireSRWLockShared(&allyLock);
     const auto wanted = allyData.wanted;
@@ -2293,6 +2305,80 @@ void stepAllies(float dt, const WorldQueries& world) {
                 place[places++] = down->point;
         }
     }
+    // Whether any of them knows.
+    AcquireSRWLockShared(&allyLock);
+    const Vec3 eyes = allyData.eyes, gaze = allyData.gaze;
+    const float heroShare = allyData.health;
+    ReleaseSRWLockShared(&allyLock);
+    bool noticed{}, hurt{};
+    {
+        static std::vector<std::pair<uint64_t, float>> before;
+        static float shareWas = -1;
+        std::vector<std::pair<uint64_t, float>> now_;
+        for (const auto& e : enemies) {
+            if (e.left >= 0)
+                now_.push_back({e.id, e.left});
+            for (const auto& [id, left] : before)
+                hurt = hurt || (id == e.id && id != quiet.id && e.left >= 0 && e.left < left - 1.5f);
+            if (length(e.feet - heroBody.position) < 50)
+                for (const auto& c : candidates)
+                    noticed = noticed || (c.record == e.id && c.record != quiet.id && (c.traits & game_targets::guardEngaged));
+        }
+        hurt = hurt || (shareWas >= 0 && heroShare >= 0 && heroShare < shareWas - .004f);
+        shareWas = heroShare;
+        before.swap(now_);
+    }
+    const bool loud = alarm_.update(dt, noticed, hurt);
+    static bool loudWas{};
+    if (loud != loudWas && wanted)
+        note(loud ? "allies: they are noticed, and fight" : "allies: quiet again");
+    loudWas = loud;
+    // Whom one of them could have up to him, where the player looks.
+    uint64_t quietPrey{};
+    Vec3 quietAt{};
+    if (!loud && wanted && !inside && finite(eyes) && length(gaze) > .5f) {
+        float best{};
+        for (const auto& c : candidates) {
+            Vec3 at{};
+            if (!c.machine || brute(c) || (c.traits & (game_targets::boss | game_targets::hover | game_targets::guardEngaged)) ||
+                isRival(c.record) || ties.tied(c.record) || !game_targets::enemy(c) || !game_targets::live(base, c) ||
+                !game_targets::fighting(base, c) || !game_targets::up(base, c) || !game_targets::position(c, at))
+                continue;
+            const Vec3 chest = at + Vec3{0, c.size.height(1.2f), 0}, to = chest - eyes;
+            const float good = ride::inLine(eyes, gaze, chest), far_ = length(to);
+            if (good > best && !world.cityRaycast(eyes, to / far_, std::max(.1f, far_ - .6f))) {
+                best = good;
+                quietPrey = c.record;
+                quietAt = chest;
+            }
+        }
+    }
+    // On a perch, or hanging: each to one of his own near by.
+    {
+        static float upFor{}, offFor{};
+        static Vec3 chosenFor{};
+        static bool chosen{};
+        const bool up = !loud && !inside && (game_perch::perched() || overheadHangs());
+        upFor = up ? upFor + dt : 0;
+        offFor = up ? 0 : offFor + dt;
+        if (loud || offFor > .5f) {
+            chosen = false;
+            for (auto& p : posts)
+                p.reset();
+        } else if (upFor > .35f && (!chosen || length(heroBody.position - chosenFor) > 2)) {
+            chosen = true;
+            chosenFor = heroBody.position;
+            stealth::Post found[2];
+            const Vec3 feet = heroBody.position - Vec3{0, 1, 0};
+            const unsigned n = stealth::perches(feet, heroBody.position + Vec3{0, .7f, 0}, gaze, feet.y - 3.5f, world, found);
+            for (unsigned i = 0; i < allies::count; ++i)
+                posts[i] = i < n ? std::optional(found[i]) : std::nullopt;
+            if (wanted)
+                note(n ? "allies: he perches, and so do they" : "allies: he perches, and there is no perch for them");
+        }
+        if (!loud)
+            enemies.clear(); // nobody is fought who knows nothing
+    }
     allies::Around around;
     around.hero = heroBody.position;
     around.heroVelocity = finite(heroBody.velocity) ? heroBody.velocity : Vec3{};
@@ -2302,6 +2388,26 @@ void stepAllies(float dt, const WorldQueries& world) {
     static uint32_t callsSeen{};
     if (calls != callsSeen) {
         callsSeen = calls;
+        // Unnoticed: one of them alone, the nearer who can, and without a sound.
+        if (!loud && !quiet.id) {
+            for (const auto& c : candidates) {
+                Vec3 at{};
+                if (c.record != callAt || !game_targets::position(c, at))
+                    continue;
+                float nearest = 1e9f;
+                for (unsigned i = 0; i < allies::count; ++i) {
+                    if (!((wanted >> i) & 1u) || !allyMinds[i].here())
+                        continue;
+                    const Vec3 chest = at + Vec3{0, c.size.height(1.2f), 0}, his = allyMinds[i].pose().position;
+                    if (const float away = length(his - chest); away < nearest)
+                        if (const auto by = stealth::haul(his, allyMinds[i].posted() && posts[i] ? &*posts[i] : nullptr, chest, world)) {
+                            nearest = away;
+                            quiet = {callAt, i, 0, -1, *by};
+                        }
+                }
+            }
+            note(quiet.id ? "allies: one of them goes for a silent takedown" : "allies: nothing over him to pull him up to");
+        }
         const allies::Enemy* whom{};
         for (const auto& e : enemies)
             if (e.id == callAt)
@@ -2314,6 +2420,40 @@ void stepAllies(float dt, const WorldQueries& world) {
         if (who)
             who->takedown(callAt);
     }
+    // The one who is at it: to where he does it from, then his web.
+    if (quiet.id) {
+        Vec3 at{};
+        const Candidate* him{};
+        for (const auto& c : candidates)
+            if (c.record == quiet.id && game_targets::live(base, c) && game_targets::position(c, at))
+                him = &c;
+        quiet.age += dt;
+        auto& mind = allyMinds[quiet.who];
+        if (quiet.pulled < 0 && (!him || loud || quiet.age > 6 || !mind.here())) {
+            note("allies: the silent takedown is off");
+            quiet = {};
+        } else if (quiet.pulled < 0 && mind.posted() && quiet.age > .3f) {
+            if (pullQuietly(quiet.id, quiet.haul)) {
+                quiet.pulled = 0;
+                note("allies: he has him up on his web");
+            } else
+                quiet = {};
+        } else if (quiet.pulled >= 0 && ((quiet.pulled += dt) > 2.2f || !him)) {
+            quiet = {};
+        }
+        if (quiet.id) {
+            auto stand = quiet.haul.stand;
+            if (quiet.pulled >= 0 && him) {
+                stand.pulls = true;
+                stand.anchor = at + Vec3{0, him->size.height(1.2f), 0};
+            }
+            for (unsigned i = 0; i < allies::count; ++i)
+                allyMinds[i].post(i == quiet.who ? std::optional(stand) : posts[i]);
+        }
+    }
+    if (!quiet.id)
+        for (unsigned i = 0; i < allies::count; ++i)
+            allyMinds[i].post(posts[i]);
     const float ledge = heroBody.grounded ? ledge_care::ahead(world, heroBody.position, heading) : ledge_care::none;
     unsigned landed{}, finished{};
     for (unsigned i = 0; i < allies::count; ++i) {
@@ -2384,6 +2524,9 @@ void stepAllies(float dt, const WorldQueries& world) {
     }
     AcquireSRWLockExclusive(&allyLock);
     allyData.health = share;
+    allyData.quiet = quiet.id ? 0 : quietPrey;
+    allyData.quietAt = quietAt;
+    allyData.hushed = !loud;
     allyData.fighters = fighters;
     allyData.ledge = ledge;
     allyData.hero = heroBody.position;
@@ -2576,6 +2719,27 @@ bool overheadOn{};
 Vec3 overheadLook{}, overheadAnchor{};
 uint64_t pulledUp{};
 float pulledFor{};
+bool overheadHangs() {
+    return overheadOn;
+}
+// Up on the web of one of the other two, as he hangs one up himself below.
+bool pullQuietly(uint64_t id, const stealth::Haul& by) {
+    for (const auto& c : candidates) {
+        Vec3 at{};
+        if (c.record != id || ties.tied(id) || !game_targets::position(c, at))
+            continue;
+        auto* t = follow(c, at + Vec3{0, shape(c).lift, 0});
+        if (!t || !ties.add(described(c, t->position, t->velocity), by.anchor, by.normal))
+            return false;
+        native_bodies::logStates();
+        lineTies.erase(c.record);
+        fresh(*t);
+        pulledUp = c.record;
+        pulledFor = .001f;
+        return true;
+    }
+    return false;
+}
 void stepOverhead(float dt, const WorldQueries& world) {
     static uint32_t asked{};
     AcquireSRWLockShared(&allyLock);

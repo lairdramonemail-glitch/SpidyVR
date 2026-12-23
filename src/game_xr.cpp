@@ -2378,8 +2378,13 @@ DWORD WINAPI run(void*) {
                     // nothing else until both are let go of.
                     {
                         const bool x = (frame.buttons & buttonX) != 0, both = x && frame.jump;
-                        if (both && !callKey && yTarget && !flatScreen && !wasScreen && !calibrationInput &&
-                            game_allies::takedown(yTarget)) {
+                        // Unnoticed, whom he looks at: a silent one.
+                        const auto look = motion.headPose;
+                        game_allies::gaze(look.position, look.orientation.rotate({0, 0, -1}));
+                        Vec3 quietAt;
+                        const uint64_t quiet = game_allies::quietPrey(quietAt), callOn = quiet ? quiet : yTarget;
+                        if (both && !callKey && callOn && !flatScreen && !wasScreen && !calibrationInput &&
+                            game_allies::takedown(callOn)) {
                             callTaken = true;
                             runtime.haptic(0, .8f, .08f);
                             runtime.haptic(1, .8f, .08f);
@@ -2388,7 +2393,7 @@ DWORD WINAPI run(void*) {
                         // Two thumbs are never down in one frame: with a call to
                         // make, A waits a moment for its X before it is a jump.
                         callWait = frame.jump ? callWait + std::clamp(frame.seconds, 0.f, .1f) : 0;
-                        if (frame.jump && !x && callWait < .07f && yTarget && game_allies::here())
+                        if (frame.jump && !x && callWait < .07f && callOn && game_allies::here())
                             frame.jump = false;
                         if (!x && !frame.jump)
                             callOver = callTaken;
@@ -7333,6 +7338,10 @@ DWORD WINAPI run(void*) {
                                                       told ? came : place.does, here == place.spot, viewer,
                                                       pixelAngle);
                         }
+                        // One of the other two could have him up without a sound.
+                        if (Vec3 at; !bare && !saved->flatScreen && game_allies::quietPrey(at))
+                            tech::appendPlaceSign(translucent, at + Vec3{0, .75f, 0}, "SILENT TAKEDOWN", "PRESS X + A", true, viewer,
+                                                  pixelAngle, rendered.headPose.orientation.rotate({0, 1, 0}).y < 0);
                         // The takedown up to a ceiling, over him.
                         if (Vec3 at; !bare && !saved->flatScreen) {
                             bool watched{};

@@ -15425,6 +15425,38 @@ int main() {
         check(reached({0,1,0},{0,0,-1},9,-1,m,4,hit,3)==3&&hit[0]==1,"not all round");check(reached({0,1,0},{0,0,-1},2,.85f,m,4,hit,4)==0,"too far");
         check(length(jagged({0,0,0},{0,0,-4},0,3))<1e-4f&&length(jagged({0,0,0},{0,0,-4},1,3)-Vec3{0,0,-4})<1e-3f&&length(jagged({0,0,0},{0,0,-4},.5f,3)-jagged({0,0,0},{0,0,-4},.5f,4))>1e-3f,"the bolt");
     });
+    test("the other two keep quiet with him: near perches, one web up to a perch or a ceiling, the fight only once they are noticed", [] {
+        using namespace stealth;const float dt=1.f/90;
+        // Level boxes: the street, a roof's corner he perches on, a ledge beside it, and a hall with a ceiling far off.
+        struct Boxes:WorldQueries{struct Box{Vec3 lo,hi;};std::vector<Box> all;
+            std::optional<RayHit> raycast(Vec3 o,Vec3 d,float most)const override{std::optional<RayHit> out;for(const auto& b:all){float in=-1e9f,to=1e9f;int axis=-1;bool miss=false;
+                const float O[3]{o.x,o.y,o.z},D[3]{d.x,d.y,d.z},L[3]{b.lo.x,b.lo.y,b.lo.z},H[3]{b.hi.x,b.hi.y,b.hi.z};
+                for(int k=0;k<3;++k){if(std::abs(D[k])<1e-6f){miss|=O[k]<L[k]||O[k]>H[k];continue;}float p=(L[k]-O[k])/D[k],q=(H[k]-O[k])/D[k];if(p>q)std::swap(p,q);if(p>in){in=p;axis=k;}to=std::min(to,q);}
+                if(miss||in>to||in<0||in>most||axis<0)continue;most=in;RayHit h;h.point=o+d*in;h.normal={axis==0?(d.x>0?-1.f:1.f):0,axis==1?(d.y>0?-1.f:1.f):0,axis==2?(d.z>0?-1.f:1.f):0};out=h;}return out;}bool exists(std::uint64_t)const override{return true;}
+        } world;
+        world.all={{{-200,-1,-200},{200,0,200}},{{-12,0,-30},{12,8,0}},{{90,9,90},{110,10,110}}};
+        Alarm alarm;check(!alarm.update(dt,false,false)&&alarm.update(dt,true,false),"not noticed");int still=0;for(int i=0;i<1800;++i)still+=alarm.update(dt,false,false);check(still>500&&still<800,"never quiet again");check(alarm.update(dt,false,true),"one is hurt");
+        const Vec3 hero{0,8,-.4f},eyes=hero+Vec3{0,1.6f,0},look{0,-.3f,1};Post two[2];
+        check(perches(hero,eyes,look,hero.y-3.5f,world,two)==2,"no perches for them");
+        for(const auto& p:two)check(std::abs(p.at.y-8)<.01f&&length(p.at-hero)<10&&p.look.z>.9f,"not at the edge beside him");check(length(two[0].at-two[1].at)>2.5f,"both on one spot");
+        // One in the street under them: up to the perch; nobody under him is touched by the web's own building.
+        const Vec3 chest{two[0].at.x+1,1.2f,5};const auto up=haul(two[0].at,&two[0],chest,world);
+        check(up&&!up->stand.hangs&&length(up->stand.at-two[0].at)<.01f&&up->anchor.y>8&&up->anchor.z>.3f,"not from his perch");
+        // From the street, no perch of his: another one near by that is high enough, or none in the open.
+        const auto near_=haul({3,0,9},nullptr,chest,world);check(near_&&near_->stand.at.y>7&&!near_->stand.hangs,"no perch over him found");
+        check(!haul({60,0,60},nullptr,{60,1.2f,64},world),"up to nothing");
+        const auto roof=haul({97,0,100},nullptr,{100,1.2f,100},world);check(roof&&roof->stand.hangs&&roof->normal.y<-.9f&&std::abs(roof->anchor.y-9)<.01f&&roof->stand.at.y>6&&length(roof->stand.at-roof->anchor)<3.2f,"not up to the ceiling");
+        // He goes to his post and stays; posted he strikes nobody; without it he is himself again.
+        allies::Ally one(0);allies::Around a;a.hero={0,1,20};a.heroGrounded=true;one.join(a,world);one.post(two[0]);
+        const allies::Enemy foe[]{{5,one.pose().position+Vec3{1,0,0},100}};a.enemies=foe;float jump=0;Vec3 was=one.pose().position;
+        for(int i=0;i<400;++i){check(!one.update(dt,a,world,0),"a blow, posted");jump=std::max(jump,length(one.pose().position-was));was=one.pose().position;}
+        check(one.posted()&&one.pose().clip==allies::Clip::perch&&jump<.6f&&!one.pose().webbed,"not on his perch");
+        auto pulls=two[0];pulls.pulls=true;pulls.anchor=chest;one.post(pulls);one.update(dt,a,world,0);check(one.posted()&&one.pose().webbed==1&&one.pose().clip==allies::Clip::haul&&length(one.pose().anchor-chest)<.01f,"no web on him");
+        one.post({});a.hero={0,1,20};bool struck=false;for(int i=0;i<900&&!struck;++i)struck=one.update(dt,a,world,0).has_value();check(struck,"he never fights again");
+        // The player goes into the one he is at (ride.hpp): nobody's enemy, he is let be at once, in the middle of a blow too.
+        for(int k=0;k<40;++k){a.enemies=foe;for(int i=0;i<60+k;++i)one.update(dt,a,world,0);a.enemies={};for(int i=0;i<90;++i)check(!one.update(dt,a,world,0)&&!one.target(),"he strikes the player");}
+        a.enemies=foe;one.takedown(5);for(int i=0;i<10;++i)one.update(dt,a,world,0);a.enemies={};for(int i=0;i<200;++i)check(!one.update(dt,a,world,0),"called, he strikes the player");check(!one.called(),"still on his errand");
+    });
     test("held in slow motion: as quick as the hand, the world slow, and not flung as time runs on or he lets go", [] {
         const Vec3 g{0,-9.8f,0};const float real=1.f/90;
         const auto run=[&](bool quick,float& lag,float& after){
