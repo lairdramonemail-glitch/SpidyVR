@@ -41,6 +41,8 @@ bool peter();
 spidy::powers::Form form();
 // Into the black suit, or back in what he wore. False: it cannot be.
 bool symbiote(bool on);
+// A suit asked for is not on him yet.
+bool dressing();
 // Camouflaged, nobody notices him; and he struck somebody: Sable's soldiers
 // have cause to look at Miles for a while.
 void unseen(bool on);

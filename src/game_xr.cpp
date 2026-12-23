@@ -1,4 +1,5 @@
 // Bounded first-person OpenXR integration using the game's two native views.
+#include "spidy/takeover.hpp"
 #include "spidy/ledge_care.hpp"
 #include "spidy/native_appearance.hpp"
 #include "spidy/native_body.hpp"
@@ -1273,6 +1274,7 @@ DWORD WINAPI run(void*) {
         powers::Form formWas{};
         uint32_t powerBlowsSeen{};
         float darkFlash{};
+        takeover::Takeover suitTakeover; // takeover.hpp
         bool chargedWas[2]{};
         bool knockKey{}, knockAsk{}, preyBefore{};
         float knockDrop{};
@@ -2088,14 +2090,35 @@ DWORD WINAPI run(void*) {
                         if (change) {
                             // On or off, whenever he likes (the player, December 22).
                             const bool on = game_extras::form() != powers::Form::symbiote;
-                            if (game_extras::form() != powers::Form::miles && game_extras::symbiote(on)) {
+                            if (game_extras::form() != powers::Form::miles && suitTakeover.start(on)) {
+                                static const auto comes = takeover::wave(true, blockWaveRate), goes = takeover::wave(false, blockWaveRate);
+                                voice_pool::play((on ? comes : goes).data(), (on ? comes : goes).size());
                                 both(1.f, .35f);
-                                darkFlash = 1;
-                                message(3, 0, on ? "Symbiote: on" : "Symbiote: off");
+                            } else if (suitTakeover.view().on) {
+                                both(.2f, .1f);
                             } else {
                                 both(.2f, .3f);
                                 message(3, 0, "Symbiote: not now");
                             }
+                        }
+                        // The strands first, the suit under them (takeover.hpp).
+                        if (!can && suitTakeover.view().on && !suitTakeover.view().sunk && suitTakeover.view().grown < takeover::changesAt)
+                            suitTakeover.stop();
+                        if (suitTakeover.update(frame.seconds, !game_extras::dressing())) {
+                            const bool on = !suitTakeover.view().leaving;
+                            if (game_extras::symbiote(on)) {
+                                both(1.f, .4f);
+                                message(3, 0, on ? "Symbiote: on" : "Symbiote: off");
+                            } else {
+                                suitTakeover.stop();
+                                both(.2f, .3f);
+                                message(3, 0, "Symbiote: not now");
+                            }
+                        }
+                        if (const auto& s = suitTakeover.view(); s.on) {
+                            // It crawls: a pulse that quickens, stronger as it closes.
+                            const float beat = .5f + .5f * std::sin(s.seconds * (9 + 16 * s.grown));
+                            both((.12f + .5f * s.grown) * (1 - s.sunk) * beat, .03f);
                         }
                         if (fourButtons.taken()) {
                             frame.jump = false;
@@ -6381,6 +6404,9 @@ DWORD WINAPI run(void*) {
                     saved.vignette = std::max({saved.vignette, darkFlash * .95f,
                                                game_allies::powersSeen().cloaked ? .3f : 0.f});
                     saved.padLayer = padLayer.latched();
+                    saved.takeover = suitTakeover.view();
+                    saved.vignette = std::max(saved.vignette, saved.takeover.on && !saved.takeover.leaving
+                                                                  ? .7f * saved.takeover.grown * (1 - saved.takeover.sunk) : 0.f);
                     saved.black = formWas == powers::Form::symbiote;
                     saved.power = static_cast<uint32_t>(powerIs);
                     if (gadgetWheel.open()) {
@@ -6851,6 +6877,21 @@ DWORD WINAPI run(void*) {
                                         last = next;
                                     }
                                 }
+                            }
+                            if (saved->takeover.on && validTrackedPose(rendered.headPose)) {
+                                takeover::Body his;
+                                his.head = rendered.headPose;
+                                his.head.position = viewer;
+                                const Vec3 ahead = rendered.headPose.orientation.rotate({0, 0, -1});
+                                his.forward = length(Vec3{ahead.x, 0, ahead.z}) > .2f ? normalized(Vec3{ahead.x, 0, ahead.z})
+                                                                                       : Vec3{0, 0, -1};
+                                his.right = cross(his.forward, {0, 1, 0});
+                                for (unsigned hand = 0; hand < 2; ++hand) {
+                                    his.tracked[hand] = rendered.swing.hands[hand].tracked;
+                                    his.grip[hand] = rendered.grips[hand];
+                                    his.grip[hand].position += travel;
+                                }
+                                takeover::append(vertices, saved->takeover, his, viewer);
                             }
                             // The tendrils that are his hands (powers.hpp): from his back to
                             // where they take hold, open or closed as his hand is; and two

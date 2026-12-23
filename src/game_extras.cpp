@@ -365,6 +365,7 @@ void put(uintptr_t system, const char* name) {
     change.since = GetTickCount64();
     change.on = preload(system, change.path);
 }
+std::atomic<bool> changing{}; // a suit is on its way (dressing())
 void stepForm() {
     static uint64_t next{};
     static bool wasMiles{};
@@ -457,6 +458,32 @@ uint64_t __fastcall speak(uintptr_t dialog, uint32_t which) {
         }
     }
     return out;
+}
+// The player, December 23: "it keeps says his focus is max over and over again",
+// "just silent the sound if you have to and hide the pop up". His line for a
+// full meter (961da5: remark 0x6e) is never said; the event the pop-up waits
+// for (HeroSpiderAssaultMeterFullEvent, 961d83, which nobody uses the answer
+// of) is let through once a session, for the story's lesson that may wait for
+// it. What the finishers wait for, a full segment, is another and goes on.
+constexpr uintptr_t boastRva = 0x1e518c0, eventRva = 0x16d5e80;
+constexpr uint32_t focusFullLine = 0x6e, meterFull = 0xddb02caa;
+using Boast = uint64_t(__fastcall*)(uintptr_t, uint32_t, uintptr_t);
+using Event = uintptr_t(__fastcall*)(uintptr_t, uint32_t, uint32_t, const uint32_t*, int32_t, uint8_t, uint64_t, uint32_t,
+                                     uint8_t, float, float, uint64_t, uint64_t);
+Boast originalBoast{};
+Event originalEvent{};
+bool boastHooked{}, eventHooked{};
+std::atomic<uint32_t> fullTold{};
+uint64_t __fastcall boast(uintptr_t actor, uint32_t line, uintptr_t more) {
+    return line == focusFullLine ? 0 : originalBoast(actor, line, more);
+}
+uintptr_t __fastcall event(uintptr_t system, uint32_t what, uint32_t who, const uint32_t* from, int32_t a, uint8_t b, uint64_t c,
+                           uint32_t d, uint8_t e, float f, float g, uint64_t h, uint64_t i) {
+    if (what == meterFull && fullTold.fetch_add(1) > 0) {
+        alignas(16) static thread_local uint8_t nothing[0x400];
+        return reinterpret_cast<uintptr_t>(nothing);
+    }
+    return originalEvent(system, what, who, from, a, b, c, d, e, f, g, h, i);
 }
 void hushOne(const Said& one) {
     __try {
@@ -910,6 +937,7 @@ void onUpdate() {
         stepVisit();
     }
     stepHush();
+    changing = change.on;
     if (outfits.load(std::memory_order_relaxed)) {
         stepForm();
         stepOutfit();
@@ -960,6 +988,18 @@ void game_extras::install(uintptr_t gameBase) {
         speakHooked = made == MH_OK && MH_EnableHook(at) == MH_OK;
         game_fp::note(speakHooked ? "miles: Peter's spoken lines can be kept back" : "miles: Peter's spoken lines stay");
     }
+    const auto hook = [](uintptr_t rva, void* detour, void** original) {
+        const auto s = MH_Initialize();
+        if (s != MH_OK && s != MH_ERROR_ALREADY_INITIALIZED)
+            return false;
+        const auto at = reinterpret_cast<void*>(base + rva);
+        return (*original || MH_CreateHook(at, detour, original) == MH_OK) && MH_EnableHook(at) == MH_OK;
+    };
+    if (!boastHooked && same({boastRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x20, 0x49, 0x8b, 0xd8, 0x8b, 0xfa, 0x48}}))
+        boastHooked = hook(boastRva, reinterpret_cast<void*>(boast), reinterpret_cast<void**>(&originalBoast));
+    if (!eventHooked && same({eventRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x6c, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57}}))
+        eventHooked = hook(eventRva, reinterpret_cast<void*>(event), reinterpret_cast<void**>(&originalEvent));
+    game_fp::note(boastHooked && eventHooked ? "focus: a full meter is not announced" : "focus: a full meter is still announced");
     if (!remarkHooked && same({remarkRva, {0x40, 0x53, 0x57, 0x41, 0x56, 0x48, 0x81, 0xec, 0xf0, 0x02, 0x00, 0x00, 0x45, 0x0f, 0xb6, 0xf0}})) {
         const auto s = MH_Initialize();
         const auto at = reinterpret_cast<void*>(base + remarkRva);
@@ -1000,6 +1040,11 @@ void game_extras::uninstall() {
         if (originalNotices[i])
             MH_DisableHook(reinterpret_cast<void*>(base + noticeRvas[i]));
     noticeHooked = false;
+    if (boastHooked)
+        MH_DisableHook(reinterpret_cast<void*>(base + boastRva));
+    if (eventHooked)
+        MH_DisableHook(reinterpret_cast<void*>(base + eventRva));
+    boastHooked = eventHooked = false;
     if (speakHooked) {
         MH_DisableHook(reinterpret_cast<void*>(base + speakRva));
         speakHooked = false;
@@ -1033,6 +1078,9 @@ void game_extras::visit(int venue) {
 }
 spidy::powers::Form game_extras::form() {
     return blackOn.load() ? spidy::powers::Form::symbiote : static_cast<spidy::powers::Form>(formIs.load());
+}
+bool game_extras::dressing() {
+    return blackAsked.load() != 0 || changing.load();
 }
 bool game_extras::symbiote(bool on) {
     if (!outfits.load() || !hero.load())

@@ -1,4 +1,5 @@
 #pragma once
+#include "takeover.hpp"
 #include "body_calibration.hpp"
 #include "flip_reprojection.hpp"
 #include "gadget_wheel.hpp"
@@ -61,6 +62,8 @@ struct NativeEyeFrame {
     bool padLayer{};
     // The gadget wheel, open while X is held (gadget_wheel.hpp).
     GadgetWheelView gadgetWheel{};
+    // The black suit taking him over, or leaving (takeover.hpp).
+    takeover::View takeover{};
     // The black suit is on; and the power the wheel has chosen (powers.hpp).
     bool black{};
     uint32_t power{};

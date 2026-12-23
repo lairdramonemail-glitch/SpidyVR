@@ -92,6 +92,7 @@
 #include <vector>
 #include "spidy/balance.hpp"
 #include "spidy/jolt.hpp"
+#include "spidy/takeover.hpp"
 #include "spidy/tendril_rig.hpp"
 #ifdef _WIN32
 #include "spidy/game_targets.hpp"
@@ -15494,6 +15495,17 @@ int main() {
         const auto w=run(0,5,1,2);check(!w.fell&&w.steps>=3&&w.moved>.8f,"led by the hand he does not walk");
         check(!run(0,2,1,2).steps,"a light hand drags him");
         balance::Balance q;balance::Input in;in.dt=1.f/90;in.feet={Vec3{.1f,.08f,0},Vec3{-.1f,.08f,0}};check(!q.update(in).active&&!q.on(),"he sways by himself");
+    });
+    test("takeover: the strands come, the suit is asked for once under them, they wait for it and sink, and never cross the middle of his sight", [] {
+        for(const bool on:{true,false}){takeover::Takeover k;check(k.start(on)&&!k.start(on),"started twice");int asked=0;float waited=0,t=0;size_t most=0;
+            takeover::Body b;b.head.position={3,1.7f,2};b.forward={0,0,-1};b.right={1,0,0};b.tracked={true,true};b.grip[0].position={2.8f,1.3f,1.6f};b.grip[1].position={3.2f,1.3f,1.6f};
+            for(;k.view().on&&t<12;t+=1.f/90){const bool ready=asked&&waited>1;if(asked)waited+=1.f/90;if(k.update(1.f/90,ready)){++asked;check(k.view().grown>.8f,"the suit changes in sight");}
+                if(asked&&!ready&&waited>.3f)check(k.view().sunk<=0,"uncovered before the suit is on");
+                std::vector<Vertex> v;takeover::append(v,k.view(),b,b.head.position);most=std::max(most,v.size());check(v.size()%3==0,"half a triangle");
+                for(const auto& p:v){const Vec3 d=p.position-b.head.position;check(finite(p.position)&&length(d)<2.6f&&length(d)>.1f,"a strand astray");if(d.z<-.05f&&d.y>-.1f)check(std::hypot(d.x,d.y)/-d.z>.35f,"it covers what he looks at");}}
+            check(asked==1&&!k.view().on&&t<6&&most>9000&&most<90000,"not once, or it never ends");
+            const auto w=takeover::wave(on,44100);check(w.size()>44+2*44100&&w[0]=='R'&&w[8]=='W'&&w.size()%2==0,"no sound");}
+        takeover::Takeover k;k.start(true);float t=0;for(;k.view().on&&t<20;t+=1.f/90)k.update(1.f/90,false);check(t<10,"a suit that never comes keeps him covered");
     });
     test("jolt: a blow finds the part it lands on, and that part does what it should", [] {
         const Man man;const auto at=[&](int j){return guard_pose::at(man.rest.data(),j);};const auto& J=man.rig.joints;

@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <utility>
 #include <windows.h>
 using namespace spidy;
 using namespace spidy::game_focus;
@@ -91,16 +92,34 @@ bool give(uintptr_t manager, Kind kind) {
         return false;
     }
 }
-bool fill(uintptr_t manager) {
+// Full, as the game leaves it (961890: which segment it is at, +0x12c, and how
+// many are full, +0x130), but said to nobody except those who wait for a
+// segment - the finishers; the game's own way had him boast of it each time.
+constexpr uintptr_t segmentNowAt = 0x12c, segmentsFullAt = 0x130, systemRva = 0x7475690, eventRva = 0x16d5e80;
+constexpr uint32_t segmentFull = 0x2285f3b0;
+using Event = uintptr_t (*)(void*, uint32_t, uint32_t, const uint32_t*, int32_t, uint8_t, uint64_t, uint32_t, uint8_t, float,
+                            float, uint64_t, uint64_t);
+bool fill(uintptr_t manager, uint64_t record) {
     __try {
-        const auto count = std::min(*reinterpret_cast<const uint32_t*>(manager + segmentCountAt), mostSegments);
+        const auto count = *reinterpret_cast<const uint32_t*>(manager + segmentCountAt);
+        if (!count || count > mostSegments)
+            return false;
         for (uint32_t i = 0; i < count; ++i) {
             const auto segment = reinterpret_cast<float*>(manager + segmentsAt + 8ull * i);
-            if (!(segment[1] > 0) || !std::isfinite(segment[1]))
-                continue;
-            const float to = i + 1 == count ? segment[1] * .99f : segment[1];
-            if (segment[0] < to)
-                segment[0] = to;
+            if (segment[1] > 0 && std::isfinite(segment[1]))
+                segment[0] = segment[1];
+        }
+        *reinterpret_cast<uint32_t*>(manager + segmentNowAt) = count - 1;
+        const auto was = std::exchange(*reinterpret_cast<uint32_t*>(manager + segmentsFullAt), count);
+        if (was != count) {
+            const uint32_t handle = (value<uint16_t>(record + 0x10) & 0x7ffu) << 20 | (value<uint32_t>(record + 0xc) & 0xfffffu);
+            uint32_t from = handle;
+            if (const auto e = reinterpret_cast<Event>(base + eventRva)(reinterpret_cast<void*>(base + systemRva), segmentFull,
+                                                                        handle, &from, 1, 0, 0, 0, 0, 0.f, 0.f, 0, 0)) {
+                *reinterpret_cast<uint32_t*>(e + 0x138) = count;
+                *reinterpret_cast<uint64_t*>(e + 8) |= 0x100;
+                *reinterpret_cast<uint64_t*>(e + 0x18) |= 0x100;
+            }
         }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -167,14 +186,12 @@ void game_focus::frame() {
     if (!enabled.load(std::memory_order_relaxed))
         return;
     if (const uint64_t record = full.load(std::memory_order_relaxed)) {
-        // Filled but for the last of it, which the game gives itself: so it
-        // tells whoever waits for a full one.
         const auto manager = managerOf(record);
         float now{}, most{};
         if (manager)
             meter(manager, now, most);
-        if (most > 0 && now < most - .01f && fill(manager))
-            give(manager, Kind::meleeDefault);
+        if (most > 0 && now < most - .01f)
+            fill(manager, record);
     }
     Pending batch[queueSize];
     AcquireSRWLockExclusive(&lock);
