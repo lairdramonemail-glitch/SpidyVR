@@ -133,6 +133,8 @@ struct Damage {
 // Queues one for the next physics step. Returns its ticket, 0 when the
 // module is off or the queue is full.
 uint64_t damage(const Damage&);
+// Told of each as it is queued (one watcher; null for none).
+void watchDamage(void (*)(const Damage&));
 // The newest ticket issued: requests are issued in the order queued.
 uint64_t damageIssued();
 struct Counters {

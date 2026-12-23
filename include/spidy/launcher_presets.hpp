@@ -18,6 +18,7 @@ inline constexpr std::string_view personalProfileSettings[] = {
     "mirror_delay_ms",
     "training_level",
     "full_tumble",
+    "enemy_balance",
     "haptics",
     "reel_haptics",
     "swing_haptics",

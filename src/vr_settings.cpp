@@ -379,6 +379,8 @@ template <class V> auto switchOf(Item item, V& v) -> decltype(&v.aimMarkers) {
         return &v.mirrorMatch;
     case Item::fullTumble:
         return &v.fullTumble;
+    case Item::enemyBalance:
+        return &v.enemyBalance;
     case Item::view:
         return &v.flatScreen;
     case Item::realisticFlips:
@@ -491,9 +493,9 @@ Values sanitized(Values v) {
     v.automaticHandThreshold = std::clamp(v.automaticHandThreshold, 50, 300);
     return v;
 }
-const std::array<Row, 105>& rows() {
+const std::array<Row, 106>& rows() {
     // The help fits the game's description column beside the rows.
-    static const std::array<Row, 105> all{{
+    static const std::array<Row, 106> all{{
         {Item::none, "WEBS", nullptr, {}},
         {Item::webStyle, "WEB STYLE",
          "Arcade: webs pass lamp posts, signs and cars, and swings stay above the street.", webStyleChoices},
@@ -793,6 +795,8 @@ const std::array<Row, 105>& rows() {
          "How tough he is, how soon he breaks free, how often he sends you flying.", trainingLevelChoices},
         {Item::fullTumble, "FULL TUMBLE",
          "Knocked flying, your view rolls with your body. Can cause motion sickness.", {}},
+        {Item::enemyBalance, "ENEMY BALANCE",
+         "Enemies lean, step to catch themselves and fall by how hard you push and pull.", {}},
     }};
     return all;
 }
@@ -818,7 +822,7 @@ const std::array<Screen, categoryCount>& screens() {
         Item::palmShooters, Item::webAngle, Item::webTie, Item::webLines,
     };
     static constexpr Item swinging[] = {
-        Item::penthouse, Item::mirrorMatch, Item::mirrorDelay, Item::trainingLevel, Item::fullTumble,
+        Item::penthouse, Item::mirrorMatch, Item::mirrorDelay, Item::trainingLevel, Item::fullTumble, Item::enemyBalance,
         Item::swingSpeed, Item::weight, Item::elasticWeb, Item::softRelease,
         Item::swingAssist, Item::webSlingshot, Item::airSlingshot, Item::slingshotSpeed,
         Item::betterClimbing, Item::singleHandYankStrength, Item::twoHandZip, Item::ropeSteering,
@@ -1180,6 +1184,7 @@ constexpr TabOnly tabOnly[] = {
     {"mirror_delay_ms", nullptr, &Values::mirrorDelay},
     {"training_level", nullptr, &Values::trainingLevel},
     {"full_tumble", &Values::fullTumble, nullptr},
+    {"enemy_balance", &Values::enemyBalance, nullptr},
 };
 } // namespace
 std::string tabOnlyText(const Values& v) {

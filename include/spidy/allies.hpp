@@ -148,6 +148,7 @@ struct Exchange {
     std::uint32_t cloaked{}, strandCount{}, bursts{}, powerBlows{};
     powers::Strand strands[powers::mostStrands]{};
     Vec3 burstAt{}, burstWay{};
+    std::uint32_t balance = 1; // in: ENEMY BALANCE (balance.hpp)
     float tendril[2]{}; // how far beyond each hand its tendril goes, m
 };
 struct Enemy {

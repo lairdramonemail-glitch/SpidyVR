@@ -72,6 +72,8 @@ struct Values {
     int mirrorDelay = 330; // ms
     int trainingLevel = 1; // 0 easy, 1 normal, 2 full power
     bool fullTumble = false;
+    // Enemies keep their balance (balance.hpp): pushed they lean, step and fall.
+    bool enemyBalance = true;
     // Experimental, off unless chosen: airborne basic flips use the right
     // stick, release holds the angle, and A returns upright (FlipMotion).
     // REALISTIC FLIPS retains its own controls and optional left-stick steering.
@@ -500,8 +502,9 @@ enum class Item : uint8_t {
     mirrorDelay,
     trainingLevel,
     fullTumble,
+    enemyBalance,
 };
-inline constexpr Item lastItem = Item::fullTumble;
+inline constexpr Item lastItem = Item::enemyBalance;
 // Where a row shows: in the tab; on the pause menu's first page instead,
 // under RESUME: VR VIEW (the user, October 15: "move the VIEW: GAME SCREEN to
 // the first menu (the one with resume)"); or only in the launcher's options:
@@ -525,7 +528,7 @@ struct Row {
     Place place{};
 };
 // Stable row/setting numbers; categories below determine presentation order.
-const std::array<Row, 105>& rows();
+const std::array<Row, 106>& rows();
 const Row* rowFor(Item);
 enum class Category : uint8_t { setup, webs, swinging, movement, flips, feedback, display, count };
 inline constexpr size_t categoryCount = static_cast<size_t>(Category::count);

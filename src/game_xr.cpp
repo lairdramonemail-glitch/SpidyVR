@@ -1781,7 +1781,7 @@ DWORD WINAPI run(void*) {
             rig.snapTurn(static_cast<float>(values.snapTurn) * 3.14159265f / 180);
             rig.smoothTurn(static_cast<float>(values.smoothTurn) * 3.14159265f / 180);
             rig.flips(values.flips);
-            game_allies::trainAs(values.mirrorMatch, values.mirrorDelay, values.trainingLevel);
+            game_allies::trainAs(values.mirrorMatch, values.mirrorDelay, values.trainingLevel, values.enemyBalance);
             rig.controlledFlips(values.controlledFlips);
             rig.flipSpeed(static_cast<float>(values.flipSpeed) * 3.14159265f / 180);
             rig.triggerWebs(values.triggerWebs);

@@ -38,6 +38,7 @@ struct Joints {
 struct Rig {
     guard_pose::Rig body;
     std::array<guard_pose::Arm, 2> legs;
+    std::array<std::vector<std::int16_t>, 2> feet; // each ankle and what is on it
     bool hasLegs{};
     std::vector<std::int16_t> all; // everything under the body's root
     Joints joints;
@@ -85,6 +86,7 @@ inline guard_pose::Why prepare(Rig& rig, std::span<const std::int16_t> parent, s
         }
         leg.belowUpper = guard_pose::subtree(parent, leg.upper);
         leg.belowLower = guard_pose::subtree(parent, leg.lower);
+        rig.feet[i] = guard_pose::subtree(parent, leg.hand);
         rig.hasLegs = rig.hasLegs && in(leg.belowUpper, leg.lower) && in(leg.belowLower, leg.hand) &&
                       in(rig.all, leg.upper);
     }
@@ -372,6 +374,15 @@ struct Hold {
     // Awake: he struggles a little meanwhile, everybody the same way (the
     // player, December 22, of a pose alone: "may leave them looking solid").
     std::uint32_t awake{};
+    // His balance (balance.hpp): how far his weight is off his feet, where those
+    // stand (left, right; `feet` of the way there) and how unsteady he is.
+    Vec3 lean{};
+    Vec3 foot[2]{};
+    float feet{}, unsteady{};
+    // Held by one arm, or by his neck, his free hand goes for the hand that has
+    // him: that arm (Limb, 0 none), and where.
+    std::uint32_t fend{};
+    Vec3 fendAt{};
 };
 // The motion of one enemy's limbs, kept from pose to pose.
 struct State {
@@ -383,17 +394,95 @@ struct State {
     std::array<float, partCount> held{};  // 0..1: how far each part (Limb - 1) is in the hand
     std::array<Vec3, partCount> at{};     // where, world
     float limp{}, stiff{}, awake{}, time{};
+    Vec3 lean{}, foot[2]{}, fendAt{};
+    float feet{}, unsteady{}, fend{};
+    std::uint32_t fendArm{};
     std::vector<float> kept; // the pose a stiff one keeps
     // Moved by a hand and let go of while he is still held: it drops, and hangs.
     std::array<bool, limbCount> dropped{};
     bool idle() const {
-        return limp <= 0 && stiff <= 0 && std::all_of(held.begin(), held.end(), [](float w) { return w <= 0; });
+        return limp <= 0 && stiff <= 0 && feet <= 0 && fend <= 0 && length(lean) < 1e-3f && std::all_of(held.begin(), held.end(), [](float w) { return w <= 0; });
     }
 };
 constexpr float holdRise = .08f, holdFall = .25f, limpRise = .2f, limpFall = .35f, stiffRise = .06f,
                 stiffFall = .15f, awakeRise = .4f, awakeFall = .2f;
 constexpr float gravity = 9.81f, drag = 1.6f, dropDrag = 4;
 
+// His weight off his feet: the whole of him leans from the ankles, more so his
+// chest, his head keeps level; his feet are where they stand, his hips come
+// down as far as his legs need, and his arms go out.
+inline void sway(float* joints, const Rig& rig, const Place& place, const State& s, const std::array<bool, partCount>& now) {
+    using guard_pose::at;
+    if (!rig.hasLegs || rig.all.empty())
+        return;
+    auto frame = guard_pose::measure(joints, rig.body);
+    if (!frame.ok)
+        return;
+    const Vec3 up = normalized(place.way({0, 1, 0}));
+    Vec3 lean = place.way(s.lean);
+    lean -= up * dot(lean, up);
+    const float d = length(lean);
+    Vec3 ankle[2]{at(joints, rig.legs[0].hand), at(joints, rig.legs[1].hand)};
+    // The feet as the animation has them, whole.
+    static thread_local std::vector<float> kept[2];
+    for (unsigned i = 0; i < 2; ++i) {
+        kept[i].resize(rig.feet[i].size() * 16);
+        for (size_t k = 0; k < rig.feet[i].size(); ++k)
+            std::copy_n(joints + rig.feet[i][k] * 16, 16, kept[i].data() + k * 16);
+    }
+    if (d > 1e-3f) {
+        const Vec3 axis = normalized(cross(up, lean / d));
+        const float angle = std::atan2(d, .95f);
+        guard_pose::turn(joints, rig.all, Quat::around(axis, angle * .6f), (ankle[0] + ankle[1]) * .5f);
+        guard_pose::turn(joints, rig.body.belowChest, Quat::around(axis, angle * .6f), at(joints, rig.body.chest));
+        guard_pose::turn(joints, rig.body.belowHead, Quat::around(axis, -angle * .7f), at(joints, rig.body.head));
+    }
+    Vec3 to[2];
+    float drop{};
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto& leg = rig.legs[i];
+        const Vec3 meant = place.toModel(s.foot[i]);
+        to[i] = s.feet > 0 && finite(meant) ? ankle[i] + (meant - ankle[i]) * guard_pose::smooth01(s.feet) : ankle[i];
+        const Vec3 hip = at(joints, leg.upper), knee = at(joints, leg.lower);
+        const float most = (length(knee - hip) + length(at(joints, leg.hand) - knee)) * .985f;
+        const Vec3 off = to[i] - hip;
+        const float down = -dot(off, up), flat = length(off + up * down);
+        if (flat < most)
+            drop = std::max(drop, down - std::sqrt(most * most - flat * flat));
+        else
+            drop = std::max(drop, .3f);
+    }
+    if (drop = std::clamp(drop, 0.f, .3f); drop > 0)
+        for (const auto j : rig.all) {
+            joints[j * 16 + 12] -= up.x * drop;
+            joints[j * 16 + 13] -= up.y * drop;
+            joints[j * 16 + 14] -= up.z * drop;
+        }
+    for (unsigned i = 0; i < 2; ++i) {
+        guard_pose::reach(joints, rig.legs[i], to[i], frame.forward, 1);
+        // Flat on the ground as it was, whichever way the shin leans.
+        const Vec3 moved = at(joints, rig.legs[i].hand) - ankle[i];
+        for (size_t k = 0; k < rig.feet[i].size(); ++k) {
+            float* m = joints + rig.feet[i][k] * 16;
+            std::copy_n(kept[i].data() + k * 16, 16, m);
+            m[12] += moved.x;
+            m[13] += moved.y;
+            m[14] += moved.z;
+        }
+    }
+    if (const float w = guard_pose::smooth01(s.unsteady) * .7f; w > .02f) {
+        const Vec3 breast = at(joints, rig.body.chest);
+        const Vec3 against = d > 1e-3f ? lean / d : Vec3{};
+        for (unsigned i = 0; i < 2; ++i)
+            if (!now[i] && !now[i + limbCount] && s.held[i] <= 0) {
+                const float side = i == 0 ? 1.f : -1.f;
+                guard_pose::reach(joints, rig.body.arms[i],
+                                  breast + (frame.left * (side * .5f) + frame.forward * .12f + up * (.08f + .1f * side * dot(against, frame.left)) -
+                                            against * .15f) * frame.scale,
+                                  up * -1.f - frame.forward * .3f, w);
+            }
+    }
+}
 // Poses him for `dt` more seconds. False, and the joints as they were, when
 // there is nothing to do or it came out no number.
 inline bool pose(float* joints, const Rig& rig, const Hold* hold, const Place& place, float dt, State& s) {
@@ -414,6 +503,24 @@ inline bool pose(float* joints, const Rig& rig, const Hold* hold, const Place& p
     ease(s.limp, hold && hold->limp, limpRise, limpFall);
     ease(s.stiff, stiff, stiffRise, stiffFall);
     ease(s.awake, stiff && hold->awake, awakeRise, awakeFall);
+    {
+        const bool on = hold && finite(hold->lean) && !hold->limp;
+        s.lean += ((on ? limited(hold->lean, .6f) : Vec3{}) - s.lean) * (1 - std::exp(-(on ? 45.f : 9.f) * dt));
+        if (!on && length(s.lean) < 2e-3f)
+            s.lean = {};
+        const float feet = on && finite(hold->foot[0]) && finite(hold->foot[1]) ? std::clamp(hold->feet, 0.f, 1.f) : 0.f;
+        if (feet > 0)
+            for (int i = 0; i < 2; ++i)
+                s.foot[i] = hold->foot[i];
+        s.feet = feet > 0 ? feet : std::max(0.f, s.feet - dt / .2f);
+        s.unsteady += ((on ? std::clamp(hold->unsteady, 0.f, 1.f) : 0.f) - s.unsteady) * (1 - std::exp(-10 * dt));
+        const bool fends = hold && (hold->fend == leftArm || hold->fend == rightArm) && finite(hold->fendAt);
+        if (fends) {
+            s.fendArm = hold->fend;
+            s.fendAt = hold->fendAt;
+        }
+        ease(s.fend, fends, .35f, .2f);
+    }
     // Nobody in step with another.
     if (s.awake <= 0)
         s.time = hold ? static_cast<float>(hold->record / 64 % 97) * .37f : 0.f;
@@ -448,6 +555,14 @@ inline bool pose(float* joints, const Rig& rig, const Hold* hold, const Place& p
         const float w = guard_pose::smooth01(s.stiff);
         for (size_t i = 0; i < floats; ++i)
             joints[i] += (s.kept[i] - joints[i]) * w;
+        frame = guard_pose::measure(joints, rig.body);
+        if (!frame.ok) {
+            std::copy(saved.begin(), saved.end(), joints);
+            return false;
+        }
+    }
+    if (s.limp <= 0 && (s.feet > 0 || length(s.lean) > 1e-3f)) {
+        sway(joints, rig, place, s, now);
         frame = guard_pose::measure(joints, rig.body);
         if (!frame.ok) {
             std::copy(saved.begin(), saved.end(), joints);
@@ -568,6 +683,8 @@ inline bool pose(float* joints, const Rig& rig, const Hold* hold, const Place& p
         const float hang = std::max(limp * .9f, s.dropped[i] ? guard_pose::smooth01(s.stiff) : 0.f);
         if (hang > 0 && s.held[i] < 1)
             guard_pose::reach(joints, limb, place.toModel(w.end), pole, hang);
+        if (i < 2 && s.fend > 0 && s.fendArm == i + 1 && s.held[i] <= 0 && s.held[middle] <= 0)
+            guard_pose::reach(joints, limb, place.toModel(s.fendAt), loose, guard_pose::smooth01(s.fend) * .95f);
         const float midHeld = guard_pose::smooth01(s.held[middle]);
         if (midHeld > 0) {
             // By the elbow or the knee: that goes to the hand, and below it he
@@ -623,7 +740,7 @@ struct Calls {
     // nothing): its fingers close round that.
     void (*holding)(const float thick[2]){};
 };
-constexpr std::uint32_t most = 4;
+constexpr std::uint32_t most = 8;
 // A weapon comes out of the hand of an arm the player pulls: this far from
 // where he took hold of it, at this speed.
 class Wrench {

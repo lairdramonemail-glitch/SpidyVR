@@ -820,7 +820,7 @@ int main() {
         t.wallRunCameraTilt = false;
         t.joystickRunCamera = false;
         t.halfPunchDamage = true;
-        t.airFists = false;
+        t.airFists = t.enemyBalance = false;
         t.enemyTypes = true; // off by default
         t.webTie = true;
         t.webLines = true;
@@ -887,7 +887,7 @@ int main() {
                   "soft_release=0\nswing_assist=0\nweb_slingshot=0\nslingshot_speed=0\n"
                   "better_climbing=0\nsingle_hand_yank_percent=100\ntwo_hand_zip=0\nrope_steering=0\nwall_"
                   "run=1\nsnap_turn=30\n"
-                  "smooth_turn=0\ncomfort_vignette=0\naim_help=2\nmirror_match=0\nmirror_delay_ms=330\ntraining_level=1\nfull_tumble=0\nhaptics=100\nreel_haptics=0\nswing_haptics=0\nblow_sounds=0\npc_media=0\n"
+                  "smooth_turn=0\ncomfort_vignette=0\naim_help=2\nmirror_match=0\nmirror_delay_ms=330\ntraining_level=1\nfull_tumble=0\nenemy_balance=1\nhaptics=100\nreel_haptics=0\nswing_haptics=0\nblow_sounds=0\npc_media=0\n"
                   "body_haptics=100\nbody_haptics_webs=1\nbody_haptics_wind=1\n"
                   "body_haptics_combat=1\nbody_haptics_movement=1\nscreen_size=1\nscreen_depth=2\nhud=2\n"
                   "ui_style=0\ncombat_visuals=1\nnear_clip_mm=20\nseated=0\nflips=0\ncontrolled_flips="

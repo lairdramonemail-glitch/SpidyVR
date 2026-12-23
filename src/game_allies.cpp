@@ -240,6 +240,7 @@ SRWLOCK boutLock = SRWLOCK_INIT;
 game_allies::Bout boutNow;
 Vec3 preySpot{};
 std::atomic<uint32_t> formNow{}, powerNow{};
+std::atomic<bool> balanceOn{true}; // ENEMY BALANCE
 game_allies::Seen seenNow;
 // The game's own electric blast, where Miles's goes off (its projectile's
 // effect; the player, December 22: "is it possible to just shocker blast for
@@ -1240,6 +1241,7 @@ bool step(bool inGame, bool street) {
         for (unsigned i = 0; i < rival::most; ++i)
             e.rivals[i] = trainees[i].beatenMs ? 0 : actorOf(trainees[i].handle);
         e.mirror = mirrorOn.load();
+        e.balance = balanceOn.load();
         e.level = static_cast<uint32_t>(trainLevel.load());
         e.delay = static_cast<float>(mirrorMs.load()) * .001f;
         e.fenced = home;
@@ -1539,7 +1541,8 @@ const char* game_allies::train(bool big) {
     game_fp::note(next == 1 ? "training: the Raimi suit" : next == 2 ? "training: the Amazing suit" : "training: both");
     return next == 1 ? "TOBEY: FIGHT" : next == 2 ? "ANDREW: FIGHT" : "BOTH: FIGHT";
 }
-void game_allies::trainAs(bool mirror, int delayMs, int level) {
+void game_allies::trainAs(bool mirror, int delayMs, int level, bool balance) {
+    balanceOn = balance;
     mirrorOn = mirror;
     mirrorMs = delayMs;
     trainLevel = level;

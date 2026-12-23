@@ -44,7 +44,7 @@ unsigned webs(Web (&out)[mostWebs]);
 const char* train(bool big);
 void leftPlace(); // out of it: it is over
 // How he fights; from the VR settings. Any thread.
-void trainAs(bool mirror, int delayMs, int level);
+void trainAs(bool mirror, int delayMs, int level, bool balance);
 // What became of the player, each counted since the start; any thread.
 struct Bout {
     bool on{};

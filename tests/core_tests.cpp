@@ -90,12 +90,13 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include "spidy/balance.hpp"
+#include "spidy/tendril_rig.hpp"
 #ifdef _WIN32
 #include "spidy/game_targets.hpp"
 #include "spidy/diag_log.hpp"
 #include "spidy/hang.hpp"
 #include "spidy/limbs.hpp"
-#include "spidy/tendril_rig.hpp"
 #include "spidy/unmask.hpp"
 #include "spidy/ground_state.hpp"
 // Stand-ins for the game's classes, by the names the target scan's rules look
@@ -15476,6 +15477,37 @@ int main() {
         for(const Vec3 h:{Vec3{0,1.2f,.05f},Vec3{.03f,1.2f,-.1f},Vec3{0,1.62f,0}})check(out(h).z>.08f,"left inside him or out of his back");
         check(length(limbs::outOf(man.rig.joints,{0,1.2f,.3f},eyes,at))<1e-6f,"a hand outside was moved");
     });
+    test("balance: he sways, steps under it, or falls, by how hard; a brute takes more; pulled along he walks", [] {
+        struct R{unsigned steps{};float moved{};bool fell{},ended{};};
+        const auto run=[](float kick,float pull,float sturdy,float seconds){balance::Balance b;R r;Vec3 at{};if(kick>0)b.push({0,2,-kick});
+            for(int i=0;i<static_cast<int>(seconds*90)&&!r.fell;++i){balance::Input in;in.dt=1.f/90;in.at=at;in.from={0,0,1};in.sturdy=sturdy;in.held=pull>0;
+                in.pull={0,0,-pull};in.feet={at+Vec3{.1f,.08f,0},at+Vec3{-.1f,.08f,0}};const auto o=b.update(in);
+                if(o.active){check(length(o.foot[0]-o.foot[1])>.08f&&length(o.foot[0]-o.foot[1])<1.1f&&o.foot[0].y>.05f&&o.foot[1].y>.05f,"his feet are not where feet are");
+                    check(std::abs(o.lean.y)<1e-5f&&length(o.lean)<=.51f,"he leans too far, or up");}
+                r.fell=o.falls;r.steps+=o.interrupts;at+=o.travel*(1.f/90);r.ended=!o.active;}
+            r.moved=-at.z;return r;};
+        const auto a=run(.35f,0,1,4),b=run(1.2f,0,1,4),c=run(3.4f,0,1,4);
+        check(!a.steps&&!a.fell&&a.ended&&std::abs(a.moved)<1e-4f,"a touch moved his feet, or he never settled");
+        check(b.steps==1&&!b.fell&&b.ended&&b.moved>.25f&&b.moved<.65f,"a shove is not one step back");
+        check(c.fell,"he stands anything");check(!run(3.4f,0,2.6f,4).fell&&!run(1,0,2.6f,4).steps,"a brute is no sturdier");
+        const auto w=run(0,5,1,2);check(!w.fell&&w.steps>=3&&w.moved>.8f,"led by the hand he does not walk");
+        check(!run(0,2,1,2).steps,"a light hand drags him");
+        balance::Balance q;balance::Input in;in.dt=1.f/90;in.feet={Vec3{.1f,.08f,0},Vec3{-.1f,.08f,0}};check(!q.update(in).active&&!q.on(),"he sways by himself");
+    });
+    test("limbs: he leans over feet that stay where they stand, and his arms go out", [] {
+        Man man;auto p=man.rest;const auto was=p;limbs::Place place;limbs::State s;limbs::Hold h{7};
+        h.lean={0,0,-.25f};h.foot[0]={.12f,.08f,.02f};h.foot[1]={-.12f,.08f,-.45f};h.feet=1;h.unsteady=1;
+        for(int i=0;i<90;++i){p=man.rest;check(limbs::pose(p.data(),man.rig,&h,place,1.f/90,s),"not posed");}
+        const auto at=[&](int j){return guard_pose::at(p.data(),j);};
+        check(length(at(man.rig.legs[0].hand)-h.foot[0])<.02f&&length(at(man.rig.legs[1].hand)-h.foot[1])<.02f,"a foot slides");
+        check(at(man.rig.body.head).z<-.2f&&at(man.rig.body.pelvis).y<.95f&&at(man.rig.body.pelvis).y>.6f,"he does not lean, or his hips stay up");
+        check(std::abs(at(man.rig.body.arms[0].hand).x-at(man.rig.body.arms[1].hand).x)>.6f,"his arms are not out");
+        for(int i=0;i<180;++i){p=man.rest;limbs::pose(p.data(),man.rig,nullptr,place,1.f/90,s);}
+        check(s.idle()&&p==was,"he does not come back to himself");
+        limbs::Hold f{7};f.stiff=f.awake=1;f.limb[0]=limbs::rightArm;f.at[0]={-.4f,1.3f,.3f};f.fend=limbs::leftArm;f.fendAt={-.2f,1.35f,.3f};
+        for(int i=0;i<120;++i){p=man.rest;limbs::pose(p.data(),man.rig,&f,place,1.f/90,s);}
+        check(length(at(man.rig.body.arms[0].hand)-f.fendAt)<.08f,"his free hand does not go for the hand that has him");
+    });
     test("limbs: an arm that goes in at his front stops there, fingers and all, and does not come out of his back", [] {
         const Man man;const auto at=[&](int j){return guard_pose::at(man.rest.data(),j);};
         const Vec3 eyes{0,1.6f,.7f},shoulder{0,1.3f,.7f};
@@ -25393,7 +25425,7 @@ int main() {
                   all[87].choices.size() == 4 && all[87].place == Place::tab,
               "COMFORT VIGNETTE: OFF to HIGH, after CUTSCENES");
         constexpr size_t firstRealistic = 88;
-        check(all.size() == firstRealistic + std::size(realistic) + 6 && all.back().item == Item::fullTumble && !Values{}.mirrorMatch && !Values{}.fullTumble && Values{}.trainingLevel == 1 && withTabOnly({}, "mirror_match=1\ntraining_level=2\n").mirrorMatch && Values{}.aimHelp == 2 && withTabOnly({}, "aim_help=0\n").aimHelp == 0, "the realistic flips' rows are not the last");
+        check(all.size() == firstRealistic + std::size(realistic) + 7 && all.back().item == Item::enemyBalance && Values{}.enemyBalance && !Values{}.mirrorMatch && !Values{}.fullTumble && Values{}.trainingLevel == 1 && withTabOnly({}, "mirror_match=1\ntraining_level=2\n").mirrorMatch && Values{}.aimHelp == 2 && withTabOnly({}, "aim_help=0\n").aimHelp == 0, "the realistic flips' rows are not the last");
         for (size_t i = 0; i < std::size(realistic); ++i)
             check(all[firstRealistic + i].item == realistic[i], "the realistic flips' rows out of order");
         check(std::strcmp(all[firstRealistic].title, "REALISTIC FLIPS") == 0 && all[firstRealistic].choices.empty(),
@@ -25611,7 +25643,7 @@ int main() {
                                                          : Place::tab),
                   "a row in the wrong place");
         }
-        check(std::count_if(all.begin(), all.end(), [](const Row& r) { return r.place == Place::tab; }) == 99,
+        check(std::count_if(all.begin(), all.end(), [](const Row& r) { return r.place == Place::tab; }) == 100,
               "the tab's own rows");
         check(all[1].item == Item::webStyle && std::strcmp(all[1].title, "WEB STYLE") == 0 &&
                   all[1].choices.size() == 2 && std::strcmp(all[1].choices[0], "REALISTIC") == 0 &&
@@ -26048,7 +26080,7 @@ int main() {
                   "jump=0\nsoft_landing=0\nspidy_run=0\nspidy_run_from_standing=0\nweb_aim_source=0\nforearm_"
                   "blend=100\nweb_landing_smooth=0\nweb_landing_impact_speed=24\nsteady_states=0\ncombat_"
                   "responsive=0\nspidy_run_jump=1\nforearm_aim_limit=180\npalm_shooters=0\nweb_lines=0\nair_"
-                  "fists=1\ncomfort_vignette=0\naim_help=2\nmirror_match=0\nmirror_delay_ms=330\ntraining_level=1\nfull_tumble=0\n",
+                  "fists=1\ncomfort_vignette=0\naim_help=2\nmirror_match=0\nmirror_delay_ms=330\ntraining_level=1\nfull_tumble=0\nenemy_balance=1\n",
               "the defaults' text");
         Values changed = defaults;
         changed.recordingFov = 140;

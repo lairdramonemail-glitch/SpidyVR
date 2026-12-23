@@ -5,6 +5,7 @@
 // flies hurts what it strikes. An enemy the web only holds, or one the game
 // would not fling, is steered through his mover, the game's rays keeping him
 // out of walls and the ground.
+#include "spidy/balance.hpp"
 #include "spidy/ledge_care.hpp"
 #include "spidy/game_grab.hpp"
 #include "spidy/allies.hpp"
@@ -102,6 +103,7 @@ struct Tracked {
     // People of the crowd: held or falling, placed by Spidy (carry()), as they
     // were turned when the hand took them.
     bool carried{};
+    float handHeld{}; // how long he has been in a hand
     // How far below his feet's height above a floor he was taken (one who sits:
     // his place is lower than a standing man's, and lifted to that in one step
     // he shot into the sky, December 23); the last floor under him; how hard he
@@ -746,6 +748,205 @@ void launchInto(Tracked& t, Vec3 velocity, float amount = knockDamage) {
     t.launchAge = 0;
     t.flingAsked = false;
 }
+// ---- balance (balance.hpp): the enemies near, on their feet
+constexpr float handKnockLight = .1f; // as handKnock
+struct Unsteady {
+    Candidate who{};
+    uint64_t mover{};
+    balance::Balance body;
+    balance::Output out;
+    Vec3 ankle[2]{};       // from his place, as the game had them when it began
+    Vec3 pull{};           // this step's
+    float still{}, idle{};
+    bool driven{}, held{};
+};
+std::vector<Unsteady> unsteady;
+struct Kick {
+    uint64_t who{};
+    Vec3 change{};
+};
+SRWLOCK kickLock = SRWLOCK_INIT;
+Kick kicks[16]{};
+unsigned kickCount{};
+std::atomic<bool> balanced{true}, balanceWanted{true};
+void unbalance(uint64_t who, Vec3 change) {
+    if (!balanced.load(std::memory_order_relaxed) || !who || !finite(change))
+        return;
+    AcquireSRWLockExclusive(&kickLock);
+    if (kickCount < std::size(kicks))
+        kicks[kickCount++] = {who, change};
+    ReleaseSRWLockExclusive(&kickLock);
+}
+// A blow of the player's moves him besides hurting him; what the game itself
+// throws him by (a knockdown, a flight) is left to it.
+void sawBlow(const native_bodies::Damage& d) {
+    if (d.damager != hero || d.amount <= .02f || d.knockback >= 4 || (d.type != 1 && d.type != 7) || d.statusType >= 0)
+        return;
+    const Vec3 level{d.direction.x, 0, d.direction.z};
+    if (length(level) > .1f)
+        unbalance(d.victim, normalized(level) * (d.knockback <= 1 ? .75f : d.knockback == 2 ? 1.2f : 1.7f));
+}
+bool stands(const Candidate& c) {
+    return c.kind == Kind::bot && !isRival(c.record) && !(c.traits & (game_targets::boss | game_targets::vehicle)) && game_targets::live(base, c) &&
+           game_targets::up(base, c) && !native_bodies::flung(c.machine) && !game_targets::held(base, c);
+}
+Unsteady* unsteadyOf(uint64_t who, bool make) {
+    for (auto& u : unsteady)
+        if (u.who.record == who)
+            return &u;
+    if (!make || unsteady.size() >= 6)
+        return nullptr;
+    for (const auto& c : candidates) {
+        if (c.record != who || !stands(c))
+            continue;
+        Bones b;
+        Vec3 at{};
+        if (!game_targets::position(c, at) || length(at - heroBody.position) > 9 || !bones(c, b))
+            return nullptr;
+        const auto &l = b.joints.limb[2], &r = b.joints.limb[3];
+        if (l.end < 0 || r.end < 0)
+            return nullptr;
+        Unsteady fresh;
+        fresh.who = c;
+        fresh.mover = game_targets::botMover(base, c);
+        fresh.ankle[0] = b.at(l.end) - at;
+        fresh.ankle[1] = b.at(r.end) - at;
+        // In the middle of a stride one foot is up: both stand from here.
+        for (auto& a : fresh.ankle) {
+            a = limited(a, 1);
+            a.y = std::clamp(std::min(fresh.ankle[0].y, fresh.ankle[1].y), .03f, .2f);
+        }
+        if (!fresh.mover)
+            return nullptr;
+        unsteady.push_back(fresh);
+        return &unsteady.back();
+    }
+    return nullptr;
+}
+void drivePlace(Unsteady& u, bool on, Vec3 velocity) {
+    if (!driveCall || (!on && !u.driven))
+        return;
+    u.driven = on;
+    native_movement::Drive d;
+    d.enabled = on;
+    d.mover = u.mover;
+    d.record = u.who.record;
+    d.serial = ++driveSerial;
+    d.leaseMs = on ? leaseMs : 0;
+    d.options = 1;
+    d.velocity = on ? velocity : Vec3{};
+    driveCall(&d);
+}
+void stagger(const Tracked& t);
+// The step his place takes, for a grip that has him on his mover.
+Vec3 steps(uint64_t who) {
+    const auto* u = unsteadyOf(who, false);
+    return u && u->out.active ? u->out.travel : Vec3{};
+}
+void stepBalance(float dt) {
+    balanced = balanceWanted.load();
+    Kick now[16];
+    AcquireSRWLockExclusive(&kickLock);
+    const unsigned n = kickCount;
+    std::copy(kicks, kicks + n, now);
+    kickCount = 0;
+    ReleaseSRWLockExclusive(&kickLock);
+    if (!balanced.load() || !(dt > 0)) {
+        for (auto& u : unsteady)
+            drivePlace(u, false, {});
+        unsteady.clear();
+        return;
+    }
+    for (unsigned i = 0; i < n; ++i)
+        if (auto* u = unsteadyOf(now[i].who, true))
+            u->body.push(now[i].change);
+    for (auto& u : unsteady)
+        u.held = false;
+    // What the hands pull him by.
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto& g = core.grabs()[i];
+        if (g.phase == GrabPhase::None || !g.byHand || g.kind != TargetKind::Character)
+            continue;
+        const auto* t = track(g.target);
+        if (!t || t->gone || t->flying || t->carried || t->launching)
+            continue;
+        Vec3 pull{};
+        Vec3 root{};
+        float reach{};
+        if (g.limb && targets.limbRoot(g.target, g.limb, root, reach)) {
+            const Vec3 way = g.limbAt - root;
+            const float span = length(way);
+            if (span > .05f)
+                pull = way / span * std::clamp((span - reach * .94f) * 55, 0.f, 12.f);
+        } else if (!g.limb) {
+            pull = (core.heldCentre(static_cast<int>(i)) - t->position) * 34;
+        }
+        pull.y = 0;
+        if (auto* u = unsteadyOf(g.target, length(pull) > .4f)) {
+            u->pull += pull;
+            u->held = true;
+        }
+    }
+    for (auto it = unsteady.begin(); it != unsteady.end();) {
+        auto& u = *it;
+        Vec3 at{};
+        auto* t = track(u.who.record);
+        if (!stands(u.who) || !game_targets::position(u.who, at) || (t && (t->flying || t->launching || t->gone)) ||
+            length(at - heroBody.position) > 12 || ties.tied(u.who.record)) {
+            drivePlace(u, false, {});
+            it = unsteady.erase(it);
+            continue;
+        }
+        balance::Input in;
+        in.dt = dt;
+        in.at = at;
+        in.from = heroBody.position;
+        in.feet = {at + u.ankle[0], at + u.ankle[1]};
+        in.pull = u.pull;
+        in.sturdy = brute(u.who) ? 2.6f : 1.f;
+        in.held = u.held;
+        u.pull = {};
+        u.out = u.body.update(in);
+        if (u.out.falls) {
+            const Vec3 fall = u.out.fall;
+            const Candidate who = u.who;
+            drivePlace(u, false, {});
+            it = unsteady.erase(it);
+            if (auto* down = follow(who, at + Vec3{0, shape(who).lift, 0})) {
+                launchInto(*down, fall, handKnockLight);
+                if (limbCalls.note)
+                    limbCalls.note("balance: he goes over");
+            }
+            continue;
+        }
+        if (u.out.active) {
+            u.idle = 0;
+            // As he loses it he stops what he was at, and he starts nothing
+            // new before he has it back; a brute minds only the step.
+            u.still += dt;
+            if (u.out.interrupts || (u.out.unsteady > .45f && u.still > 1.1f && !brute(u.who))) {
+                u.still = 0;
+                Tracked him{u.who};
+                him.position = at + Vec3{0, shape(u.who).lift, 0};
+                stagger(him);
+                if (u.out.interrupts && limbCalls.note)
+                    limbCalls.note("balance: he steps to catch himself");
+            }
+            const bool gripped = t && t->steering;
+            const bool moves = length(u.out.travel) > .01f;
+            if (!gripped)
+                drivePlace(u, moves, u.out.travel);
+        } else {
+            drivePlace(u, false, {});
+            u.idle += dt;
+        }
+        if (u.idle > 6) {
+            it = unsteady.erase(it);
+            continue;
+        }
+        ++it;
+    }
+}
 // The velocity of the flight the game carries him on, from the next step:
 // `anew` for a launch or a throw, not the web's law carrying it on.
 void fly(Tracked& t, Vec3 v, bool anew) {
@@ -1197,7 +1398,7 @@ void grip(Tracked& t, const TargetCommand& c, float dt, const WorldQueries& worl
     if (c.slack) {
         if (t.flew && t.knocked <= handRegrip)
             return;
-        Vec3 none{};
+        Vec3 none = steps(t.who.record); // where his own feet take him
         t.grounded = guard(t, none, dt, world);
         steer(t, true, none);
         t.steering = true;
@@ -1728,6 +1929,8 @@ uint32_t game_grab::start(uintptr_t gameBase, Call drive, Call driven, uint32_t 
         watch.start(base, offered);
     native_rays::setVehicles(offered ? &vehicle : nullptr);
     native_rays::setSolids(offered ? &solidToHands : nullptr);
+    native_bodies::watchDamage(offered ? &sawBlow : nullptr);
+    unsteady.clear();
     stepped = botsLanded = 0;
     AcquireSRWLockExclusive(&output);
     SpidyGrabData = {};
@@ -1745,6 +1948,7 @@ uint32_t game_grab::stop() {
     watch.stop();
     native_rays::setVehicles(nullptr);
     native_rays::setSolids(nullptr);
+    native_bodies::watchDamage(nullptr);
     const auto result = offered ? native_bodies::stop() : 0u;
     offered = 0;
     AcquireSRWLockExclusive(&output);
@@ -2604,6 +2808,7 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyAllies(void* inout) {
     allyData.pace = e->pace;
     std::copy(std::begin(e->rivals), std::end(e->rivals), std::begin(allyData.rivals));
     allyData.mirror = e->mirror;
+    balanceWanted = e->balance != 0;
     allyData.level = e->level;
     allyData.fenced = e->fenced;
     allyData.delay = e->delay;
@@ -2904,12 +3109,21 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
         if (!flung)
             t.flingAsked = false;
     }
+    stepBalance(dt);
     // The skeletons' side: whose arm or leg each hand has and where, and who is
     // off his feet, in a hand or thrown from one.
     if (limbCalls.hold) {
         limbs::Hold holds[limbs::most]{};
         uint32_t n{};
-        for (const auto& t : tracked) {
+        uint32_t shownUnsteady{};
+        const auto balanceOf = [](const Unsteady& u, limbs::Hold& h) {
+            h.lean = u.out.lean;
+            h.foot[0] = u.out.foot[0];
+            h.foot[1] = u.out.foot[1];
+            h.feet = u.out.feet;
+            h.unsteady = u.out.unsteady;
+        };
+        for (auto& t : tracked) {
             if (t.gone || (t.who.kind != Kind::bot && !t.carried) || n >= limbs::most || ties.tied(t.who.record))
                 continue;
             limbs::Hold h{t.who.record};
@@ -2925,9 +3139,31 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
             h.stiff = mine;
             h.awake = mine && (t.who.kind != Kind::bot || game_targets::up(base, t.who));
             h.limp = (mine && t.flying) || (!mine && t.free >= 0 && t.free < freeFlightSeconds);
-            if (mine || h.limp)
+            // One hand on his arm or his neck: his other hand goes for it.
+            if (mine && h.awake && t.who.kind == Kind::bot && (t.handHeld += dt) > .45f)
+                for (unsigned i = 0; i < 2; ++i) {
+                    const auto &g = core.grabs()[i], &o = core.grabs()[1 - i];
+                    if (g.phase == GrabPhase::None || !g.byHand || g.target != t.who.record ||
+                        (o.phase != GrabPhase::None && o.target == t.who.record) || (g.limb && !limbs::isArm(g.limb) && g.limb != limbs::skull))
+                        continue;
+                    h.fend = g.limb == limbs::leftArm || g.limb == limbs::leftElbow ? limbs::rightArm : limbs::leftArm;
+                    h.fendAt = palms[i];
+                }
+            if (!mine)
+                t.handHeld = 0;
+            if (const auto* u = unsteadyOf(t.who.record, false); u && u->out.active && !h.limp) {
+                balanceOf(*u, h);
+                shownUnsteady |= 1u << (u - unsteady.data());
+            }
+            if (mine || h.limp || h.feet > 0)
                 holds[n++] = h;
         }
+        for (size_t k = 0; k < unsteady.size() && n < limbs::most; ++k)
+            if (unsteady[k].out.active && !((shownUnsteady >> k) & 1u)) {
+                limbs::Hold h{unsteady[k].who.record};
+                balanceOf(unsteady[k], h);
+                holds[n++] = h;
+            }
         // The mirror's arms.
         for (const auto& r : rivals) {
             if (!r.record || n >= limbs::most || (!r.does.arm[0] && !r.does.arm[1]))
@@ -3020,6 +3256,11 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
         if (const auto shove = shoves.update(dt); shove.who && hero) {
             native_bodies::Damage d;
             d.victim = shove.who;
+            if (balanced.load()) {
+                // His balance says what becomes of it.
+                const float speed = std::clamp(std::max(length(palmSpeed[0]), length(palmSpeed[1])), .7f, 2.1f);
+                unbalance(shove.who, shove.way * (speed * (shove.both ? 1.3f : .85f)));
+            }
             d.damager = hero;
             d.point = palms[shove.hand];
             d.direction = shove.way;
@@ -3028,7 +3269,8 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
             d.type = 1;
             d.knockback = shove.both ? 4 : 2;
             d.knockbackAmount = shove.both ? 4.f : 2.f;
-            native_bodies::damage(d);
+            if (!balanced.load())
+                native_bodies::damage(d);
             if (limbCalls.note)
                 limbCalls.note(shove.both ? "hands: he is shoved with both" : "hands: he is shoved");
         }

@@ -103,6 +103,7 @@ inline constexpr ProfileSetting profileSettings[] = {
     tabOnly("mirror_delay_ms", Item::mirrorDelay, 100, 600, &Values::mirrorDelay),
     tabOnly("training_level", Item::trainingLevel, 0, 2, &Values::trainingLevel),
     tabOnly("full_tumble", Item::fullTumble, &Values::fullTumble),
+    tabOnly("enemy_balance", Item::enemyBalance, &Values::enemyBalance),
     launcherOption("haptics", Item::haptics, 0, 100, &SessionOptions::haptics),
     tabOnly("reel_haptics", Item::reelHaptics, &Values::reelHaptics),
     tabOnly("swing_haptics", Item::swingHaptics, &Values::swingHaptics),

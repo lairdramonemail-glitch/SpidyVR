@@ -1165,7 +1165,15 @@ StickCounters native_bodies::stickCounters() {
     ReleaseSRWLockShared(&lock);
     return out;
 }
+namespace {
+std::atomic<void (*)(const native_bodies::Damage&)> damageWatcher{};
+}
+void native_bodies::watchDamage(void (*watcher)(const Damage&)) {
+    damageWatcher = watcher;
+}
 uint64_t native_bodies::damage(const Damage& d) {
+    if (const auto watcher = damageWatcher.load())
+        watcher(d);
     if (!enabled || !d.victim || !finite(d.point) || !finite(d.direction) || !std::isfinite(d.amount) ||
         d.amount < 0 || d.knockback > 9)
         return 0;
