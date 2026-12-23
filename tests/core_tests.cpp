@@ -15419,6 +15419,24 @@ int main() {
         check(reached({0,1,0},{0,0,-1},9,-1,m,4,hit,3)==3&&hit[0]==1,"not all round");check(reached({0,1,0},{0,0,-1},2,.85f,m,4,hit,4)==0,"too far");
         check(length(jagged({0,0,0},{0,0,-4},0,3))<1e-4f&&length(jagged({0,0,0},{0,0,-4},1,3)-Vec3{0,0,-4})<1e-3f&&length(jagged({0,0,0},{0,0,-4},.5f,3)-jagged({0,0,0},{0,0,-4},.5f,4))>1e-3f,"the bolt");
     });
+    test("the takeover: X and Y once a press, the one the arm is at, his walk, in and out, and back when he is gone", [] {
+        using namespace ride;const float dt=1.f/90;
+        Keys k;int n=0;for(int i=0;i<90;++i)n+=k.update(dt,true,true,false);check(n==1&&k.taken(),"not one press");k.update(dt,true,false,false);check(k.taken(),"let go of too soon");k.update(dt,false,false,false);check(!k.taken(),"never let go");
+        n=0;for(int i=0;i<90;++i)n+=k.update(dt,true,true,true);check(n==0,"the suit's four are not these two");for(int i=0;i<90;++i)n+=k.update(dt,true,false,false);check(n==0,"X alone");
+        check(inLine({0,1.5f,0},{0,0,-1},{0,1.2f,-10})>0&&inLine({0,1.5f,0},{0,0,-1},{6,1.2f,-10})<0&&inLine({0,1.5f,0},{0,0,-1},{0,1.2f,10})<0&&inLine({0,1.5f,0},{0,0,-1},{0,1.2f,-40})<0&&inLine({0,1.5f,0},{0,0,-1},{.4f,1.2f,-1.5f})>0,"whom it is at");
+        check(length(stride({0,-.5f,-1},0,0))==0&&std::abs(length(stride({0,-.5f,-1},0,1))-run)<.01f&&stride({0,0,-1},0,1).z<0&&stride({0,0,-1},1,0).x>0&&length(stride({0,0,-1},0,.6f))<walk&&length(stride({0,1,0},0,1))==0,"his walk");
+        Rider r;Seen s;r.take(7);check(r.in()&&!r.ready(),"at once in his eyes");for(int i=0;i<20;++i)check(!r.update(dt,s,true,false),"given up too soon");s.who=7;check(!r.update(dt,s,true,false)&&r.ready(),"not in him");
+        s.who=0;int back=0;for(int i=0;i<40;++i)back+=r.update(dt,s,true,false);check(back==1&&!r.in(),"not back when he is gone");r.take(7);check(r.update(dt,s,true,true)&&!r.in(),"X and Y do not lead back");r.take(7);for(int i=0;i<90;++i)r.update(dt,s,true,false);check(!r.in(),"one who never was there");
+        // His body turned to the way he looks, his arm at the hand, his head gone and no more.
+        const Man man;limbs::Place place;place.at={5,0,2};auto p=man.rest;float angle{};const Vec3 look=normalized(Vec3{.6f,0,-.8f});const auto turnedPlace=limbs::turned(place,look,angle);
+        limbs::Hold h{1};h.stiff=1;h.ridden=1;h.facing=look;h.limb[0]=limbs::leftArm;const Vec3 hand=turnedPlace.toWorld({.3f,1.3f,.35f});h.at[0]=hand;limbs::State st;
+        for(int i=0;i<60;++i){p=man.rest;limbs::pose(p.data(),man.rig,&h,turnedPlace,dt,st);limbs::ride(p.data(),man.rig,angle);}
+        check(length(place.toWorld(guard_pose::at(p.data(),man.rig.joints.limb[limbs::leftArm-1].end))-hand)<.03f,"his hand is not the player's");
+        const auto hd=man.rig.joints.head;check(std::hypot(p[hd*16],p[hd*16+1],p[hd*16+2])<.01f,"his head is before the eyes");
+        const auto pv=man.rig.joints.pelvis;const Vec3 front=place.x*p[pv*16+8]+place.y*p[pv*16+9]+place.z*p[pv*16+10],wasFront{man.rest[pv*16+8],man.rest[pv*16+9],man.rest[pv*16+10]};
+        check(length(front-(turnedPlace.x*wasFront.x+turnedPlace.y*wasFront.y+turnedPlace.z*wasFront.z))<.02f&&std::abs(length(turnedPlace.z)-1)<1e-4f&&length(turnedPlace.z-look)<1e-3f,"he does not face that way");
+        p=man.rest;limbs::ride(p.data(),man.rig,0,false);check(length(guard_pose::at(p.data(),hd)-guard_pose::at(man.rest.data(),hd))<1e-4f&&std::abs(p[hd*16]-man.rest[hd*16])<1e-4f,"he who runs lost his head");
+    });
     test("company in the penthouse: one to five by chance, doing things by chance, together too; none who is out with the player", [] {
         using namespace guests;
         // The apartment with no walls but one: a floor everywhere, at the height of each place.

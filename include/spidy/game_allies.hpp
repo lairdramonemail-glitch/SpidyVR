@@ -2,6 +2,7 @@
 #include "foes.hpp"
 #include "math.hpp"
 #include "powers.hpp"
+#include "ride.hpp"
 #include <cstdint>
 #include <vector>
 
@@ -58,6 +59,9 @@ Bout bout();
 // another would see it; and the press that does it. Any thread.
 uint64_t prey(Vec3& at, bool& watched);
 void pullUp();
+// The black suit's takeover (ride.hpp): what the player wants of it now, and how
+// it stands. Each headset frame.
+ride::Seen ridden(const ride::Wish& wish);
 // Miles and the symbiote (powers.hpp): who he is and what the wheel has chosen,
 // and what of it is to be seen. Any thread.
 void powers(spidy::powers::Form form, spidy::powers::Power power);

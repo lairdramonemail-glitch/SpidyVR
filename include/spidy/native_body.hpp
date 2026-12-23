@@ -256,6 +256,9 @@ void renderFrame();
 // The body turned the hero's joints in the last moments, its head shrunk:
 // the eyes may draw the hero. Otherwise they hide it, as before the body.
 bool drawn();
+// The player is not in the hero now (ride.hpp): he is drawn as the game has him.
+// Again each frame, any thread.
+void showHero();
 Status status();
 // Internal VR-worker feedback; no exported packet or protocol layout changes.
 float crawlOutwardWeight();

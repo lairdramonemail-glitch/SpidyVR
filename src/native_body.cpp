@@ -816,7 +816,14 @@ void limbPoseJob(float* out, uintptr_t rigAt) {
             const float dt = static_cast<float>(std::clamp(now - slot.posed, 0., .05));
             slot.posed = now;
             const bool held = now - slot.held < limbLease;
-            poseLimbs(out, rig.get(), held ? &slot.hold : nullptr, limbs::Place::of(m), dt, slot.state);
+            auto place = limbs::Place::of(m);
+            float angle{};
+            const bool ridden = held && slot.hold.ridden && place.ok() && finite(slot.hold.facing) && rig->body.ready;
+            if (ridden)
+                place = limbs::turned(place, slot.hold.facing, angle);
+            poseLimbs(out, rig.get(), held ? &slot.hold : nullptr, place, dt, slot.state);
+            if (ridden)
+                limbs::ride(out, *rig, angle, slot.hold.ridden == 1);
         }
         ReleaseSRWLockExclusive(&limbLock);
         return;
@@ -1124,7 +1131,15 @@ void native_body::renderFrame() {
         }
     });
 }
+namespace {
+std::atomic<uint64_t> heroShownAt{};
+}
+void native_body::showHero() {
+    heroShownAt = GetTickCount64();
+}
 bool native_body::drawn() {
+    if (GetTickCount64() - heroShownAt.load(std::memory_order_relaxed) < 250)
+        return true; // the player is in another's body, and he stands there, head and all
     // The hero's joints are rewritten every frame; a pose that stopped
     // coming through the body (another writer, a paused job, a rig it cannot
     // use) shows the head.

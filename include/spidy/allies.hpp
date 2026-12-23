@@ -1,5 +1,6 @@
 #pragma once
 #include "home_guests.hpp"
+#include "ride.hpp"
 #include "powers.hpp"
 #include "swing.hpp"
 #include <algorithm>
@@ -157,6 +158,10 @@ struct Exchange {
     guests::Ask asks[guests::askMost]{};
     guests::Reply replies[guests::askMost]{};
     std::uint32_t askCount{}, askNumber{}, replyNumber{};
+    // The black suit's takeover (ride.hpp): in, whom he points at and what the
+    // body he is in does; out, whom he could take, and how that one is.
+    ride::Wish ride{};
+    ride::Seen ridden{};
 };
 struct Enemy {
     std::uint64_t id{};

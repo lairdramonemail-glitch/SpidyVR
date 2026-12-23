@@ -1276,6 +1276,17 @@ DWORD WINAPI run(void*) {
         float darkFlash{};
         takeover::Takeover suitTakeover; // takeover.hpp
         powers::FistSlam fistSlam;
+        // The black suit's takeover (ride.hpp): the one the player is in, a rig of
+        // its own for him, and the controllers kept from Spider-Man meanwhile.
+        ride::Rider rider;
+        ride::Keys rideKeys;
+        ride::Seen rideNow;
+        GameTrackingRig hisRig;
+        GameMotionFrame hisMotion;
+        XrFrame rideFrame, rideHeld;
+        Vec3 rideLook{0, 0, -1}, rideWalk{};
+        uint32_t rideHurt{};
+        float rideCue{};
         bool chargedWas[2]{};
         bool knockKey{}, knockAsk{}, preyBefore{};
         float knockDrop{};
@@ -2074,6 +2085,96 @@ DWORD WINAPI run(void*) {
                         ++SpidyXrData.toggles;
                         SpidyXrData.flatScreen = flatScreen;
                         InterlockedIncrement64(&SpidyXrData.sequence);
+                    }
+                    // X and Y together, an arm out at an enemy, in the black suit: into
+                    // him; and again, or when he is done for: back (ride.hpp).
+                    {
+                        const bool can = !flatScreen && !wasScreen && !calibrationInput && spiderMan && player.record;
+                        const bool plays = can && motion.active;
+                        const auto both = [&](float strength, float seconds) {
+                            runtime.haptic(0, strength, seconds);
+                            runtime.haptic(1, strength, seconds);
+                        };
+                        const bool black = game_extras::form() == powers::Form::symbiote && !suitTakeover.view().on;
+                        const bool pressed = rideKeys.update(frame.seconds, can && (frame.buttons & buttonX), can && (frame.buttons & buttonY),
+                                                             frame.jump || (frame.buttons & (buttonA | buttonB)));
+                        ride::Wish wish;
+                        wish.who = rider.who();
+                        if (rider.in()) {
+                            wish.go = rideWalk;
+                            wish.facing = rideLook;
+                            for (unsigned i = 0; i < 2; ++i) {
+                                wish.tracked[i] = rider.ready() && hisMotion.active && rideFrame.hands[i].valid &&
+                                                  validTrackedPose(hisMotion.grips[i]);
+                                wish.hand[i] = hisMotion.grips[i].position;
+                            }
+                        } else if (black && plays && !grabPhases[0] && !grabPhases[1] && !swingState.webs[0].attached &&
+                                   !swingState.webs[1].attached) {
+                            // The arm that is out the furthest.
+                            float most = ride::armOut;
+                            for (unsigned i = 0; i < 2; ++i) {
+                                if (!frame.hands[i].valid || !motion.swing.hands[i].tracked)
+                                    continue;
+                                const Vec3 arm = frame.hands[i].grip.position - frame.head.position + Vec3{0, .2f, 0};
+                                if (length(arm) > most) {
+                                    most = length(arm);
+                                    wish.aims = 1;
+                                    wish.aim = motion.swing.hands[i].aim.position;
+                                    wish.way = motion.swing.hands[i].aim.orientation.rotate({0, 0, -1});
+                                }
+                            }
+                        }
+                        rideNow = game_allies::ridden(wish);
+                        if (rider.in()) {
+                            if (rideNow.hurt != rideHurt) {
+                                rideHurt = rideNow.hurt;
+                                both(1.f, .18f);
+                            }
+                            if (rider.update(frame.seconds, rideNow, can && black, pressed)) {
+                                darkFlash = 1;
+                                both(.8f, .3f);
+                                // Out of a dying body: Spider-Man dodges as he wakes, with the
+                                // game's own sound for it (the player's cue).
+                                rideCue = pressed ? 0.f : .12f;
+                                message(3, 0, pressed ? "Takeover: back in Spider-Man" : "Takeover: he is done for, back in Spider-Man");
+                            }
+                        } else if (pressed && black && plays) {
+                            if (rideNow.target) {
+                                rider.take(rideNow.target);
+                                rideHeld = frame;
+                                hisRig.reset();
+                                hisMotion = {};
+                                rideWalk = {};
+                                rideHurt = 0;
+                                const Vec3 look = motion.headPose.orientation.rotate({0, 0, -1});
+                                rideLook = std::hypot(look.x, look.z) > .1f ? normalized(Vec3{look.x, 0, look.z}) : Vec3{0, 0, -1};
+                                darkFlash = 1;
+                                both(1.f, .4f);
+                                message(3, 0, "Takeover: you are him (X and Y: back)");
+                            } else if (wish.aims) {
+                                both(.2f, .15f);
+                                message(3, 0, "Takeover: point an arm at an enemy");
+                            }
+                        }
+                        if (rideKeys.taken() && (black || rider.in()))
+                            frame.buttons &= ~static_cast<uint32_t>(buttonX | buttonY);
+                        // His hands and buttons are the other one's: Spider-Man gets
+                        // none, and stands. The menu button stays the menu's.
+                        if (rideCue > 0 && can) {
+                            rideCue -= frame.seconds;
+                            frame.buttons |= buttonB;
+                        }
+                        rideFrame = frame;
+                        if (rider.in() && can) {
+                            for (auto& hand : frame.hands)
+                                hand = {};
+                            frame.jump = false;
+                            frame.buttons &= buttonMenu;
+                            frame.head = rideHeld.head;
+                            for (unsigned i = 0; i < 2; ++i)
+                                frame.eyes[i].pose = rideHeld.eyes[i].pose;
+                            frame.gazeValid = false;
+                        }
                     }
                     // A, B, X and Y held together: the black suit, on or off (powers.hpp).
                     {
@@ -6347,6 +6448,10 @@ DWORD WINAPI run(void*) {
                         }
                         native_body::fingers(liveHands);
                         native_body::crouching(lowNow && !motion.ventCrawl);
+                        if (rider.in()) {
+                            pose.flags = 0;
+                            native_body::showHero();
+                        }
                         native_body::submit(pose);
                         // The black suit's tendrils, the mod's own (tendril_rig.hpp):
                         // all twelve of them round him as the suit comes and goes,
@@ -6383,12 +6488,39 @@ DWORD WINAPI run(void*) {
                     }
                     // Keep publishing tracking while the engine renders earlier
                     // commands. The presentation loop no longer waits for this pose.
+                    // In another's body: the eyes are his, on a rig of his own.
+                    const GameMotionFrame spidersMotion = motion;
+                    const bool riding = rider.ready() && motion.active && !flatScreen && finite(rideNow.feet) && rideNow.who;
+                    if (rider.in()) {
+                        frame.head = rideFrame.head;
+                        frame.eyes = rideFrame.eyes;
+                    }
+                    if (riding) {
+                        hisRig.snapTurn(static_cast<float>(values.snapTurn) * 3.14159265f / 180);
+                        hisRig.smoothTurn(static_cast<float>(values.smoothTurn) * 3.14159265f / 180);
+                        hisRig.flips(false);
+                        hisRig.controlledFlips(false);
+                        XrFrame his = rideFrame;
+                        his.jump = false;
+                        his.buttons = 0;
+                        // The stick walks him here, not by the rig.
+                        his.hands[0].stickX = his.hands[0].stickY = 0;
+                        hisMotion = hisRig.update(seated::raised(his, seatedRaise + floorRaise), rideNow.feet, rideLook, true);
+                        if (hisMotion.active) {
+                            const Vec3 look = hisMotion.headPose.orientation.rotate({0, 0, -1});
+                            if (std::hypot(look.x, look.z) > .25f)
+                                rideLook = normalized(Vec3{look.x, 0, look.z});
+                            rideWalk = rideFrame.hands[0].valid
+                                           ? ride::stride(rideLook, rideFrame.hands[0].stickX, rideFrame.hands[0].stickY) : Vec3{};
+                            motion = hisMotion;
+                        }
+                    }
                     native_eyes::Command eyes;
                     eyes.enabled = flatScreen ? 2 : 1;
                     eyes.serial = ++serial;
                     eyes.leaseMs = 250;
                     eyes.anchor = motion.anchor;
-                    eyes.anchored = 1;
+                    eyes.anchored = riding && hisMotion.active ? 0 : 1;
                     for (unsigned i = 0; i < 2; ++i) {
                         eyes.eyes[i].world = motion.eyes[i];
                         const auto& f = motion.fovs[i];
@@ -6547,6 +6679,7 @@ DWORD WINAPI run(void*) {
                         }
                     }
                     history.remember(saved);
+                    motion = spidersMotion;
                     const auto code = SpidySetEyes(&eyes);
                     if (code && code != 4003)
                         check(code, "Tracked eye command");

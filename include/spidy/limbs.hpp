@@ -388,6 +388,10 @@ struct Hold {
     // him: that arm (Limb, 0 none), and where.
     std::uint32_t fend{};
     Vec3 fendAt{};
+    // The player is in him (ride.hpp): the way he faces, and his head gone (1);
+    // or was a moment ago, and he runs (2): the way he faces alone.
+    std::uint32_t ridden{};
+    Vec3 facing{};
 };
 // The motion of one enemy's limbs, kept from pose to pose.
 struct State {
@@ -536,6 +540,36 @@ inline void sway(float* joints, const Rig& rig, const Place& place, const State&
                                   up * -1.f - frame.forward * .3f, w);
             }
     }
+}
+// His place turned so that his front looks along `facing`, and by how much.
+inline Place turned(const Place& place, Vec3 facing, float& angle) {
+    const Vec3 f = place.way(facing);
+    angle = std::hypot(f.x, f.z) > 1e-3f ? std::atan2(f.x, f.z) : 0.f;
+    const float c = std::cos(angle), s = std::sin(angle);
+    return {place.x * c - place.z * s, place.y, place.x * s + place.z * c, place.at};
+}
+// The joints that were posed in that turned place, back in his own; and his
+// head to nothing, where it was.
+inline void ride(float* joints, const Rig& rig, float angle, bool headless = true) {
+    const float c = std::cos(angle), s = std::sin(angle);
+    if (headless && rig.body.head >= 0) {
+        const Vec3 head = guard_pose::at(joints, rig.body.head);
+        for (const auto j : rig.body.belowHead) {
+            float* m = joints + static_cast<size_t>(j) * 16;
+            for (int k = 0; k < 12; ++k)
+                m[k] *= k % 4 == 3 ? 1.f : 1e-3f;
+            m[12] = head.x;
+            m[13] = head.y;
+            m[14] = head.z;
+        }
+    }
+    for (int j = 0; j < rig.body.joints; ++j)
+        for (int r = 0; r < 4; ++r) {
+            float* v = joints + static_cast<size_t>(j) * 16 + r * 4;
+            const float x = v[0], z = v[2];
+            v[0] = x * c + z * s;
+            v[2] = z * c - x * s;
+        }
 }
 // Poses him for `dt` more seconds. False, and the joints as they were, when
 // there is nothing to do or it came out no number.

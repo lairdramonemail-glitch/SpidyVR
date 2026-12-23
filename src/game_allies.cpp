@@ -1893,6 +1893,114 @@ void stepGuests(const allies::Exchange& e, uint64_t now) {
             at<void(__fastcall*)(uintptr_t, const float*, uintptr_t)>(setMatrixRva)(instance, held, instance + 0x70);
     }
 }
+// Every fight there is turned on one actor: on the body the player is in, and on
+// Spider-Man again after (ride.hpp). The managers as the game itself goes
+// through them (498210), and its own order to each (499260, 4993c0).
+constexpr uintptr_t listRva = 0x191da70, firstRva = 0x167a8a0, nextRva = 0x167a630, endRva = 0x167a370, partAtRva = 0x16798f0;
+constexpr Check turnChecks[] = {
+    {listRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x6c, 0x24, 0x20, 0x56, 0x57, 0x41, 0x56, 0x48, 0x83}},
+    {firstRva, {0x40, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xfa, 0x48, 0x8b, 0xd1, 0x48, 0x89, 0x0f, 0x4c}},
+    {nextRva, {0x40, 0x57, 0x48, 0x83, 0xec, 0x20, 0x4c, 0x8b, 0x09, 0x48, 0x8b, 0xf9, 0x4d, 0x85, 0xc9, 0x0f}},
+    {endRva, {0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xd9, 0x48, 0x8b, 0x09, 0x48, 0x85, 0xc9, 0x74}},
+    {partAtRva, {0x8b, 0x11, 0x8b, 0xca, 0xc1, 0xe9, 0x14, 0x85, 0xc9, 0x74, 0x24, 0x81, 0xe2, 0xff, 0xff, 0x0f}},
+};
+unsigned turnFights(uintptr_t on) {
+    static int known{};
+    if (!known)
+        known = std::all_of(std::begin(turnChecks), std::end(turnChecks), same) && same(fightChecks[5]) && same(fightChecks[6]) &&
+                        fightChecks[5].rva == targetsRva && fightChecks[6].rva == againstRva
+                    ? 1 : -1;
+    if (known < 0 || !on)
+        return 0;
+    const uint32_t whom = handleOf(on);
+    alignas(16) unsigned char list[0x40]{}, cursor[0x40]{};
+    const auto type = base + managerType;
+    at<void(__fastcall*)(uintptr_t, void*, uintptr_t, uintptr_t, uintptr_t)>(listRva)(base + actorSystem, list, type, 0, 0);
+    at<void(__fastcall*)(void*, void*, uintptr_t)>(firstRva)(list, cursor, type);
+    uintptr_t managers[24]{};
+    unsigned n{};
+    for (unsigned guard = 0; guard < 256; ++guard) {
+        const auto in = value<uintptr_t>(reinterpret_cast<uintptr_t>(cursor));
+        if (!in || value<uint32_t>(reinterpret_cast<uintptr_t>(cursor) + 0x14) >= value<uint32_t>(in + 8))
+            break;
+        const auto manager = at<uintptr_t(__fastcall*)(void*)>(partAtRva)(cursor + 0x10);
+        if (manager && n < std::size(managers))
+            managers[n++] = manager;
+        at<void(__fastcall*)(void*)>(nextRva)(cursor);
+    }
+    at<void(__fastcall*)(void*)>(endRva)(list);
+    unsigned turned{};
+    for (unsigned i = 0; i < n; ++i) {
+        if (value<uint32_t>(managers[i] + 0x744) == whom)
+            continue;
+        at<void(__fastcall*)(uintptr_t, const uint32_t*, int, int)>(targetsRva)(managers[i], &whom, 1, 1);
+        at<void(__fastcall*)(uintptr_t, uint32_t)>(againstRva)(managers[i], whom);
+        ++turned;
+    }
+    return turned;
+}
+// The one who was the player's body runs for it: the thugs' own flight.
+void stepFlight(uint64_t who, uint64_t now) {
+    static uint64_t was{}, playedMs{};
+    __try {
+        if (!who) {
+            was = 0;
+            return;
+        }
+        if (who == was && now - playedMs < 2500)
+            return;
+        const auto anim = animOf(static_cast<uintptr_t>(who));
+        if (!anim)
+            return;
+        const bool first = who != was;
+        was = who;
+        playedMs = now;
+        choose(anim, "kSpeed", "kSpeedRun");
+        for (const char* name : {"Aggro_Flee", "Flee", "Move"}) {
+            uint32_t made{};
+            at<void*(__fastcall*)(uintptr_t, uint32_t*, uint32_t, uint32_t, float, void*)>(playRva)(anim, &made, nameHash(name), 0,
+                                                                                                   .2f, nullptr);
+            const bool played = made && !(made & 0x80000000u);
+            if (first) {
+                char line[96];
+                std::snprintf(line, sizeof(line), "takeover: his flight, %s %s", name, played ? "plays" : "is not his");
+                game_fp::note(line);
+            }
+            if (played)
+                break;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        was = who;
+        playedMs = now + 600000;
+    }
+}
+uintptr_t turnedOn{};
+uint64_t turnedMs{};
+int turnFaults{};
+void stepTurn(uint64_t who, uint64_t now) {
+    __try {
+        if (turnFaults > 1 || (!who && !turnedOn) || (who == turnedOn && now - turnedMs < 1000))
+            return;
+        turnedMs = now;
+        const auto on = who ? static_cast<uintptr_t>(who) : heroNow;
+        const auto n = turnFights(on);
+        if (n || who != turnedOn) {
+            char line[96];
+            std::snprintf(line, sizeof(line), "takeover: %u fights turned on %s", n, who ? "the body he is in" : "Spider-Man again");
+            game_fp::note(line);
+        }
+        turnedOn = static_cast<uintptr_t>(who);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ++turnFaults;
+        turnedOn = 0;
+        game_fp::note("takeover: the game refused to turn the fights");
+    }
+}
+SRWLOCK rideLock = SRWLOCK_INIT;
+ride::Wish rideWish;
+ride::Seen rideSeen;
+uint32_t rideStep{};
+LARGE_INTEGER rideAt{};
 bool step(bool inGame, bool street) {
     __try {
         const auto now = GetTickCount64();
@@ -1900,6 +2008,7 @@ bool step(bool inGame, bool street) {
             // A loading screen: what was there goes with its level.
             forgetSides();
             forgetGuests();
+            turnedOn = 0;
             laid.clear();
             for (unsigned i = 0; i < tendril_rig::most; ++i) {
                 tendrilHandle[i] = 0;
@@ -1963,6 +2072,9 @@ bool step(bool inGame, bool street) {
             if (!waiting && ((training >> i) & 1u) && !trainees[i].handle)
                 e.ring = 2.6f;
         askForGuests(e);
+        AcquireSRWLockShared(&rideLock);
+        e.ride = rideWish;
+        ReleaseSRWLockShared(&rideLock);
         const auto minds = exchange.load();
         if (!minds || minds(&e) != 0)
             return true;
@@ -1976,6 +2088,15 @@ bool step(bool inGame, bool street) {
         stepBlast(e, now);
         stepTendrils(now);
         stepGuests(e, now);
+        AcquireSRWLockExclusive(&rideLock);
+        rideSeen = e.ridden;
+        if (e.step != rideStep) {
+            rideStep = e.step;
+            QueryPerformanceCounter(&rideAt);
+        }
+        ReleaseSRWLockExclusive(&rideLock);
+        stepTurn(e.ridden.who, now);
+        stepFlight(e.ridden.flees, now);
         preyNow = e.prey;
         preyWatched = e.watched != 0;
         AcquireSRWLockExclusive(&boutLock);
@@ -2286,6 +2407,21 @@ game_allies::Seen game_allies::powersSeen() {
     AcquireSRWLockShared(&boutLock);
     const auto out = seenNow;
     ReleaseSRWLockShared(&boutLock);
+    return out;
+}
+ride::Seen game_allies::ridden(const ride::Wish& wish) {
+    LARGE_INTEGER now{}, each{};
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&each);
+    AcquireSRWLockExclusive(&rideLock);
+    rideWish = wish;
+    auto out = rideSeen;
+    // Where he is by now.
+    const float age = rideAt.QuadPart ? static_cast<float>(now.QuadPart - rideAt.QuadPart) / each.QuadPart : 1.f;
+    ReleaseSRWLockExclusive(&rideLock);
+    if (!ready || !exchange.load() || age > .5f)
+        return {};
+    out.feet += out.velocity * std::clamp(age, 0.f, .04f);
     return out;
 }
 void game_allies::tendrils(unsigned count) {

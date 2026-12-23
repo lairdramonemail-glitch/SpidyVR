@@ -2214,6 +2214,7 @@ void stepAllies(float dt, const WorldQueries& world) {
     std::copy(std::begin(allyData.asks), std::end(allyData.asks), std::begin(asks));
     const auto askCount = allyData.askCount, askNumber = allyData.askNumber;
     const bool answered = askNumber == allyData.replyNumber;
+    const auto inside = allyData.ride.who; // the player: no enemy of theirs
     ReleaseSRWLockShared(&allyLock);
     // What the company at home would know of the place (home_guests.hpp).
     if (askCount && !answered) {
@@ -2239,7 +2240,7 @@ void stepAllies(float dt, const WorldQueries& world) {
     for (const auto& c : candidates) {
         Vec3 at{};
         // The one he trains against is his alone.
-        if (!isRival(c.record) && game_targets::enemy(c) && game_targets::live(base, c) &&
+        if (!isRival(c.record) && c.record != inside && game_targets::enemy(c) && game_targets::live(base, c) &&
             game_targets::fighting(base, c) && game_targets::up(base, c) && game_targets::position(c, at)) {
             float left = -1, most = 0;
             if (!game_targets::health(c, left))
@@ -2595,6 +2596,188 @@ void stepOverhead(float dt, const WorldQueries& world) {
     ReleaseSRWLockExclusive(&allyLock);
 }
 } // namespace
+// The one the player is in (ride.hpp): kept from doing anything of his own, on
+// his mover where the stick sends him, his arms the player's.
+Tracked ridden;
+limbs::Hold riddenHold;
+float riddenMost{}, riddenLeft{};
+uint32_t riddenHurt{};
+bool beside{}; // somebody is at him, a moment already
+void stepRide(float dt, const WorldQueries& world) {
+    AcquireSRWLockShared(&allyLock);
+    const auto wish = allyData.ride;
+    ReleaseSRWLockShared(&allyLock);
+    ride::Seen seen;
+    riddenHold = {};
+    const auto fit = [](const Candidate& c) {
+        return game_targets::enemy(c) && !(c.traits & (game_targets::boss | game_targets::hover | game_targets::vehicle)) &&
+               c.machine && !isRival(c.record) && game_targets::live(base, c) && game_targets::botMover(base, c);
+    };
+    if (wish.aims && !wish.who && finite(wish.aim) && finite(wish.way)) {
+        float best = 0;
+        for (const auto& c : candidates) {
+            Vec3 feet{};
+            if (!fit(c) || !game_targets::fighting(base, c) || !game_targets::up(base, c) || !game_targets::position(c, feet) ||
+                ties.tied(c.record))
+                continue;
+            const Vec3 chest = feet + Vec3{0, c.size.height(1.2f), 0}, to = chest - wish.aim;
+            const float good = ride::inLine(wish.aim, wish.way, chest), far_ = length(to);
+            if (good > best && !world.cityRaycast(wish.aim, to / far_, std::max(.1f, far_ - .6f))) {
+                best = good;
+                seen.target = c.record;
+            }
+        }
+    }
+    const Candidate* his{};
+    for (const auto& c : candidates)
+        if (wish.who && c.record == wish.who && fit(c))
+            his = &c;
+    Vec3 feet{};
+    static Tracked runner;
+    static float fleeing{};
+    if (!wish.who && ridden.who.record) {
+        // The player is out of him, and he lives: off he runs.
+        runner = ridden;
+        fleeing = ride::fleeSeconds;
+        ridden = {};
+        stagger(runner);
+        note("takeover: out of him, and he runs");
+    }
+    if (fleeing > 0) {
+        fleeing -= dt;
+        const Candidate* him{};
+        for (const auto& c : candidates)
+            if (c.record == runner.who.record && fit(c) && c.record != wish.who)
+                him = &c;
+        Vec3 at{};
+        const bool runs = him && game_targets::position(*him, at) && game_targets::up(base, *him) && !ties.tied(him->record);
+        bool held{};
+        for (const auto& g : core.grabs())
+            held = held || (g.phase != GrabPhase::None && g.target == runner.who.record);
+        Vec3 off = at - heroBody.position;
+        off.y = 0;
+        if (!runs || held || length(off) > ride::fleeFar || fleeing <= 0) {
+            if (runner.steering)
+                steer(runner, false, {});
+            runner = {};
+            fleeing = 0;
+        } else {
+            runner.position = at + Vec3{0, shape(*him).lift, 0};
+            Vec3 way = length(off) > .1f ? normalized(off) : Vec3{0, 0, 1};
+            // Along a wall rather than at it.
+            if (const auto wall = safeRay(world, runner.position, way, 2.5f); wall && wall->fixed && std::abs(wall->normal.y) < .5f) {
+                const Vec3 n = normalized(Vec3{wall->normal.x, 0, wall->normal.z}), along{n.z, 0, -n.x};
+                way = along * (dot(along, length(runner.velocity) > .5f ? runner.velocity : way) < 0 ? -1.f : 1.f);
+            }
+            runner.velocity += (way * ride::fleeSpeed - runner.velocity) * (1 - std::exp(-5 * dt));
+            Vec3 v = runner.velocity;
+            v.y = 0;
+            runner.grounded = guard(runner, v, dt, world);
+            steer(runner, true, v);
+            runner.steering = true;
+            riddenHold.record = runner.who.record;
+            riddenHold.ridden = 2;
+            riddenHold.facing = length(runner.velocity) > .3f ? normalized(runner.velocity) : way;
+            seen.flees = runner.who.record;
+        }
+    }
+    if (!his || !game_targets::position(*his, feet)) {
+        if (ridden.steering)
+            steer(ridden, false, {});
+        ridden = {};
+    } else {
+        riddenHold = {}; // one of them at a time
+        seen.flees = 0;
+        float left{};
+        const bool known = game_targets::health(*his, left);
+        if (ridden.who.record != wish.who) {
+            ridden = Tracked{*his};
+            read(his->record, &ridden.actor, sizeof(ridden.actor));
+            ridden.mover = game_targets::botMover(base, *his);
+            riddenMost = riddenLeft = known ? left : 0;
+            riddenHurt = 0;
+            ridden.velocity = {};
+            note("takeover: the player is in him");
+        }
+        ridden.who = *his;
+        // Knocked over he does what the game has him do; up again he is the player's.
+        const bool up = game_targets::up(base, *his);
+        const auto s = shape(*his);
+        ridden.position = feet + Vec3{0, s.lift, 0};
+        ridden.seen = true;
+        if (known) {
+            riddenHurt += left < riddenLeft - .5f;
+            riddenLeft = left;
+        }
+        if (up) {
+            if ((ridden.handStill += dt) >= stillEvery) {
+                ridden.handStill = 0;
+                stagger(ridden);
+            }
+            const Vec3 want = finite(wish.go) ? limited(Vec3{wish.go.x, 0, wish.go.z}, ride::run) : Vec3{};
+            ridden.velocity += (want - ridden.velocity) * (1 - std::exp(-12 * dt));
+            Vec3 v = ridden.velocity;
+            v.y = 0;
+            ridden.grounded = guard(ridden, v, dt, world);
+            steer(ridden, true, v);
+            ridden.steering = true;
+            seen.velocity = v;
+        } else if (ridden.steering) {
+            steer(ridden, false, {});
+            ridden.steering = false;
+        }
+        // Those beside him land their blows on him, whatever the game makes of a
+        // blow among its own (the player: "enemies attack you in this body, you
+        // can die in it, no regeneration"). In the hero's name, so that it counts.
+        static float hitWait{};
+        hitWait -= dt;
+        if (up && hitWait <= 0 && hero && riddenMost > 0) {
+            const Candidate* near_{};
+            float best = 2.1f;
+            for (const auto& c : candidates) {
+                Vec3 at{};
+                if (c.record == wish.who || !game_targets::enemy(c) || !game_targets::live(base, c) || !game_targets::up(base, c) ||
+                    !game_targets::fighting(base, c) || !game_targets::position(c, at) || length(at - feet) > best)
+                    continue;
+                best = length(at - feet);
+                near_ = &c;
+            }
+            hitWait = near_ ? 1.9f : .25f;
+            Vec3 from{};
+            if (near_ && beside && game_targets::position(*near_, from)) {
+                native_bodies::Damage d;
+                d.victim = wish.who;
+                d.damager = hero;
+                d.point = feet + Vec3{0, his->size.height(1.2f), 0};
+                const Vec3 way = feet - from;
+                d.direction = length(way) > .1f ? normalized(way) : Vec3{0, 0, 1};
+                d.normal = d.direction * -1.f;
+                d.amount = riddenMost * .09f;
+                d.type = 1;
+                d.knockback = 1;
+                d.knockbackAmount = 1;
+                native_bodies::damage(d);
+            }
+            beside = near_ != nullptr;
+        }
+        riddenHold.record = wish.who;
+        riddenHold.stiff = up;
+        riddenHold.ridden = 1;
+        riddenHold.facing = wish.facing;
+        for (unsigned i = 0; i < 2 && up; ++i)
+            if (wish.tracked[i] && finite(wish.hand[i])) {
+                riddenHold.limb[i] = i ? limbs::rightArm : limbs::leftArm;
+                riddenHold.at[i] = wish.hand[i];
+            }
+        seen.who = wish.who;
+        seen.feet = feet;
+        seen.health = riddenMost > 0 && known ? std::clamp(left / riddenMost, 0.f, 1.f) : 1.f;
+        seen.hurt = riddenHurt;
+    }
+    AcquireSRWLockExclusive(&allyLock);
+    allyData.ridden = seen;
+    ReleaseSRWLockExclusive(&allyLock);
+}
 // Miles's lightning and the symbiote (powers.hpp).
 namespace {
 powers::Source source;
@@ -2936,6 +3119,7 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyAllies(void* inout) {
     allyData.delay = e->delay;
     allyData.pulls = e->pulls;
     slamsAsked = e->slams;
+    allyData.ride = e->ride;
     std::copy(std::begin(e->asks), std::end(e->asks), std::begin(allyData.asks));
     allyData.askCount = std::min<uint32_t>(e->askCount, guests::askMost);
     allyData.askNumber = e->askNumber;
@@ -2952,6 +3136,7 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
     hero = player;
     observe(dt);
     stepAllies(dt, world);
+    stepRide(dt, world);
     stepRivals(dt, world);
     stepOverhead(dt, world);
     watchNeighbours(dt);
@@ -3241,6 +3426,8 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
     if (limbCalls.hold) {
         limbs::Hold holds[limbs::most]{};
         uint32_t n{};
+        if (riddenHold.record)
+            holds[n++] = riddenHold;
         uint32_t shownUnsteady{};
         const auto balanceOf = [](const Unsteady& u, limbs::Hold& h) {
             h.lean = u.out.lean;
@@ -3251,7 +3438,8 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
             h.jolt = u.jolted;
         };
         for (auto& t : tracked) {
-            if (t.gone || (t.who.kind != Kind::bot && !t.carried) || n >= limbs::most || ties.tied(t.who.record))
+            if (t.gone || (t.who.kind != Kind::bot && !t.carried) || n >= limbs::most || ties.tied(t.who.record) ||
+                t.who.record == riddenHold.record)
                 continue;
             limbs::Hold h{t.who.record};
             bool mine{};
@@ -3286,7 +3474,7 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
                 holds[n++] = h;
         }
         for (size_t k = 0; k < unsteady.size() && n < limbs::most; ++k)
-            if ((unsteady[k].out.active || unsteady[k].jolted.any) && !((shownUnsteady >> k) & 1u)) {
+            if (unsteady[k].who.record != riddenHold.record && (unsteady[k].out.active || unsteady[k].jolted.any) && !((shownUnsteady >> k) & 1u)) {
                 limbs::Hold h{unsteady[k].who.record};
                 balanceOf(unsteady[k], h);
                 holds[n++] = h;
