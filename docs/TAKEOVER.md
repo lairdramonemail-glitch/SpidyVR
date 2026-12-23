@@ -12,6 +12,6 @@ Not built yet.
 
 Notes
 - Arms: as the mirror's (game_grab.cpp, "The mirror's arms": limbs::Hold). Walking: steer(). View: rig.update()'s feet.
-- Guns are actors of the game's own (actors/wpn_gun_pistol_master, actors/wpn_gun_assault_rifle ...). A shot can be a ray and native_bodies::damage; the bots' own firing (BotWeaponManager, BotStateFireWeapon) is not needed.
+- Guns are actors of the game's own (actors/wpn_gun_pistol_master, actors/wpn_gun_assault_rifle ...). The trigger fires it as the enemies already do (the player: "enemies can already shoot, so give me that option"): the body's own weapon (BotWeaponManager, BotStateFireWeapon), for its sound, flash and bullet, pointed where the hand points. Only if that cannot be aimed by hand: a ray and native_bodies::damage.
 - Solid: solid_hand.hpp, with the gun's length.
-- Open: his body's facing; every path by which the hands drive Spider-Man has to be shut meanwhile; the sound and flash of a shot.
+- Open: his body's facing; every path by which the hands drive Spider-Man has to be shut meanwhile; firing the bot's weapon on demand, along the hand.
