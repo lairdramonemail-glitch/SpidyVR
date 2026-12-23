@@ -630,9 +630,9 @@ bool PocketDraw::update(float seconds, bool play, const Pose& head, const Pose g
             const Miss miss = lostLong                   ? lost
                               : -y < above               ? high
                               : -y > pocketBelow         ? low
-                              : std::abs(x) < pocketSide ? central
-                              : std::abs(x) > pocketOut  ? wide
-                              : z > -behind              ? ahead
+                              : (left_ ? -x : std::abs(x)) < pocketSide ? central
+                              : std::abs(x) > pocketOut                ? wide
+                              : z > (left_ && i == 1 ? across : -behind) ? ahead
                                                          : misses;
             if (miss == misses) {
                 drawing_ = i;

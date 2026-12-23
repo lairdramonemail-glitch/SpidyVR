@@ -313,6 +313,13 @@ class PocketDraw {
     // hand's. True as the phone comes out: hand() says where.
     bool update(float seconds, bool play, const Pose& head, const Pose grips[2], const bool tracked[2],
                 const float squeezes[2]);
+    // Peter's web shooters (web_shooters.hpp): at his left side alone, behind
+    // the hip for the left hand as here, and for the right, which reaches
+    // across him, in front of it too.
+    void leftSide(bool on) {
+        left_ = on;
+    }
+    static constexpr float across = .28f;
     // SEATED on: the pocket is the seated one (pocketAboveSeated).
     void seated(bool on) {
         seated_ = on;
@@ -341,7 +348,7 @@ class PocketDraw {
     }
 
   private:
-    bool down_[2]{}, yawSet_{}, seated_{};
+    bool down_[2]{}, yawSet_{}, seated_{}, left_{};
     unsigned hands_{}, draws_{};
     int drawing_ = -1, drewWith_{};
     float time_{}, yaw_{}, lost_[2]{lostSeconds + 1, lostSeconds + 1};

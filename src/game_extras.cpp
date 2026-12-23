@@ -117,6 +117,12 @@ Ask asks[4]{};
 // The main thread's own.
 char suitBefore[64]{}; // the suit to go back to
 bool shirtGiven{}; // the shirt was the last outfit put on him here
+// Peter's web shooters (web_shooters.hpp): how many times the shirt was chosen
+// from the suits, here or in the game's own menu, and not by the mask.
+std::atomic<uint32_t> shirtsChosen{};
+std::atomic<bool> byMask{}, maskAllowed{true};
+bool maskGave{};
+uint64_t shirtMs{};
 struct Change {
     char path[pathSize]{};
     char name[64]{};
@@ -251,11 +257,12 @@ std::optional<bool> inShirt(uintptr_t system, uint64_t record) {
     const int n = fits(worn, config);
     return n > 0 && n % 100 == 0;
 }
+bool busyNow();
 // In the shirt people pass him by. The game forgets it with each new actor of
 // his, and a suit can be put on in its own menu: looked at once a second.
 void stepPeople() {
     static uint64_t nextMs{};
-    static bool nobody{}, told{}, seen{};
+    static bool nobody{}, told{}, seen{}, suited{};
     static uint64_t whose{};
     const auto record = hero.load(std::memory_order_relaxed);
     const auto now = GetTickCount64();
@@ -271,6 +278,11 @@ void stepPeople() {
     const auto shirt = inShirt(loadoutSystem(), record);
     seen = seen || shirt.value_or(false);
     const bool plain = seen && shirt ? *shirt : shirtGiven;
+    // Not given here: his choice in the game's menu, or a mission's, which has
+    // him keep them.
+    if (plain && !peterNow.load() && suited && !(shirtMs && now - shirtMs < 6000) && !busyNow())
+        shirtsChosen.fetch_add(1);
+    suited = suited || (shirt && !*shirt);
     peterNow = plain;
     // Nor do they come up to Miles, or to the black suit.
     const bool alone = plain || formIs.load() == static_cast<uint32_t>(powers::Form::miles) || blackOn.load();
@@ -582,6 +594,7 @@ void stepOutfit() {
         const auto system = loadoutSystem();
         const auto record = hero.load(std::memory_order_relaxed);
         const bool civilian = ask == 1;
+        maskGave = byMask.exchange(false);
         const char* now = system && record ? wearing(system, record) : nullptr;
         // Miles has a face of his own to show, if that mod is there.
         const bool miles = !blackOn.load() && (powers::milesSuit(now) || bareNow.load());
@@ -634,6 +647,12 @@ void stepOutfit() {
     if (worn) {
         outfitsOn.fetch_add(1);
         shirtGiven = !std::strcmp(change.name, civilianSuit);
+        if (shirtGiven) {
+            shirtMs = GetTickCount64();
+            if (!maskGave)
+                shirtsChosen.fetch_add(1);
+        }
+        maskGave = false;
     } else
         outfits = false; // not again this session
     std::snprintf(line, sizeof(line), "outfit: %s %s", change.name, worn ? "put on" : "failed; off for this session");
@@ -780,6 +799,9 @@ const Check warpChecks[] = {
     {missionStateRva, {0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x6c, 0x24, 0x18, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48}},
 };
 std::atomic<bool> warps{}, busyWithMission{};
+bool busyNow() {
+    return busyWithMission.load(std::memory_order_relaxed);
+}
 std::atomic<int> visitWanted{-1}, venueNow{-1}; // a venue asked for, the one he is in; -1 none
 std::atomic<uint8_t> useWanted{};
 std::atomic<uint8_t> visitDone{};
@@ -891,7 +913,14 @@ int autosave() {
         return -1;
     }
 }
-size_t suitTried = std::size(suits);
+// The closet: first Peter in his own clothes, then the suits, on from the one he
+// came in (the torn one is changed for the whole one first).
+constexpr size_t closetPeter = std::size(suits);
+const char* closetOf(size_t i) {
+    return i < std::size(suits) ? suits[i] : civilianSuit;
+}
+size_t suitTried = 0, closetFrom = 0;
+uint64_t closetMs{};
 void nextSuit() {
     const auto system = loadoutSystem();
     const auto record = hero.load(std::memory_order_relaxed);
@@ -899,26 +928,45 @@ void nextSuit() {
         return tell("NO SUITS NOW");
     if (change.on)
         return;
-    // On from what he wears, or from the last one asked for that never came.
-    size_t from = suitTried;
-    if (const char* now = wearing(system, record))
+    const auto now = GetTickCount64();
+    const bool fresh = !closetMs || now - closetMs > 60000;
+    closetMs = now;
+    const auto after = [&](size_t i) {
+        if (mend.torn() && i < std::size(suits) && !std::strcmp(suits[i], tornSuit))
+            for (size_t k = 0; k < std::size(suits); ++k)
+                if (!std::strcmp(suits[k], wholeSuit))
+                    return k;
+        return (i + 1) % std::size(suits);
+    };
+    if (fresh) {
+        const char* worn = wearing(system, record);
+        const bool shirt = worn && !std::strcmp(worn, civilianSuit);
+        const char* from = shirt || !worn ? suitBefore : worn;
+        closetFrom = 0;
         for (size_t i = 0; i < std::size(suits); ++i)
-            if (!std::strcmp(suits[i], now) && (suitTried >= std::size(suits) || !suitMissed))
-                from = i;
-    suitTried = from >= std::size(suits) ? 0 : (from + 1) % std::size(suits);
+            if (!std::strcmp(suits[i], from))
+                closetFrom = i;
+        if (worn && !shirt) { // what the mask puts on again
+            std::snprintf(suitBefore, sizeof(suitBefore), "%s", worn);
+            keepSuit(true);
+        }
+        suitTried = shirt ? after(closetFrom) : closetPeter;
+    } else {
+        suitTried = after(suitTried == closetPeter ? closetFrom : suitTried);
+    }
     suitMissed = false;
     change = {};
-    std::snprintf(change.name, sizeof(change.name), "%s", suits[suitTried]);
+    std::snprintf(change.name, sizeof(change.name), "%s", closetOf(suitTried));
     pathOf(change.name, change.path);
     change.id = idOf(change.path);
     change.since = GetTickCount64();
     change.on = preload(system, change.path);
     // "spiderman_iron_spider" as IRON SPIDER.
     char shown[48]{};
-    const char* name = suits[suitTried] + std::strlen("spiderman");
+    const char* name = closetOf(suitTried) + std::strlen("spiderman");
     while (*name == '_')
         ++name;
-    std::snprintf(shown, sizeof(shown), "%s", *name ? name : "SUIT");
+    std::snprintf(shown, sizeof(shown), "%s", suitTried == closetPeter ? "PETER" : *name ? name : "SUIT");
     for (char& c : shown)
         c = c == '_' ? ' ' : c >= 'a' && c <= 'z' ? static_cast<char>(c - 32) : c;
     tell(change.on ? shown : "NO SUITS NOW");
@@ -970,6 +1018,9 @@ void stepHome() {
     } else if (what == home_spots::Spot::mask) {
         const bool shirt = !peterNow.load(std::memory_order_relaxed) && !bareNow.load();
         const bool miles = formIs.load() == static_cast<uint32_t>(powers::Form::miles);
+        if (!shirt && peterNow.load() && !maskAllowed.load())
+            return tell("WEB SHOOTERS FIRST");
+        byMask = shirt;
         tell(outfits.load() && hero.load() ? (wanted = shirt ? 1u : 2u, !shirt ? "SPIDER-MAN" : miles ? "MILES" : "PETER")
                                            : "NOT NOW");
     } else {
@@ -1161,6 +1212,12 @@ void game_extras::unseen(bool on) {
 void game_extras::provoked() {
     provokedMs = GetTickCount64();
 }
+void game_extras::allowMask(bool on) {
+    maskAllowed = on;
+}
+uint32_t game_extras::shirtChoices() {
+    return shirtsChosen.load(std::memory_order_relaxed);
+}
 bool game_extras::peter() {
     return peterNow.load(std::memory_order_relaxed);
 }
@@ -1188,6 +1245,7 @@ bool game_extras::wear(uint64_t heroRecord, bool civilian) {
     if (!outfits || !heroRecord || blackOn.load())
         return false; // the black suit has no mask to take off
     hero = heroRecord;
+    byMask = civilian;
     wanted = civilian ? 1u : 2u;
     return true;
 }

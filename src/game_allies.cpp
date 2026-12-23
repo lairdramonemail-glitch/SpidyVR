@@ -2029,6 +2029,66 @@ void stepAlone(const allies::Exchange& e, uint64_t) {
     }
 }
 std::atomic<float> healthNow{-1.f};
+// Peter's web shooter as he draws it from his side (web_shooters.hpp).
+constexpr const char* shooterPath = "characters/hero/hero_spiderman/hero_spiderman_webshooter_nostrap_rig.actor";
+std::atomic<int> shooterHand{-1};
+uint32_t shooterHandle{};
+void stepShooter(uint64_t now) {
+    static uint64_t askedAt{};
+    static int faulty{};
+    __try {
+        const int hand = shooterHand.load(std::memory_order_relaxed);
+        if (hand < 0 || hand > 1 || !heroNow || faulty > 1) {
+            if (shooterHandle && actorOf(shooterHandle))
+                at<void(__fastcall*)(uint32_t)>(removeRva)(shooterHandle);
+            shooterHandle = 0;
+            return;
+        }
+        limbs::Joints joints;
+        uintptr_t data{};
+        const auto his = value<uintptr_t>(heroNow);
+        if (!his || !jointsOf(heroNow, joints, data))
+            return;
+        const int joint = joints.hold[hand] >= 0 ? joints.hold[hand] : joints.limb[hand].end;
+        float body[16]{};
+        for (int k = 0; k < 16; ++k)
+            body[k] = value<float>(his + static_cast<uintptr_t>(k) * 4);
+        const auto place = limbs::Place::of(body);
+        if (joint < 0 || !place.ok())
+            return;
+        const auto turned = [&](Vec3 v) { return place.x * v.x + place.y * v.y + place.z * v.z; };
+        const auto row = [&](unsigned r) { return value<Vec3>(data + static_cast<uintptr_t>(joint) * 64 + r * 16); };
+        const Vec3 x = normalized(turned(row(0))), y = normalized(turned(row(1))), z = normalized(turned(row(2))),
+                   where = place.toWorld(row(3));
+        if (!finite(x) || !finite(y) || !finite(z) || !finite(where) || length(where - place.at) > 3)
+            return;
+        alignas(16) float m[16]{x.x, x.y, x.z, 0, y.x, y.y, y.z, 0, z.x, z.y, z.z, 0, where.x, where.y, where.z, 1};
+        auto actor = actorOf(shooterHandle);
+        if (!actor) {
+            const auto asset = assetOf(shooterPath);
+            if (!asset) {
+                if (now - askedAt > 1000) {
+                    askedAt = now;
+                    ask(shooterPath);
+                }
+                return;
+            }
+            shooterHandle = create(asset, m);
+            actor = actorOf(shooterHandle);
+            game_fp::note(actor ? "peter: a web shooter in his hand" : "peter: the web shooter could not be made");
+            if (!actor) {
+                shooterHandle = 0;
+                ++faulty;
+                return;
+            }
+        }
+        if (const auto instance = value<uintptr_t>(actor))
+            at<void(__fastcall*)(uintptr_t, const float*, uintptr_t)>(setMatrixRva)(instance, m, instance + 0x70);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ++faulty;
+        shooterHandle = 0;
+    }
+}
 uintptr_t turnedOn{};
 uint64_t turnedMs{};
 int turnFaults{};
@@ -2144,6 +2204,7 @@ bool step(bool inGame, bool street) {
         stepBlast(e, now);
         stepTendrils(now);
         stepGuests(e, now);
+        stepShooter(now);
         AcquireSRWLockExclusive(&rideLock);
         rideSeen = e.ridden;
         if (e.step != rideStep) {
@@ -2388,6 +2449,9 @@ float game_allies::ledge() {
 }
 bool game_allies::here() {
     return ready && hereNow.load() != 0;
+}
+void game_allies::holdShooter(int hand) {
+    shooterHand = hand;
 }
 float game_allies::heroHealth() {
     return GetTickCount64() - ledgeMs.load() < 250 ? healthNow.load() : -1.f;

@@ -36,6 +36,7 @@ struct Joints {
     Chain limb[limbCount]; // Limb - 1
     std::int16_t pelvis = -1, chest = -1, head = -1, count{};
     std::int16_t hold[2]{-1, -1}; // what the left and the right hand hold hangs on these
+    std::int16_t shooter[2]{-1, -1}; // the web shooters' own
 };
 struct Rig {
     guard_pose::Rig body;
@@ -105,8 +106,10 @@ inline guard_pose::Why prepare(Rig& rig, std::span<const std::int16_t> parent, s
     rig.joints.chest = static_cast<std::int16_t>(rig.body.chest);
     rig.joints.head = static_cast<std::int16_t>(rig.body.head);
     rig.joints.count = static_cast<std::int16_t>(parent.size());
-    for (size_t i = 0; i < 2; ++i)
+    for (size_t i = 0; i < 2; ++i) {
         rig.joints.hold[i] = static_cast<std::int16_t>(find({std::string(side[i]) + "gunAttach"}));
+        rig.joints.shooter[i] = static_cast<std::int16_t>(find({std::string(side[i]) + "webShooter"}));
+    }
     return guard_pose::Why::ok;
 }
 

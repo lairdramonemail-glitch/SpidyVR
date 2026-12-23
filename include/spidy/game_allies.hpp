@@ -30,6 +30,9 @@ void goingHome();
 bool takedown(uint64_t enemy);
 // Spider-Man's health as a share of the most he can have; -1: not known now.
 float heroHealth();
+// One of Peter's web shooters in this hand of his (0 left, 1 right; -1 none):
+// the game's own, off its strap.
+void holdShooter(int hand);
 bool here();
 // Where the player's stick goes, and how far off the ground ends that way
 // (ledge_care.hpp). Any thread.

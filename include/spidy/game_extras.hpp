@@ -67,6 +67,10 @@ Visit visited();
 // In the penthouse now, as the game's regions have him; and the venue he is
 // in, -1 for none.
 bool atHome();
+// How many times he was put in Peter's clothes from the suits, and not by the mask.
+uint32_t shirtChoices();
+// Whether the mask may go on (web_shooters.hpp).
+void allowMask(bool on);
 int venue();
 // What Y does at one of its places (home_spots.hpp): the lift is visit(), the
 // bed the game's next lighting mode (what its "Set Lighting Mode" does), the

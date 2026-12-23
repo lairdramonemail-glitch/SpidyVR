@@ -786,6 +786,28 @@ bool poseLimbs(float* joints, const limbs::Rig* rig, const limbs::Hold* hold, co
         return false;
     }
 }
+std::atomic<uint32_t> bareHands{};
+std::atomic<uint64_t> bareAt{};
+// The web shooters he has not put on, gone into his wrists.
+void bareJob(float* out, uintptr_t rigAt) {
+    const uint32_t hands = bareHands.load(std::memory_order_relaxed);
+    if (!hands || !rigAt || GetTickCount64() - bareAt.load(std::memory_order_relaxed) > 250)
+        return;
+    const auto rig = limbRigOf(rigAt);
+    if (!rig)
+        return;
+    for (unsigned i = 0; i < 2; ++i) {
+        const int joint = rig->joints.shooter[i], wrist = rig->joints.limb[i].end;
+        if (!((hands >> i) & 1u) || joint < 0 || wrist < 0)
+            continue;
+        float* m = out + static_cast<size_t>(joint) * 16;
+        const float* w = out + static_cast<size_t>(wrist) * 16;
+        for (int k = 0; k < 12; ++k)
+            m[k] *= k % 4 == 3 ? 1.f : 1e-3f;
+        for (int k = 12; k < 15; ++k)
+            m[k] = w[k];
+    }
+}
 void limbPoseJob(float* out, uintptr_t rigAt) {
     const auto address = reinterpret_cast<uintptr_t>(out);
     if (rigAt) {
@@ -895,6 +917,8 @@ float writer(float* out, void* job) {
     const auto instance = hero ? pointer(hero) : 0;
     if (instance && pointer(instance + 0xd8) == reinterpret_cast<uintptr_t>(out))
         solveHero(out, reinterpret_cast<uintptr_t>(job), instance);
+    if (instance && pointer(instance + 0xd8) == reinterpret_cast<uintptr_t>(out))
+        bareJob(out, pointer(reinterpret_cast<uintptr_t>(job) + 0x28));
     // A first-person scene: the head of the character the view is on shrinks away, as the player's does.
     game_fp::shrinkHead(out, pointer(reinterpret_cast<uintptr_t>(job) + 0x28));
     // An enemy with a cue (a guard, a counter) is posed.
@@ -1136,6 +1160,10 @@ std::atomic<uint64_t> heroShownAt{};
 }
 void native_body::showHero() {
     heroShownAt = GetTickCount64();
+}
+void native_body::bareWrists(uint32_t hands) {
+    bareHands = hands;
+    bareAt = GetTickCount64();
 }
 bool native_body::drawn() {
     if (GetTickCount64() - heroShownAt.load(std::memory_order_relaxed) < 250)

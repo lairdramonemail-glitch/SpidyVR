@@ -19,6 +19,7 @@
 #include "spidy/dodge_tumble.hpp"
 #include "spidy/game_dodge.hpp"
 #include "spidy/game_fp.hpp"
+#include "spidy/web_shooters.hpp"
 #include "spidy/web_aim.hpp"
 #include "spidy/game_grab.hpp"
 #include "spidy/game_guard.hpp"
@@ -993,6 +994,8 @@ DWORD WINAPI run(void*) {
         // told the phone has the hands (Settings::noBlows).
         Phone phone;
         PocketDraw pocketDraw;
+        web_shooters::Wrists webWrists; // Peter's
+        bool dryWas[2]{};
         PhoneMusic phoneMusic;
         // PC MEDIA's: what the PC plays (phone_pc_media.hpp), from the first
         // draw with it on.
@@ -2516,6 +2519,43 @@ DWORD WINAPI run(void*) {
                         message(3, 0, peter ? "Peter: web shots only, no swinging"
                                             : "Spider-Man again: webs and gadgets");
                     }
+                    // His web shooters: chosen from the suits he has none on, and
+                    // draws them from his left side (web_shooters.hpp).
+                    {
+                        const float squeezes[2]{frame.hands[0].squeeze, frame.hands[1].squeeze};
+                        const bool was = webWrists.ready();
+                        webWrists.who(peter, game_extras::shirtChoices());
+                        webWrists.seated(values.seated);
+                        if (was && !webWrists.ready())
+                            message(3, 0, "Peter: your web shooters are at your left side");
+                        const auto did = webWrists.update(frame.seconds, gesturesPlay && !phone.open(), frame.head, grips,
+                                                          gripsTracked, squeezes);
+                        using Event = web_shooters::Wrists::Event;
+                        if (did == Event::drawn) {
+                            runtime.haptic(webWrists.held(), .7f, .08f);
+                            message(3, 0, "Web shooter: put it on your other wrist");
+                        } else if (did == Event::on) {
+                            runtime.haptic(0, 1.f, .12f);
+                            runtime.haptic(1, 1.f, .12f);
+                            message(3, 0, webWrists.ready() ? "Both web shooters are on" : "One web shooter on, one to go");
+                        }
+                        const uint32_t bareNow = 3u & ~webWrists.on();
+                        if (bareNow)
+                            native_body::bareWrists(bareNow);
+                        game_allies::holdShooter(webWrists.held());
+                        game_extras::allowMask(webWrists.ready());
+                        for (unsigned i = 0; i < 2; ++i) {
+                            auto& balls = values.triggerWebs ? controller.hands[i].squeeze : controller.hands[i].trigger;
+                            const bool dry = ((bareNow >> i) & 1u) && gesturesPlay && balls > .5f;
+                            if (dry && !dryWas[i])
+                                runtime.haptic(i, .2f, .04f);
+                            dryWas[i] = dry;
+                            if ((bareNow >> i) & 1u)
+                                balls = 0;
+                            if (webWrists.hands() & (1u << i))
+                                controller.hands[i].squeeze = 0;
+                        }
+                    }
                     {
                         const float squeezes[2]{frame.hands[0].squeeze, frame.hands[1].squeeze};
                         const bool calm = gesturesPlay && !fightLately && !swingState.webs[0].attached &&
@@ -2529,8 +2569,12 @@ DWORD WINAPI run(void*) {
                             runtime.haptic(0, .5f, .06f);
                             runtime.haptic(1, .5f, .06f);
                         } else if (pulled != Unmask::Event::none) {
+                            // Peter's web shooters first.
+                            const bool bareWrist = pulled == Unmask::Event::on && !webWrists.ready();
+                            if (bareWrist)
+                                message(3, 0, "Put both web shooters on first");
                             const bool asked =
-                                game_extras::wear(player.record, pulled == Unmask::Event::off);
+                                !bareWrist && game_extras::wear(player.record, pulled == Unmask::Event::off);
                             runtime.haptic(0, asked ? 1.f : .2f, .14f);
                             runtime.haptic(1, asked ? 1.f : .2f, .14f);
                         }
@@ -2551,7 +2595,10 @@ DWORD WINAPI run(void*) {
                     // play's controls.
                     int phoneDrawnWith = -1;
                     {
-                        const float squeezes[2]{frame.hands[0].squeeze, frame.hands[1].squeeze};
+                        // A grip that draws a web shooter is not the phone's.
+                        const unsigned shooters = webWrists.hands();
+                        const float squeezes[2]{shooters & 1u ? 0.f : frame.hands[0].squeeze,
+                                                shooters & 2u ? 0.f : frame.hands[1].squeeze};
                         const bool drawPlay = gesturesPlay && !phone.open();
                         pocketDraw.seated(values.seated);
                         if (pocketDraw.update(frame.seconds, drawPlay, frame.head, grips, gripsTracked,
@@ -5465,7 +5512,7 @@ DWORD WINAPI run(void*) {
                         // phone's draw, not the game's bumper.
                         if (mapping == game_pad::Mapping::pad)
                             for (unsigned i = 0; i < 2; ++i)
-                                if (pocketDraw.hands() & (1u << i))
+                                if ((pocketDraw.hands() | webWrists.hands()) & (1u << i))
                                     buttons.hands[i].squeeze = 0;
                         // An X the game names is its X: no wheel (NamedPress).
                         // Its LB + RB, which every trash can names, leave X
@@ -7273,15 +7320,8 @@ DWORD WINAPI run(void*) {
                         for (const auto& mark : marks)
                             appendAimMarker(translucent, mark, viewer, pixelAngle * markerPixels,
                                             UiStyle::tech); // as the game's HUD, whatever the style
-                        // Slow motion's focus meter over the back of the left wrist, moved
-                        // with the player to this image as the glove is.
-                        if (!bare && saved->slow.meter > 0 && rendered.swing.hands[0].tracked) {
-                            auto wrist = rendered.hands[0];
-                            wrist.position += travel;
-                            const double clock = std::fmod(static_cast<double>(shown) * 1e-9, 3600.);
-                            appendSlowMotionMeter(translucent, saved->slow, wrist, viewer, pixelAngle,
-                                                  static_cast<float>(clock), saved->uiStyle);
-                        }
+                        // No meter on the wrist: slow motion has no end here (the player,
+                        // December 23).
                         // The penthouse's places, each under its name.
                         if (!bare && !saved->flatScreen && game_extras::venue() >= 0) {
                             const auto& venue = home_spots::venues[game_extras::venue()];

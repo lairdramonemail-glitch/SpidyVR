@@ -18,6 +18,7 @@
 #include "spidy/gadget_wheel.hpp"
 #include "spidy/allies.hpp"
 #include "spidy/torn_suit.hpp"
+#include "spidy/web_shooters.hpp"
 #include "spidy/rival.hpp"
 #include "spidy/powers.hpp"
 #include "spidy/home_decor.hpp"
@@ -15423,6 +15424,26 @@ int main() {
         check(reached({0,1,0},{0,0,-1},9,.85f,m,4,hit,4)==2&&hit[0]==1&&hit[1]==0,"not those before him, the nearest first");
         check(reached({0,1,0},{0,0,-1},9,-1,m,4,hit,3)==3&&hit[0]==1,"not all round");check(reached({0,1,0},{0,0,-1},2,.85f,m,4,hit,4)==0,"too far");
         check(length(jagged({0,0,0},{0,0,-4},0,3))<1e-4f&&length(jagged({0,0,0},{0,0,-4},1,3)-Vec3{0,0,-4})<1e-3f&&length(jagged({0,0,0},{0,0,-4},.5f,3)-jagged({0,0,0},{0,0,-4},.5f,4))>1e-3f,"the bolt");
+    });
+    test("Peter's web shooters: gone when chosen from the suits, kept by the mask, drawn at his left side and put on the other wrist", [] {
+        using namespace web_shooters;using E=Wrists::Event;const float dt=1.f/90;
+        const auto pose=[](Vec3 at){Pose p;p.position=at;return p;};const Pose head=pose({0,1.7f,0});const bool seen[2]{true,true};
+        Wrists w;Pose g[2]{pose({-.2f,1.2f,-.35f}),pose({.2f,1.2f,-.35f})};float s[2]{};
+        const auto run=[&](int n){E last=E::none;for(int i=0;i<n;++i)if(const auto e=w.update(dt,true,head,g,seen,s);e!=E::none)last=e;return last;};
+        // From his left side out in front, by that hand.
+        const auto draw=[&](int hand,Vec3 side){g[hand]=pose(side);s[hand]=0;run(20);s[hand]=1;run(5);g[hand]=pose({hand?.1f:-.1f,1.3f,-.4f});return run(5);};
+        const Vec3 behind{-.2f,.95f,.2f},front{-.2f,.95f,-.05f},right{.2f,.95f,.2f};
+        w.who(false,0);run(30);check(w.ready()&&draw(0,behind)==E::none&&w.held()<0&&!w.hands(),"Spider-Man draws one");s[0]=0;run(5);
+        w.who(true,0);check(w.ready()&&draw(0,behind)==E::none,"out of the suit by the mask he keeps them");s[0]=0;w.who(false,0);
+        w.who(false,1);w.who(true,1);check(!w.on()&&w.held()<0,"chosen from the suits he has them on");
+        g[0]=pose({-.2f,1.2f,-.35f});check(draw(1,right)==E::none&&!w.hands(),"at his right side, the phone's");s[1]=0;run(5);g[1]=pose({.2f,1.2f,-.35f});
+        check(draw(0,front)==E::none&&!w.hands(),"a hand that hangs in front");s[0]=0;run(5);
+        check(draw(0,behind)==E::drawn&&w.held()==0&&w.hands()==1,"none at his left side");w.who(true,1);check(w.held()==0,"seen again he loses it");
+        s[0]=0;check(run(3)==E::dropped&&w.held()<0&&!w.on(),"let go of it is on");
+        check(draw(0,behind)==E::drawn,"not again");g[1]=pose({.2f,1.25f,-.45f});g[0]=pose(g[1].position+Vec3{0,.03f,.1f});check(run(3)==E::on&&w.on()==2&&!w.ready(),"not on his right wrist");
+        s[0]=0;run(5);check(draw(0,behind)==E::none&&w.held()<0,"a second one for a wrist that has it");s[0]=0;g[0]=pose({-.2f,1.2f,-.45f});run(5);
+        check(draw(1,front)==E::drawn&&w.held()==1,"the right hand does not reach across");g[1]=pose(g[0].position+Vec3{0,.03f,.1f});check(run(3)==E::on&&w.ready(),"not on his left wrist");
+        for(int i=0;i<100;++i)w.who(true,1);check(w.ready(),"gone again by themselves");w.who(true,2);check(!w.on(),"chosen again");w.who(false,2);check(w.ready(),"the suit has none");w.who(true,2);check(w.ready(),"and by the mask he keeps them");
     });
     test("the classic suit tears by all he takes, or one huge hit, once, and only while he wears it whole", [] {
         using namespace torn_suit;const float dt=1.f/72;
