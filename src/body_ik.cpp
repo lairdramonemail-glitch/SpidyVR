@@ -1819,11 +1819,12 @@ Result solve(Pose& pose, const Rig& rig, const Targets& targets, const Config& c
             !hand.live ? fist
                        : round > .02f * s * arms ? 0.f
                                                  : part(hand.thumb) * own * part((std::min(closes(0), closes(1)) - .5f) / .35f);
-        if (hand.live && thumb.size() >= 4 && over < 1) {
+        if (hand.live && thumb.size() >= 3 && over < 1) {
             const float down = part(hand.thumb) * own * (1 - over);
             const float ahead = part(hand.along, -1) * .16f, held = round > 0 ? .3f : 0.f;
             bendTo(thumb, 1, rig.thumbHinges[i][0], c.openThumb + .32f + held - ahead, down);
-            bendTo(thumb, 2, rig.thumbHinges[i][1], c.openThumb + .42f + held - ahead, down);
+            if (thumb.size() >= 4) // an enemy's ends a joint sooner
+                bendTo(thumb, 2, rig.thumbHinges[i][1], c.openThumb + .42f + held - ahead, down);
             pose.turn(rig.below[static_cast<size_t>(thumb[0])],
                       axisAngle(normalized(pose.direction(arm.hand, rig.handPalm[i])), part(hand.aside, -1) * .22f * down),
                       pose.position(thumb[0]));

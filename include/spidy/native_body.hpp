@@ -259,6 +259,10 @@ bool drawn();
 // The player is not in the hero now (ride.hpp): he is drawn as the game has him.
 // Again each frame, any thread.
 void showHero();
+// The player in an enemy's body (ride.hpp): that body posed as Spider-Man's is,
+// arms, hands and fingers, for a quarter of a second. As a Command for
+// submit(), but eyes and grips in the world.
+void ride(uint64_t record, const Command& pose, const Fingers (&hands)[2]);
 // Which of Peter's web shooters are not on his wrists (a bit per hand), for a
 // quarter of a second: his model has each on a joint of its own
 // (web_shooters.hpp), which shrinks away.

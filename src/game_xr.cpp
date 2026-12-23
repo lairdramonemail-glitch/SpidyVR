@@ -1289,7 +1289,8 @@ DWORD WINAPI run(void*) {
         XrFrame rideFrame, rideHeld;
         Vec3 rideLook{0, 0, -1}, rideWalk{};
         uint32_t rideHurt{}, rideStruck{}, rideDefends{}, rideCalls{};
-        bool rideCallKey{};
+        bool rideCallKey{}, rideGripSeen[2]{};
+        Vec3 rideGrip[2]{};
         bool rideHostile{};
         float rideCue{};
         bool chargedWas[2]{};
@@ -1476,7 +1477,7 @@ DWORD WINAPI run(void*) {
         // its own web holds (attachedBefore); and an enemy is marked or
         // within a fist's reach.
         HandPoser fingers[2];
-        FingerPoser fingersLive[2];
+        FingerPoser fingersLive[2], hisFingers[2]; // his: the body the player is in
         TouchFeel touchFeel[2];
         game_pad::LinearPace linearPace;
         Crouch crouch;
@@ -2527,7 +2528,9 @@ DWORD WINAPI run(void*) {
                     // His web shooters: chosen from the suits he has none on, and
                     // draws them from his left side (web_shooters.hpp).
                     {
-                        const float squeezes[2]{frame.hands[0].squeeze, frame.hands[1].squeeze};
+                        // The whole hand or the trigger finger, whichever closes.
+                        const float squeezes[2]{std::max(frame.hands[0].squeeze, frame.hands[0].trigger),
+                                                std::max(frame.hands[1].squeeze, frame.hands[1].trigger)};
                         const bool was = webWrists.ready();
                         webWrists.who(peter, game_extras::shirtChoices());
                         webWrists.seated(values.seated);
@@ -2538,7 +2541,7 @@ DWORD WINAPI run(void*) {
                         using Event = web_shooters::Wrists::Event;
                         if (did == Event::drawn) {
                             runtime.haptic(webWrists.held(), .7f, .08f);
-                            message(3, 0, "Web shooter: put it on your other wrist");
+                            message(3, 0, "Web shooter: touch your other wrist with it");
                         } else if (did == Event::on) {
                             runtime.haptic(0, 1.f, .12f);
                             runtime.haptic(1, 1.f, .12f);
@@ -2551,11 +2554,13 @@ DWORD WINAPI run(void*) {
                         game_extras::allowMask(webWrists.ready());
                         for (unsigned i = 0; i < 2; ++i) {
                             auto& balls = values.triggerWebs ? controller.hands[i].squeeze : controller.hands[i].trigger;
-                            const bool dry = ((bareNow >> i) & 1u) && gesturesPlay && balls > .5f;
+                            // None from either hand till both are on: reaching for
+                            // the second one shot with the first.
+                            const bool dry = bareNow && gesturesPlay && balls > .5f && webWrists.held() < 0;
                             if (dry && !dryWas[i])
                                 runtime.haptic(i, .2f, .04f);
                             dryWas[i] = dry;
-                            if ((bareNow >> i) & 1u)
+                            if (bareNow)
                                 balls = 0;
                             if (webWrists.hands() & (1u << i))
                                 controller.hands[i].squeeze = 0;
@@ -6591,6 +6596,39 @@ DWORD WINAPI run(void*) {
                             rideWalk = rideFrame.hands[0].valid
                                            ? ride::stride(rideLook, rideFrame.hands[0].stickX, rideFrame.hands[0].stickY) : Vec3{};
                             motion = hisMotion;
+                            // His body with the player's: the same solver, the
+                            // same hands and fingers as Spider-Man's.
+                            native_body::Command body;
+                            Fingers hands[2];
+                            const auto mid = [&](int k) { return (hisMotion.eyes[0][k] + hisMotion.eyes[1][k]) / 2; };
+                            body.eyes = {mid(12), mid(13), mid(14)};
+                            body.facing = hisMotion.headPose.orientation;
+                            body.trackingYaw = hisMotion.swing.trackingYaw;
+                            body.height = std::max(1.2f, body.eyes.y - rideNow.feet.y > 1.2f ? standingEye : 1.2f);
+                            body.armLength = calibratedArm;
+                            for (unsigned i = 0; i < 2; ++i) {
+                                const auto& hand = rideFrame.hands[i];
+                                const bool tracked = hand.valid && validTrackedPose(hand.grip);
+                                const Vec3 relative = hand.grip.position - rideFrame.head.position;
+                                const float seconds = std::clamp(frame.seconds, .001f, .1f);
+                                const float speed = tracked && rideGripSeen[i] ? length(relative - rideGrip[i]) / seconds : 0.f;
+                                rideGrip[i] = relative;
+                                rideGripSeen[i] = tracked;
+                                FingerInput f;
+                                f.tracked = tracked;
+                                f.trigger = hand.trigger;
+                                f.squeeze = hand.squeeze;
+                                f.feels = hand.feels;
+                                f.onTrigger = hand.triggerTouch;
+                                f.thumbDown = hand.thumbTouch;
+                                f.stickX = hand.stickX;
+                                f.stickY = hand.stickY;
+                                f.punch = std::clamp((speed - 1.2f) / 1.3f, 0.f, 1.f);
+                                hands[i] = hisFingers[i].update(seconds, f);
+                                body.hands[i] = {hisMotion.grips[i].position, hisMotion.grips[i].orientation, tracked ? 1u : 0u,
+                                                 std::max(hand.squeeze, f.punch)};
+                            }
+                            native_body::ride(rideNow.who, body, hands);
                         }
                     }
                     native_eyes::Command eyes;
@@ -6995,20 +7033,6 @@ DWORD WINAPI run(void*) {
                                 } else if (web.attached && slot == static_cast<int>(hand) &&
                                            native_eyes::renderWebStart(imageGeneration, hand, ropeStarts[hand])) {
                                     ropeHands |= 1u << hand;
-                                    // The black suit's webs: black, over the game's own.
-                                    // (Only without his own black webs' material.)
-                                    if (saved->black && !native_webs::isBlack()) {
-                                        WebLook dark;
-                                        dark.radius = .009f;
-                                        dark.minPixels = 2.6f;
-                                        dark.core = {.012f, .012f, .016f};
-                                        dark.edge = {.05f, .05f, .07f};
-                                        line.start = ropeStarts[hand];
-                                        line.end = web.anchor;
-                                        line.slack = 0;
-                                        line.extended = 1;
-                                        appendWeb(vertices, line, viewer, pixelAngle, dark);
-                                    }
                                     webGap = std::max(webGap, length(shooters[hand] - ropeStarts[hand]));
                                 }
                                 continue;

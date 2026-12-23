@@ -15475,25 +15475,26 @@ int main() {
         check(length(advanceQuick(c,{},{1,2,3},real,g,1,1)-advance(c,{},{1,2,3},real,g))==0,"another law");
         c.mode=TargetCommand::Mode::Launch;c.velocity={5,1,0};check(length(advanceQuick(c,{},{},real,g,.3f,.3f)-c.velocity)==0,"another throw");
     });
-    test("Peter's web shooters: gone when chosen from the suits, kept by the mask, drawn at his left side and put on the other wrist", [] {
+    test("Peter's web shooters: gone when chosen from the suits, kept by the mask, taken anywhere at his left side and put on by either hand", [] {
         using namespace web_shooters;using E=Wrists::Event;const float dt=1.f/90;
         const auto pose=[](Vec3 at){Pose p;p.position=at;return p;};const Pose head=pose({0,1.7f,0});const bool seen[2]{true,true};
-        Wrists w;Pose g[2]{pose({-.2f,1.2f,-.35f}),pose({.2f,1.2f,-.35f})};float s[2]{};
+        Wrists w;const Vec3 rest[2]{{-.2f,1.25f,-.45f},{.2f,1.25f,-.45f}};Pose g[2]{pose(rest[0]),pose(rest[1])};float s[2]{};
         const auto run=[&](int n){E last=E::none;for(int i=0;i<n;++i)if(const auto e=w.update(dt,true,head,g,seen,s);e!=E::none)last=e;return last;};
-        // From his left side out in front, by that hand.
-        const auto draw=[&](int hand,Vec3 side){g[hand]=pose(side);s[hand]=0;run(20);s[hand]=1;run(5);g[hand]=pose({hand?.1f:-.1f,1.3f,-.4f});return run(5);};
-        const Vec3 behind{-.2f,.95f,.2f},front{-.2f,.95f,-.05f},right{.2f,.95f,.2f};
-        w.who(false,0);run(30);check(w.ready()&&draw(0,behind)==E::none&&w.held()<0&&!w.hands(),"Spider-Man draws one");s[0]=0;run(5);
-        w.who(true,0);check(w.ready()&&draw(0,behind)==E::none,"out of the suit by the mask he keeps them");s[0]=0;w.who(false,0);
-        w.who(false,1);w.who(true,1);check(!w.on()&&w.held()<0,"chosen from the suits he has them on");
-        g[0]=pose({-.2f,1.2f,-.35f});check(draw(1,right)==E::none&&!w.hands(),"at his right side, the phone's");s[1]=0;run(5);g[1]=pose({.2f,1.2f,-.35f});
-        check(draw(0,front)==E::none&&!w.hands(),"a hand that hangs in front");s[0]=0;run(5);
-        check(draw(0,behind)==E::drawn&&w.held()==0&&w.hands()==1,"none at his left side");w.who(true,1);check(w.held()==0,"seen again he loses it");
-        s[0]=0;check(run(3)==E::dropped&&w.held()<0&&!w.on(),"let go of it is on");
-        check(draw(0,behind)==E::drawn,"not again");g[1]=pose({.2f,1.25f,-.45f});g[0]=pose(g[1].position+Vec3{0,.03f,.1f});check(run(3)==E::on&&w.on()==2&&!w.ready(),"not on his right wrist");
-        s[0]=0;run(5);check(draw(0,behind)==E::none&&w.held()<0,"a second one for a wrist that has it");s[0]=0;g[0]=pose({-.2f,1.2f,-.45f});run(5);
-        check(draw(1,front)==E::drawn&&w.held()==1,"the right hand does not reach across");g[1]=pose(g[0].position+Vec3{0,.03f,.1f});check(run(3)==E::on&&w.ready(),"not on his left wrist");
-        for(int i=0;i<100;++i)w.who(true,1);check(w.ready(),"gone again by themselves");w.who(true,2);check(!w.on(),"chosen again");w.who(false,2);check(w.ready(),"the suit has none");w.who(true,2);check(w.ready(),"and by the mask he keeps them");
+        const auto take=[&](int hand,Vec3 side){s[hand]=0;g[hand]=pose(side);run(20);s[hand]=1;return run(2);};
+        const auto away=[&]{for(int i=0;i<2;++i){s[i]=0;g[i]=pose(rest[i]);}run(5);};
+        const Vec3 behind{-.2f,.95f,.2f},hangs{-.25f,.9f,0},front{-.12f,1.1f,-.2f},right{.2f,.95f,.2f};
+        w.who(false,0);check(w.ready()&&take(0,behind)==E::none&&w.held()<0&&!w.hands(),"Spider-Man takes one");away();
+        w.who(true,0);check(w.ready()&&take(0,behind)==E::none,"out of the suit by the mask he keeps them");away();w.who(false,0);
+        w.who(true,1);check(!w.on()&&w.held()<0,"chosen from the suits he has them on");
+        check(take(1,right)==E::none&&!w.hands(),"at his right side, the phone's");away();check(take(0,{-.2f,1.6f,-.4f})==E::none,"up in the air");away();
+        for(const Vec3 at:{behind,hangs,front})for(int hand=0;hand<2;++hand){check(take(hand,at)==E::drawn&&w.held()==hand&&w.hands()==1u<<hand,"not at his left side");s[hand]=0;check(run(2)==E::dropped&&w.held()<0&&!w.on()&&!w.hands(),"let go of it is on");away();}
+        // One hand has both of them on: the other's wrist first, then its own.
+        check(take(0,behind)==E::drawn,"none");w.who(true,1);check(w.held()==0,"seen again he loses it");g[0]=pose(g[1].position+Vec3{0,.05f,.12f});check(run(3)==E::on&&w.on()==2&&!w.ready(),"not on his right wrist");
+        away();check(take(0,behind)==E::drawn,"no second one");g[0]=pose(g[1].position+Vec3{0,.05f,.12f});check(run(3)==E::on&&w.ready(),"not on his left wrist");away();
+        w.who(true,2);check(!w.on(),"chosen again");check(take(1,front)==E::drawn,"the right hand cannot");
+        // Both hands at that side: on only once they were apart.
+        w.who(true,3);away();g[1]=pose({-.1f,1.f,.05f});check(take(0,{-.2f,1.f,.1f})==E::drawn&&run(30)==E::none&&!w.on(),"on in the pocket");g[1]=pose(rest[1]);run(3);g[0]=pose(rest[1]+Vec3{0,0,.1f});check(run(3)==E::on,"not on after");
+        away();w.who(true,4);w.who(false,4);check(w.ready(),"the suit has none");w.who(true,4);for(int i=0;i<100;++i)w.who(true,4);check(w.ready(),"and by the mask he keeps them");
     });
     test("the classic suit tears by all he takes, or one huge hit, once, and only while he wears it whole", [] {
         using namespace torn_suit;const float dt=1.f/72;
@@ -23668,6 +23669,18 @@ Defence d;bool fights=false;for(int i=0;i<900;++i)fights|=d.update(dt,true,100,t
                     }
                 }
             }
+        }
+    });
+    test("body: an enemy's hands, whose fingers end a joint sooner and who has no eyes of his own, go with the player's all the same", [&] {
+        for(const bool odd:{false,true}){
+            auto b=testBody(odd,true);
+            for(auto& arm:b.rig.arms){for(auto& f:arm.fingers)f.pop_back();arm.thumbChain.pop_back();}
+            b.rig.eyes[0]=b.rig.eyes[1]=-1;check(body::prepare(b.rig,b.rest),"his skeleton is refused");body::Config c;c.hideHead=true;c.handOrientation=true;
+            const auto with=[&](auto set){auto t=heroHandsOut(0);for(auto& h:t.hands){h.live=true;set(h);}body::State s;return solved(b,t,s,c);};
+            const auto open=with([](auto&){}),points=with([](auto& h){h.curl[1]=h.curl[2]=h.curl[3]=1;}),shut=with([](auto& h){for(auto& x:h.curl)x=1;h.thumb=1;});
+            for(const auto* p:{&open,&points,&shut})for(const float v:*p)check(std::isfinite(v),"a joint of nothing");
+            for(int side=0;side<2;++side){const auto& f=b.rig.arms[side].fingers;const auto moved=[&](const std::vector<float>& a,const std::vector<float>& to,int joint){return length(b.at(a,joint)-b.at(to,joint));};
+                check(moved(open,points,f[0][3])<.002f&&moved(open,points,f[1][3])>.02f&&moved(open,shut,f[0][3])>.02f,"his fingers do not go with the player's");}
         }
     });
     test("body: live fingers: each on its own, round what the hand has and no further, the thumb with the stick", [&] {

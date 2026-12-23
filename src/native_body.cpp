@@ -268,13 +268,13 @@ uint32_t identify(const RigData& data, body::Rig& rig) {
             for (const char* joint : {"_A", "_B", "_C", "_D", "_D_end"})
                 if (const int j = named({(std::string("finger_") + finger + joint).c_str()}); j >= 0)
                     chain.push_back(static_cast<int16_t>(j));
-            if (chain.size() == 5)
+            if (chain.size() >= 4) // the enemies' end at the tip's own joint
                 rig.arms[i].fingers.push_back(chain);
         }
         for (const char* joint : {"thumb_A", "thumb_B", "thumb_C", "thumb_C_end"})
             if (const int j = named({joint}); j >= 0)
                 rig.arms[i].thumbChain.push_back(static_cast<int16_t>(j));
-        if (rig.arms[i].thumbChain.size() != 4)
+        if (rig.arms[i].thumbChain.size() < 3)
             rig.arms[i].thumbChain.clear();
     }
     if (rig.pelvis < 0 || rig.head < 0 || chest < 0)
@@ -786,6 +786,83 @@ bool poseLimbs(float* joints, const limbs::Rig* rig, const limbs::Hold* hold, co
         return false;
     }
 }
+// The body the player is in (native_body::ride), under rideLock; its state
+// under solveLock.
+SRWLOCK rideLock = SRWLOCK_INIT;
+struct Ridden {
+    uint64_t record{}, until{};
+    Command pose;
+    Fingers fingers[2]{};
+} riddenBody;
+body::State riddenState;
+uintptr_t riddenInstance{};
+float riddenHeading{}, riddenYaw{};
+double riddenAt{};
+// Posed by the player's own solver. False: a rig it does not know.
+bool solveRidden(float* out, uintptr_t rigAt, uint64_t record, const float* m) {
+    AcquireSRWLockShared(&rideLock);
+    const Ridden his = riddenBody;
+    ReleaseSRWLockShared(&rideLock);
+    Quat toWorld{};
+    if (his.record != record || GetTickCount64() >= his.until || !instanceTurn(m, toWorld))
+        return false;
+    AcquireSRWLockExclusive(&solveLock);
+    const Cache& cache = rigEntry(rigAt);
+    bool solved{};
+    if (!cache.problem && cache.ik.ready) {
+        const auto instance = pointer(record);
+        const float facing = heading(m);
+        const double now = secondsNow();
+        if (instance != riddenInstance || now - riddenAt > 1) {
+            riddenState = {};
+            riddenInstance = instance;
+        } else {
+            body::turnState(riddenState, -std::remainder(facing - riddenHeading, 6.2831853f));
+            body::turnState(riddenState, std::remainder(his.pose.trackingYaw - riddenYaw, 6.2831853f));
+        }
+        const float dt = static_cast<float>(std::clamp(now - riddenAt, 0., .05));
+        riddenHeading = facing;
+        riddenYaw = his.pose.trackingYaw;
+        riddenAt = now;
+        const Quat toModel = toWorld.conjugate();
+        const Vec3 at{m[12], m[13], m[14]};
+        body::Targets t;
+        t.head = true;
+        t.up = toModel.rotate({0, 1, 0});
+        t.eyes = toModel.rotate(his.pose.eyes - at);
+        t.facing = toModel * his.pose.facing;
+        for (int i = 0; i < 2; ++i) {
+            const auto& h = his.pose.hands[i];
+            const auto& f = his.fingers[i];
+            t.hands[i] = {h.tracked != 0, toModel.rotate(h.grip - at), toModel * h.orientation, h.fist, 0.f};
+            t.hands[i].live = true;
+            std::copy(std::begin(f.curl), std::end(f.curl), std::begin(t.hands[i].curl));
+            t.hands[i].thumb = f.thumb;
+            t.hands[i].aside = f.aside;
+            t.hands[i].along = f.along;
+            t.hands[i].round = f.round;
+        }
+        body::Config config;
+        config.hideHead = config.handOrientation = true;
+        const auto size = body_calibration::proportions(cache.ik);
+        const float scale = cache.ik.eyeHeight > 1 && his.pose.height > 1
+                                ? std::clamp(his.pose.height / cache.ik.eyeHeight, .85f, 1.2f) : 1.f;
+        body::Pose pose(out, static_cast<int>(cache.joints));
+        solved = body::solve(pose, cache.ik, t, config, riddenState, true, dt, scale,
+                             body_calibration::armScale(his.pose.armLength, scale, size)).solved;
+    }
+    static uint32_t told = ~0u;
+    const uint32_t problem = cache.problem;
+    ReleaseSRWLockExclusive(&solveLock);
+    if (told != problem) {
+        told = problem;
+        char line[96];
+        std::snprintf(line, sizeof(line), "takeover: his body %s (%u)", problem ? "is not one the hands can have" : "goes with the player's hands",
+                      problem);
+        game_fp::note(line);
+    }
+    return solved;
+}
 std::atomic<uint32_t> bareHands{};
 std::atomic<uint64_t> bareAt{};
 // The web shooters he has not put on, gone into his wrists.
@@ -844,7 +921,7 @@ void limbPoseJob(float* out, uintptr_t rigAt) {
             if (ridden)
                 place = limbs::turned(place, slot.hold.facing, angle);
             poseLimbs(out, rig.get(), held ? &slot.hold : nullptr, place, dt, slot.state);
-            if (ridden)
+            if (ridden && !(slot.hold.ridden == 1 && solveRidden(out, rigAt, records[i], m)))
                 limbs::ride(out, *rig, angle, slot.hold.ridden == 1);
         }
         ReleaseSRWLockExclusive(&limbLock);
@@ -1160,6 +1237,14 @@ std::atomic<uint64_t> heroShownAt{};
 }
 void native_body::showHero() {
     heroShownAt = GetTickCount64();
+}
+void native_body::ride(uint64_t record, const Command& pose, const Fingers (&hands)[2]) {
+    AcquireSRWLockExclusive(&rideLock);
+    riddenBody.record = record;
+    riddenBody.until = GetTickCount64() + 250;
+    riddenBody.pose = pose;
+    std::copy(std::begin(hands), std::end(hands), std::begin(riddenBody.fingers));
+    ReleaseSRWLockExclusive(&rideLock);
 }
 void native_body::bareWrists(uint32_t hands) {
     bareHands = hands;
