@@ -279,6 +279,11 @@ void tendrilActor(unsigned which, uint64_t record);
 bool tendrilByHand(unsigned which);
 // Whether the mod's own are installed: nothing else is drawn for them then.
 void tendrilsMod(bool there);
+// Whether they lie on their lines right now; and the player's own arms away
+// for the next moments (they are his arms then).
+bool tendrilsLaid();
+uint64_t tendrilLaidAt(unsigned which);
+void armless();
 bool tendrilsSeen();
 // The player's fingers, live, by hand; again each frame, or the command's fists
 // are the hands' again. Any thread.

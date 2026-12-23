@@ -67,9 +67,11 @@ struct Cache {
     uint32_t joints{}; // as read, 0 if it could not be
     body::Rig ik;
     std::vector<float> rest; // for the probe's capture
+    std::vector<int16_t> under[2]; // each arm's joints, from the upper arm to the fingertips
     uint32_t problem = native_body::noRig;
 };
 std::array<Cache, 4> caches;
+std::atomic<uint64_t> armlessAt{}; // when his own arms were last to be away
 uint64_t cacheUses{};
 std::atomic<uint32_t> rolesSerial{1};
 body::State state;
@@ -345,6 +347,16 @@ Cache& rigEntry(uintptr_t rig) {
         if (!entry.problem && !body::prepare(entry.ik, data.rest))
             entry.problem = native_body::badRest;
         entry.rest = data.rest;
+        for (int i = 0; i < 2; ++i)
+            if (const int upper = entry.ik.arms[i].upper; upper >= 0) {
+                std::vector<bool> of(data.parent.size());
+                of[upper] = true;
+                for (size_t j = upper; j < data.parent.size(); ++j)
+                    if (of[j] || (data.parent[j] >= 0 && of[data.parent[j]])) {
+                        of[j] = true;
+                        entry.under[i].push_back(static_cast<int16_t>(j));
+                    }
+            }
     }
     return entry;
 }
@@ -547,6 +559,20 @@ void solveHero(float* out, uintptr_t job, uintptr_t instance) {
             std::memcpy(SpidyBodyPoses.rest, cache.rest.data(), joints * 64ull);
         InterlockedIncrement64(&SpidyBodyPoses.sequence);
     }
+    // The black suit's tendrils are his arms: his own end at the shoulder.
+    if (GetTickCount64() - armlessAt.load(std::memory_order_relaxed) < 200)
+        for (const auto& under : cache.under)
+            for (const int16_t j : under) {
+                if (static_cast<uint32_t>(j) >= joints)
+                    continue;
+                float* m = out + j * 16;
+                const float* at = out + under.front() * 16;
+                for (int k = 0; k < 11; ++k)
+                    m[k] *= .002f;
+                m[12] = at[12];
+                m[13] = at[13];
+                m[14] = at[14];
+            }
     if (turned) {
         for (int r = 0; r < 3; ++r)
             for (int c = 0; c < 3; ++c)
@@ -1051,6 +1077,15 @@ std::atomic<bool> tendrilsThere{};
 }
 void native_body::tendrilsMod(bool there) {
     tendrilsThere = there;
+}
+uint64_t native_body::tendrilLaidAt(unsigned which) {
+    return which < tendril_rig::most ? tendrilPosedAt[which].load() : 0;
+}
+bool native_body::tendrilsLaid() {
+    return tendrilRecord[0].load() && GetTickCount64() - tendrilPosedAt[0].load() < 150;
+}
+void native_body::armless() {
+    armlessAt = GetTickCount64();
 }
 bool native_body::tendrilsSeen() {
     return tendrilsThere.load();

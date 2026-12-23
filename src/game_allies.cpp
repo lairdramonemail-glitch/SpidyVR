@@ -223,7 +223,10 @@ foes::Street streetFights;
 // Training: the enemies in the two suits. Enemies of the game's own with bare
 // fists and no head of their own under the mask: one of Tombstone's men, else
 // one of Mister Negative's shadows.
-constexpr const char* rivalPaths[] = {"character/enemy/enm_meleethug/npc_tombstone_rick.actor",
+// (One of Tombstone's street men first since December 23: the one with a name is
+// a figure of the story's scenes, and never left his first state.)
+constexpr const char* rivalPaths[] = {"character/enemy/enm_meleethug/enm_thug_tombstone_melee.actor",
+                                      "character/enemy/enm_meleethug/npc_tombstone_rick.actor",
                                       "character/enemy/enm_meleethug/enm_shadow_melee.actor"};
 struct Trainee {
     uint32_t handle{};
@@ -904,8 +907,29 @@ bool wakeOne(uint32_t who, const char* name) {
     if (!machine || !std::strstr(of, "BotStateInitial"))
         return std::strcmp(of, "none") != 0;
     alignas(16) unsigned char params[0x200]{};
+    // Asked before and not taken up: nobody goes through this machine's asks. So
+    // it is had to, as its own turn would (20e5320, its +58).
+    const bool waits = value<uint8_t>(machine + 0xe48) && value<uint32_t>(machine + 0x108);
+    std::snprintf(line, sizeof(line), "fight: %s, his machine: asks %u, turns %u %u, %02x %02x %02x, he %04x", name,
+                  value<uint32_t>(machine + 0x108), value<uint32_t>(machine + 0xe40), value<uint32_t>(machine + 0xe44),
+                  value<uint8_t>(machine + 0x1d), value<uint8_t>(machine + 0xe3c), value<uint8_t>(machine + 0xe48),
+                  value<uint16_t>(actor + 8));
+    game_fp::note(line);
+    if (waits) {
+        const auto turn = value<uintptr_t>(value<uintptr_t>(machine) + 0x58);
+        const bool took = reinterpret_cast<bool(__fastcall*)(uintptr_t)>(turn)(machine);
+        stateOf(machine, of);
+        std::snprintf(line, sizeof(line), "fight: %s is had to: %s, now %s", name, took ? "yes" : "no", of);
+        game_fp::note(line);
+        if (!std::strstr(of, "BotStateInitial"))
+            return true;
+    }
     at<void*(__fastcall*)(void*)>(standParamsRva)(params);
     const auto stand = at<uintptr_t(__fastcall*)()>(standClassRva)();
+    // His own say in it, as 1d66196 asks him.
+    if (const auto host = partOf(actor, hostType))
+        if (const auto say_ = value<uintptr_t>(host + 0xe50); say_ > base && say_ < base + 0x4000000)
+            reinterpret_cast<void(__fastcall*)(uintptr_t, uint32_t, void*)>(say_)(actor, value<uint32_t>(stand + 0xc), params);
     const auto request = value<uintptr_t>(value<uintptr_t>(machine) + 0x68);
     reinterpret_cast<uintptr_t(__fastcall*)(uintptr_t, uintptr_t, void*)>(request)(machine, stand, params);
     stateOf(machine, of);
@@ -1293,6 +1317,34 @@ void stepTendrils(uint64_t now) {
         if (const auto instance = value<uintptr_t>(actor))
             at<void(__fastcall*)(uintptr_t, const float*, uintptr_t)>(setMatrixRva)(instance, m, instance + 0x70);
         native_body::tendrilActor(i, actor);
+        // Its joints are written only while something plays on it: the game's own
+        // moves for such arms (the suit power's, prop_iw_arms.animset), under ours.
+        static uint64_t playedAt[tendril_rig::most]{};
+        static uint32_t playedOn[tendril_rig::most]{};
+        if (playedOn[i] != handle) {
+            playedOn[i] = handle;
+            playedAt[i] = 0;
+        }
+        if (now - playedAt[i] > (native_body::tendrilLaidAt(i) + 400 > now ? 20000u : 250u)) {
+            playedAt[i] = now;
+            const auto anim = animOf(actor);
+            static unsigned pick{}, told{};
+            constexpr const char* moves[] = {"Idle_for_Traversal", "Aggro_Idle_IW_Group", "Default_Activation", "WAM_IW1"};
+            uint32_t made{};
+            if (anim)
+                at<void*(__fastcall*)(uintptr_t, uint32_t*, uint32_t, uint32_t, float, void*)>(playRva)(
+                    anim, &made, nameHash(moves[pick % std::size(moves)]), 0, .1f, nullptr);
+            const bool plays = made && !(made & 0x80000000u);
+            if (told < 12) {
+                ++told;
+                char line[128];
+                std::snprintf(line, sizeof(line), "tendrils: move %s %s (%08x)", moves[pick % std::size(moves)],
+                              !anim ? "has nothing to play it" : plays ? "plays" : "is not theirs", made);
+                game_fp::note(line);
+            }
+            if (!plays)
+                ++pick;
+        }
         native_body::tendrilByHand(i);
     }
 }

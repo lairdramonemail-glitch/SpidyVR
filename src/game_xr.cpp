@@ -1,5 +1,6 @@
 // Bounded first-person OpenXR integration using the game's two native views.
 #include "spidy/takeover.hpp"
+#include "spidy/tendril_limbs.hpp"
 #include "spidy/ledge_care.hpp"
 #include "spidy/native_appearance.hpp"
 #include "spidy/native_body.hpp"
@@ -6400,28 +6401,45 @@ DWORD WINAPI run(void*) {
                                 if (!finite(slamFeet))
                                     slamFeet = motion.headPose.position;
                                 takeover::slam(sets, slamAge, Vec3{slamFeet.x, motion.headPose.position.y - 1.6f, slamFeet.z}, motion.anchor);
-                            } else if (outNow > 0) {
+                            } else {
+                                // His arms and two legs more (tendril_limbs.hpp).
+                                static Vec3 chest{0, 0, -1};
+                                static tendril_limbs::Legs walking;
+                                chest += (level - chest) * std::min(1.f, std::clamp(frame.seconds, 0.f, .05f) * (dot(chest, level) < .8f ? 9.f : 2.f));
+                                chest = length(chest) > .1f ? normalized(chest) : level;
+                                const Vec3 across = cross(chest, {0, 1, 0}), eyes = motion.headPose.position;
                                 auto& lines = sets[0];
+                                tendril_limbs::Legs::Body body;
+                                body.back = eyes + Vec3{0, -.62f, 0} - chest * .13f;
+                                body.ahead = chest;
+                                body.right = across;
+                                body.velocity = finite(swingState.velocity) ? swingState.velocity : Vec3{};
+                                body.floor = motion.anchor.y;
+                                body.stands = swingState.status && swingState.grounded;
+                                const auto feet_ = walking.update(frame.seconds, body);
                                 for (unsigned hand = 0; hand < 2; ++hand) {
-                                    const Vec3 side = right * (hand ? 1.f : -1.f);
-                                    const Vec3 root = motion.headPose.position + Vec3{0, -.38f, 0} - level * .2f + side * .1f;
-                                    const Vec3 idle = root + (side * .55f + Vec3{0, .75f, 0} + level * .15f) * outNow;
-                                    Vec3 tip = idle + side * .1f;
+                                    const Vec3 side = across * (hand ? 1.f : -1.f);
+                                    const Vec3 root = eyes + Vec3{0, -.27f, 0} - chest * .08f + side * .17f;
+                                    Vec3 tip = root + side * .25f + Vec3{0, -.45f, 0} + chest * .2f, points_ = chest;
                                     if (motion.swing.hands[hand].tracked) {
-                                        const Vec3 at = motion.grips[hand].position;
-                                        Vec3 more = powers::tendrilBeyond(at - motion.headPose.position, outNow);
+                                        tip = motion.grips[hand].position;
+                                        points_ = motion.grips[hand].orientation.rotate({0, 0, -1});
+                                        Vec3 more = powers::tendrilBeyond(tip - eyes, outNow);
                                         if (length(more) > reach_.tendril[hand] + .3f && length(more) > .01f)
                                             more = normalized(more) * (reach_.tendril[hand] + .1f); // a wall stops it
-                                        tip = root + (at + more - root) * outNow;
+                                        tip += more;
                                     }
+                                    const auto arm = tendril_limbs::arm(root, side, tip, points_, eyes, moment, hand * 2.f);
+                                    const auto leg = tendril_limbs::leg(body.back + side * .1f, side, feet_[hand], eyes, body.stands);
                                     for (unsigned k = 0; k < tendril_rig::points; ++k) {
-                                        const float u = static_cast<float>(k) / (tendril_rig::points - 1);
-                                        lines[hand].at[k] = powers::tendrilAt(root, tip, side, u, moment, hand * 2.f) - motion.anchor;
-                                        lines[hand + 2].at[k] = powers::tendrilAt(root + Vec3{0, .1f, 0}, idle, side, u, moment, hand * 3.f + 1) -
-                                                                motion.anchor;
+                                        lines[hand].at[k] = arm[k] - motion.anchor;
+                                        lines[hand + 2].at[k] = leg[k] - motion.anchor;
                                     }
-                                    lines[hand].thick = lines[hand + 2].thick = std::max(outNow, .02f);
+                                    lines[hand].thick = .8f;
+                                    lines[hand + 2].thick = 1;
                                 }
+                                if (native_body::tendrilsLaid())
+                                    native_body::armless();
                             }
                             native_body::tendrilLines(sets);
                         }

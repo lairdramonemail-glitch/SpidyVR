@@ -93,6 +93,7 @@
 #include "spidy/balance.hpp"
 #include "spidy/jolt.hpp"
 #include "spidy/solid_hand.hpp"
+#include "spidy/tendril_limbs.hpp"
 #include "spidy/takeover.hpp"
 #include "spidy/tendril_rig.hpp"
 #ifdef _WIN32
@@ -15507,6 +15508,18 @@ int main() {
             check(asked==1&&!k.view().on&&t<6&&most>9000&&most<90000,"not once, or it never ends");
             const auto w=takeover::wave(on,44100);check(w.size()>44+2*44100&&w[0]=='R'&&w[8]=='W'&&w.size()%2==0,"no sound");}
         takeover::Takeover k;k.start(true);float t=0;for(;k.view().on&&t<20;t+=1.f/90)k.update(1.f/90,false);check(t<10,"a suit that never comes keeps him covered");
+    });
+    test("tendril limbs: the arm ends in the hand and leaves the eyes free; the legs stand still, step after him one at a time and trail in the air", [] {
+        namespace tl=tendril_limbs;const Vec3 eyes{0,1.7f,0};
+        for(int n=0;n<200;++n){const float a=n*.37f,r=.2f+.017f*n;const Vec3 tip=eyes+Vec3{std::sin(a)*r,-.2f+.5f*std::sin(a*1.7f),-std::cos(a)*r},root{.17f,1.43f,.08f};
+            const auto p=tl::arm(root,{1,0,0},tip,{0,0,-1},eyes,n*.1f,1);check(length(p.front()-root)<1e-3f&&length(p.back()-tip)<1e-3f,"it ends elsewhere than in the hand");
+            for(unsigned k=0;k<p.size();++k)check(finite(p[k])&&(k==0||k+1==p.size()||length(p[k]-eyes)>=tl::eyeRoom-1e-3f),"before his eyes");}
+        tl::Legs legs;tl::Legs::Body b;b.ahead={0,0,-1};b.right={1,0,0};b.floor=0;b.stands=true;b.back={0,1.05f,0};const float dt=1.f/90;
+        auto was=legs.update(dt,b);for(int i=0;i<90;++i){const auto f=legs.update(dt,b);check(length(f[0]-was[0])<1e-4f&&length(f[1]-was[1])<1e-4f,"it slides as he stands");}
+        int steps=0;bool up[2]{};for(int i=0;i<360;++i){b.velocity={0,0,-2.5f};b.back+=b.velocity*dt;const auto f=legs.update(dt,b);for(int k=0;k<2;++k){const bool now=f[k].y>.02f;steps+=now&&!up[k];if(!now&&!up[k])check(length(f[k]-was[k])<1e-3f||i<2,"a foot on the ground slides");up[k]=now;check(finite(f[k])&&length(f[k]-b.back)<2.2f&&f[k].y>-.01f,"a leg left behind");}was=f;}
+        check(steps>8&&steps<60,"it does not walk");
+        b.stands=false;b.velocity={0,-3,-30};for(int i=0;i<200;++i){b.back+=b.velocity*dt;const auto f=legs.update(dt,b);if(i>40)for(const auto& p:f)check(finite(p)&&length(p-b.back)<2.6f,"they do not follow in the air");}
+        b.stands=true;b.velocity={};b.floor=b.back.y-1.05f;for(int i=0;i<90;++i)was=legs.update(dt,b);check(std::abs(was[0].y-b.floor)<1e-3f&&std::abs(was[1].y-b.floor)<1e-3f,"it does not land");
     });
     test("a solid hand: it stops at a wall and slides along it, never comes out behind a post, is not lifted onto a table from under it, and comes free", [] {
         // The world: boxes, met from outside alone.
