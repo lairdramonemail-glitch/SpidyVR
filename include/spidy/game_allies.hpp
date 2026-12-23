@@ -64,9 +64,13 @@ struct Seen {
     float energy = 1, charge[2]{};
     bool cloaked{};
     uint32_t blows{}, count{};
+    float tendril[2]{};
     spidy::powers::Strand strands[spidy::powers::mostStrands];
 };
 Seen powersSeen();
+// Whether the game's archives hold this asset in this size (a mod's): 1, -1
+// for another, 0 not known yet. `what`: its name for the log.
+int archived(uint64_t id, uint32_t bytes, const char* what);
 // The game plays a scene of its own now (a cutscene, a load): they are gone for
 // as long, and beside him again after. Each frame; any thread.
 void scene(bool on);

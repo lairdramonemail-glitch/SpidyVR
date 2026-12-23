@@ -72,6 +72,17 @@ constexpr const char* modSuits[] = {"spiderman_reza_definitive_symbiote", "spide
                                     "spiderman_wendnarb", "spiderman_miles morales animations - access deniied"};
 constexpr const char* blackSuits[] = {"spiderman_reza_definitive_symbiote", "spidermanblack"};
 constexpr const char* civilianSuit = "spiderman_casual";
+// Miles with his mask off: the "Unmasked Miles over Resilient" mod, which puts
+// him, his face with him, in the Resilient suit's place. Known by its size.
+constexpr const char* bareMiles = "spiderman_resilient";
+constexpr uint64_t bareMilesModel = 0x9E7D73D9D9C5FCBFull;
+constexpr uint32_t bareMilesBytes = 8324868;
+bool bareMilesThere() {
+    static std::atomic<int> known{};
+    if (!known.load())
+        known = game_allies::archived(bareMilesModel, bareMilesBytes, "Unmasked Miles");
+    return known.load() > 0;
+}
 constexpr size_t pathSize = 120;
 using ConfigOf = uintptr_t(__fastcall*)(uintptr_t system, uint64_t id);
 using Preload = void(__fastcall*)(uintptr_t system, const char* path);
@@ -85,7 +96,7 @@ using Drop = void(__fastcall*)(uintptr_t helper, const float* velocity, bool not
 uintptr_t base{};
 std::atomic<bool> outfits{}, weapons{};
 bool wornKnown{};
-std::atomic<bool> people{}, peterNow{};
+std::atomic<bool> people{}, peterNow{}, bareNow{}; // bareNow: Miles, his mask off
 std::atomic<uint32_t> formIs{};
 std::atomic<int> blackAsked{};
 std::atomic<bool> blackOn{}, unseenNow{};
@@ -381,7 +392,14 @@ void stepForm() {
     if (now < next)
         return;
     next = now + 2000;
-    const bool miles = powers::milesSuit(wearing(system, record, true));
+    const char* worn = wearing(system, record, true);
+    // Between two suits he wears nothing it knows: a moment more, then.
+    static int unknown{};
+    unknown = worn ? 0 : unknown + 1;
+    if (!worn && unknown < 3)
+        return;
+    bareNow = worn && !std::strcmp(worn, bareMiles) && bareMilesThere();
+    const bool miles = powers::milesSuit(worn) || bareNow.load();
     if (miles != wasMiles) {
         wasMiles = miles;
         game_fp::note(miles ? "miles: he wears Miles's suit" : "miles: another suit");
@@ -410,9 +428,15 @@ void stepOutfit() {
         const auto record = hero.load(std::memory_order_relaxed);
         const bool civilian = ask == 1;
         const char* now = system && record ? wearing(system, record) : nullptr;
-        const bool inShirt = now && !std::strcmp(now, civilianSuit);
+        // Miles has a face of his own to show, if that mod is there.
+        const bool miles = !blackOn.load() && (powers::milesSuit(now) || bareNow.load());
+        const char* const without = miles ? bareMiles : civilianSuit;
+        const bool inShirt = now && !std::strcmp(now, without);
+        const bool can = !miles || bareMilesThere();
+        if (!can)
+            game_fp::note("miles: the mask stays on, the Unmasked Miles mod is not installed");
         // Already so: down with the suit on, or up in the shirt.
-        if (system && !(now && inShirt == civilian)) {
+        if (system && can && !(now && inShirt == civilian)) {
             if (civilian && now) {
                 std::snprintf(suitBefore, sizeof(suitBefore), "%s", now);
                 keepSuit(true);
@@ -421,7 +445,8 @@ void stepOutfit() {
                 keepSuit(false);
             change = {};
             std::snprintf(change.name, sizeof(change.name), "%s",
-                          civilian        ? civilianSuit
+                          civilian        ? without
+                          : miles && !powers::milesSuit(suitBefore) ? "spiderman_spiderverse"
                           : suitBefore[0] ? suitBefore
                                           : suits[0]);
             pathOf(change.name, change.path);
@@ -788,8 +813,10 @@ void stepHome() {
         saves = saves && done >= 0;
         tell(done > 0 ? "GAME SAVED" : "CANNOT SAVE NOW");
     } else if (what == home_spots::Spot::mask) {
-        const bool shirt = !peterNow.load(std::memory_order_relaxed);
-        tell(outfits.load() && hero.load() ? (wanted = shirt ? 1u : 2u, shirt ? "PETER" : "SPIDER-MAN") : "NOT NOW");
+        const bool shirt = !peterNow.load(std::memory_order_relaxed) && !bareNow.load();
+        const bool miles = formIs.load() == static_cast<uint32_t>(powers::Form::miles);
+        tell(outfits.load() && hero.load() ? (wanted = shirt ? 1u : 2u, !shirt ? "SPIDER-MAN" : miles ? "MILES" : "PETER")
+                                           : "NOT NOW");
     } else {
         using foes::Foe;
         const auto one = [&]() -> Foe {
@@ -964,8 +991,8 @@ game_extras::Visit game_extras::visited() {
     return static_cast<Visit>(visitDone.exchange(0));
 }
 bool game_extras::wear(uint64_t heroRecord, bool civilian) {
-    if (!outfits || !heroRecord)
-        return false;
+    if (!outfits || !heroRecord || blackOn.load())
+        return false; // the black suit has no mask to take off
     hero = heroRecord;
     wanted = civilian ? 1u : 2u;
     return true;

@@ -15387,6 +15387,9 @@ int main() {
          run(Power::fist,0,0);run(Power::fist,0,0);for(int i=0;i<10;++i)run(Power::fist,1,0);check(s.charge(0)>0&&s.charge(0)<1&&!s.spend(0),"charged at once");for(int i=0;i<40;++i)run(Power::fist,1,0);
          check(s.charge(0)>=1&&s.charge(1)==0,"never charged");run(Power::fist,0,0);check(s.spend(0)&&!s.spend(0),"not one blow");
          run(Power::cloak,0,0);run(Power::cloak,0,0);run(Power::cloak,0,1);check(s.cloaked(),"no camouflage");for(int i=0;i<72*30;++i)run(Power::cloak,0,0);check(!s.cloaked(),"for ever");}
+        {const Vec3 near_=tendrilBeyond(Vec3{0,-.3f,-.25f},1),out=tendrilBeyond(Vec3{0,-.3f,-.7f},1);
+         check(length(near_)<.001f&&out.z<-2.2f&&std::abs(out.x)<.001f&&length(out)<=tendrilMost+.001f&&length(tendrilBeyond(Vec3{0,-.3f,-.7f},0))<.001f,"a tendril does not reach out as the arm does");
+         const Vec3 root{0,1,0},tip{0,1,-3},side{1,0,0};check(length(tendrilAt(root,tip,side,0,1,0)-root)<.01f&&length(tendrilAt(root,tip,side,1,1,0)-tip)<.01f&&tendrilAt(root,tip,side,.4f,1,0).x>.1f,"a tendril ends elsewhere");}
         const Mark m[]{{1,{0,1,-6}},{2,{.5f,1,-3}},{3,{0,1,4}},{4,{3,1,-3}}};unsigned hit[4]{};
         check(reached({0,1,0},{0,0,-1},9,.85f,m,4,hit,4)==2&&hit[0]==1&&hit[1]==0,"not those before him, the nearest first");
         check(reached({0,1,0},{0,0,-1},9,-1,m,4,hit,3)==3&&hit[0]==1,"not all round");check(reached({0,1,0},{0,0,-1},2,.85f,m,4,hit,4)==0,"too far");

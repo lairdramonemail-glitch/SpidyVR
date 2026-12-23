@@ -5325,9 +5325,13 @@ DWORD WINAPI run(void*) {
                             }
                             if (chosen.chosen >= 0 && form != powers::Form::spider) {
                                 runtime.haptic(hand, .5f);
-                                powerIs = powers::chosen(form, chosen.chosen);
+                                // The tendrils: out, and chosen again, gone.
+                                const auto now = powers::chosen(form, chosen.chosen);
+                                const bool gone = now == powers::Power::tendrils && powerIs == now;
+                                powerIs = gone ? powers::Power::webs : now;
                                 char line[64];
-                                sprintf_s(line, "Power: %s", gadgetName(powers::pictured(powerIs)));
+                                sprintf_s(line, gone ? "Tendrils: gone" : now == powers::Power::tendrils ? "Tendrils: out" : "Power: %s",
+                                          gadgetName(powers::pictured(powerIs)));
                                 message(3, 0, line);
                             } else if (chosen.chosen >= 0) {
                                 runtime.haptic(hand, .5f);
@@ -6786,6 +6790,65 @@ DWORD WINAPI run(void*) {
                                         piece.splat = false;
                                         appendWeb(vertices, piece, viewer, pixelAngle, look);
                                         last = next;
+                                    }
+                                }
+                            }
+                            // The tendrils that are his hands (powers.hpp): from his back to
+                            // where they take hold, open or closed as his hand is; and two
+                            // more over his shoulders.
+                            static float shownOut{};
+                            static int64_t shownAt{};
+                            const bool tendrilsOn = saved->black && saved->power == static_cast<uint32_t>(powers::Power::tendrils);
+                            shownOut = std::clamp(shownOut + (tendrilsOn ? 4.f : -4.f) *
+                                                                 std::clamp(static_cast<float>(shown - shownAt) * 1e-9f, 0.f, .05f), 0.f, 1.f);
+                            shownAt = shown;
+                            if (shownOut > 0 && validTrackedPose(rendered.headPose)) {
+                                const Vec3 look = rendered.headPose.orientation.rotate({0, 0, -1});
+                                const Vec3 level = length(Vec3{look.x, 0, look.z}) > .2f
+                                                       ? normalized(Vec3{look.x, 0, look.z}) : Vec3{0, 0, -1};
+                                const Vec3 right = cross(level, {0, 1, 0});
+                                const float seconds = static_cast<float>(shown % 1'000'000'000'000) * 1e-9f;
+                                const auto tendril = [&](Vec3 root, Vec3 tip, Vec3 side, float thick, float own) {
+                                    Vec3 last = root;
+                                    constexpr int pieces = 16;
+                                    for (int p = 1; p <= pieces; ++p) {
+                                        const float u = static_cast<float>(p) / pieces;
+                                        const Vec3 next = powers::tendrilAt(root, tip, side, u, seconds, own);
+                                        WebLook look_;
+                                        look_.radius = thick * (1 - .5f * u);
+                                        look_.minPixels = 3;
+                                        look_.core = {.01f, .01f, .014f};
+                                        look_.edge = {.07f, .07f, .1f};
+                                        WebLine piece;
+                                        piece.start = last;
+                                        piece.end = next;
+                                        piece.extended = 1;
+                                        piece.splat = false;
+                                        appendWeb(vertices, piece, viewer, pixelAngle, look_);
+                                        last = next;
+                                    }
+                                };
+                                for (unsigned hand = 0; hand < 2; ++hand) {
+                                    const Vec3 side = right * (hand ? 1.f : -1.f);
+                                    const Vec3 root = viewer + Vec3{0, -.38f, 0} - level * .2f + side * .1f;
+                                    // The idle one, higher up.
+                                    tendril(root + Vec3{0, .1f, 0},
+                                            root + (side * .55f + Vec3{0, .75f, 0} + level * .15f) * shownOut, side, .022f, hand * 3.f + 1);
+                                    if (!rendered.swing.hands[hand].tracked)
+                                        continue;
+                                    const Vec3 at = rendered.grips[hand].position + travel;
+                                    Vec3 more = powers::tendrilBeyond(at - viewer, shownOut);
+                                    if (length(more) > seen.tendril[hand] + .3f && length(more) > .01f)
+                                        more = normalized(more) * (seen.tendril[hand] + .1f); // a wall stops it
+                                    const Vec3 tip = root + (at + more - root) * shownOut;
+                                    tendril(root, tip, side, .042f, hand * 2.f);
+                                    // Its claw: three ends, together when it holds.
+                                    const Quat turn = rendered.grips[hand].orientation;
+                                    const float open = 1 - std::clamp(rendered.swing.hands[hand].grip, 0.f, 1.f);
+                                    for (int k = 0; k < 3; ++k) {
+                                        const float a = k * 2.0944f + .5f;
+                                        const Vec3 off = turn.rotate({std::cos(a) * (.03f + .09f * open), std::sin(a) * (.03f + .09f * open), -.17f});
+                                        tendril(tip, tip + off * shownOut, off * .3f, .02f, a);
                                     }
                                 }
                             }

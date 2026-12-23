@@ -732,6 +732,7 @@ void visit(const native_rays::QueryContext& world) {
                                 ((in.hanging && !motion.grounded) || (wall.on && wall.normal.y < -.5f)),
                             in.look, wall.on ? wall.point : holdsAt);
     }
+    Input reaching = in; // with the black suit's tendrils out: their ends
     game_warp::observe(steppedView | (focused ? 2u : 0u), false);
     const Body player{at + Vec3{0, 1, 0}, fresh ? motion.achievedVelocity : Vec3{}, motion.grounded != 0};
     // The grab takes every input sample as it comes, so the swing never sees
@@ -742,7 +743,8 @@ void visit(const native_rays::QueryContext& world) {
         // A press with the hand on the other hand's web takes hold of that
         // web, whatever the hand points at.
         const unsigned onStrand = (solver.onStrand(0) ? 1u : 0u) | (solver.onStrand(1) ? 2u : 0u);
-        game_grab::claim(sampleSeconds, in, world, player, onStrand | noNewWebs);
+        reaching = game_grab::tendrils(sampleSeconds, in, world);
+        game_grab::claim(sampleSeconds, reaching, world, player, onStrand | noNewWebs);
         // The web tie: the click (Command::asks bit 1) with the hands together,
         // one on a web stuck to a surface, the other on a webbed-up enemy.
         // Both webs go to the tie, which draws him over to the surface and
@@ -982,7 +984,7 @@ void visit(const native_rays::QueryContext& world) {
             // A web strike is the player's whole motion: the webs let go, and
             // the web that held the one struck with them.
             fighter.pullTo = game_grab::pullsTo(fighter.pullHand);
-            const auto opened = game_punch::update(sampleSeconds, controllerAims(in), fighter, world);
+            const auto opened = game_punch::update(sampleSeconds, controllerAims(reaching), fighter, world);
             if (opened.strike) {
                 solver.releaseAll();
                 takeoffTransition.reset();

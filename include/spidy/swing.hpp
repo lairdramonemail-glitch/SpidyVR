@@ -253,6 +253,8 @@ struct HandInput {
     // at the side, behind the head), not its buttons. Its grip and trigger
     // count; aim and gripRelativeToHead do not (issue #81).
     bool lost{};
+    // How far beyond his hand this one is: a tendril's end (powers.hpp).
+    Vec3 beyond{};
 };
 struct Input {
     std::array<HandInput, 2> hands{};

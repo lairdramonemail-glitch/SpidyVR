@@ -302,28 +302,32 @@ uintptr_t entryOf(uintptr_t table, unsigned group, uint64_t id) {
     }
     return low < end && value<uint64_t>(ids + low * 8) == id ? value<uintptr_t>(table + 0x20) + low * 12 : 0;
 }
-// Whether the archives hold the second one's better suit. 0: not known yet.
-int enhancedSuit() {
-    static std::atomic<int> known{};
-    if (const int k = known.load())
-        return k;
+// Whether the archives hold this asset in this size, a mod's: 1, or -1 for
+// another; 0: not known yet.
+int archivedAs(uint64_t id, uint32_t bytes, const char* what) {
     __try {
         const auto table = archiveTable.load();
-        const auto entry = table ? entryOf(table, 0, enhancedMaterial) : 0;
         if (!table)
             return 0;
+        const auto entry = entryOf(table, 0, id);
         uint32_t words[3]{};
         if (entry)
             std::memcpy(words, reinterpret_cast<const void*>(entry), sizeof(words));
-        const bool there = words[0] == enhancedBytes || words[1] == enhancedBytes || words[2] == enhancedBytes;
+        const bool there = words[0] == bytes || words[1] == bytes || words[2] == bytes;
         char line[128];
-        std::snprintf(line, sizeof(line), "allies: Enhanced TASM 2 suit %s (%u %u %u)",
-                      there ? "installed, he wears it" : "not installed, the game's own", words[0], words[1], words[2]);
+        std::snprintf(line, sizeof(line), "mods: %s %s (%u %u %u)", what, there ? "installed" : "not installed", words[0],
+                      words[1], words[2]);
         game_fp::note(line);
-        known = there ? 1 : -1;
+        return there ? 1 : -1;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        known = -1;
+        return -1;
     }
+}
+// Whether the second one has his better suit.
+int enhancedSuit() {
+    static std::atomic<int> known{};
+    if (!known.load())
+        known = archivedAs(enhancedMaterial, enhancedBytes, "Enhanced TASM 2 suit");
     return known;
 }
 const char* modelPath(unsigned i) {
@@ -895,6 +899,7 @@ bool step(bool inGame, bool street) {
         seenNow.charge[1] = e.charge[1];
         seenNow.cloaked = e.cloaked != 0;
         seenNow.blows = e.powerBlows;
+        std::copy(e.tendril, e.tendril + 2, seenNow.tendril);
         seenNow.count = std::min<uint32_t>(e.strandCount, powers::mostStrands);
         std::copy(std::begin(e.strands), std::end(e.strands), std::begin(seenNow.strands));
         boutNow = {training != 0, e.knocked, e.launches, e.impacts, e.struck, e.blocked, e.recovered, e.impact};
@@ -1041,6 +1046,9 @@ template <class F> bool hook(uintptr_t rva, void* detour, F& original) {
 }
 } // namespace
 
+int game_allies::archived(uint64_t id, uint32_t bytes, const char* what) {
+    return archivedAs(id, bytes, what);
+}
 void game_allies::install(uintptr_t gameBase) {
     base = gameBase;
     ready = originalGadget ? std::all_of(std::begin(checks) + 1, std::end(checks), same)

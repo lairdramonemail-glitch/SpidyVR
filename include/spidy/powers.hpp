@@ -111,10 +111,8 @@ class Source {
             return .3f;
         case Power::chain:
             return .24f;
-        case Power::tendrils:
-            return .4f;
         case Power::slam:
-            return .45f;
+            return .12f; // the black suit is there at any time
         default:
             return 0;
         }
@@ -231,6 +229,28 @@ inline unsigned reached(Vec3 from, Vec3 way, float reach, float narrow, const Ma
         n = std::min(n + 1, most);
     }
     return n;
+}
+// The black suit's tendrils (the player, December 22: "control the tendrils
+// instead of hands ... with a toggle", "act as regular hands but stronger").
+// Close to him one is where the hand is; reached out, it goes on far beyond.
+// arm: the hand from the head, in the world. How much further than the hand.
+constexpr float tendrilFrom = .3f, tendrilTimes = 6, tendrilMost = 3;
+constexpr Vec3 tendrilRoot{0, -.3f, 0}; // the chest, from the head
+inline Vec3 tendrilBeyond(Vec3 arm, float out) {
+    const Vec3 way = arm - tendrilRoot;
+    const float d = length(way);
+    if (!finite(arm) || !(d > .05f))
+        return {};
+    return way * (std::clamp((d - tendrilFrom) * tendrilTimes, 0.f, tendrilMost) * std::clamp(out, 0.f, 1.f) / d);
+}
+// A point of one from its root at the back to its tip: out to the side and up
+// first, then along the arm, and never quite still.
+inline Vec3 tendrilAt(Vec3 root, Vec3 tip, Vec3 side, float u, float seconds, float own) {
+    const float far = length(tip - root);
+    const Vec3 bend = root + (tip - root) * .35f + side * (.18f + .12f * far) + Vec3{0, .16f + .1f * far, 0};
+    const float v = 1 - u, sway = std::sin(3.14159265f * u) * std::min(.05f * far, .09f);
+    return root * (v * v) + bend * (2 * u * v) + tip * (u * u) +
+           (side * std::sin(seconds * 2.3f + own + u * 7) + Vec3{0, std::cos(seconds * 1.9f + own * 2 + u * 6), 0}) * sway;
 }
 // What is drawn: a bolt or a tendril from one place to another for a moment.
 struct Strand {

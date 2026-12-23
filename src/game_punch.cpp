@@ -847,7 +847,7 @@ Opened game_punch::update(float seconds, const Input& in, const Player& player, 
         hands[i] = {in.focused && h.tracked, h.aim.position + h.aim.orientation.rotate({0, 0, -fistAhead}),
                     toWorld.rotate(h.gripRelativeToHead), ((player.busy >> i) & 1) != 0};
         if (hands[i].tracked) {
-            head += hands[i].fist - hands[i].relative;
+            head += hands[i].fist - h.beyond - hands[i].relative;
             ++tracked;
         }
     }

@@ -58,6 +58,9 @@ void stop();
 // A blow of `kind` the actor `damager` (the player's record) landed on an
 // enemy. Any thread; the game hears of it in the next frame().
 void earn(uint64_t damager, Kind kind);
+// The meter of this actor is kept full (the player, December 22: "in symbiote
+// mode he can always do a finisher"); 0: as the game has it. Any thread.
+void keepFull(uint64_t record);
 // The game's main thread: what was earned since the last frame goes to the
 // meter of the damager's own HeroSpiderAssaultManager.
 void frame();

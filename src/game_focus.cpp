@@ -30,6 +30,7 @@ using Earn = void (*)(void*, uint32_t, uint32_t);
 
 uintptr_t base{};
 std::atomic<bool> enabled{};
+std::atomic<uint64_t> full{}; // whose meter is kept full
 // The queue and SpidyFocusData, both under this lock.
 SRWLOCK lock = SRWLOCK_INIT;
 // The blows waiting for the main thread, in order.
@@ -90,6 +91,22 @@ bool give(uintptr_t manager, Kind kind) {
         return false;
     }
 }
+bool fill(uintptr_t manager) {
+    __try {
+        const auto count = std::min(*reinterpret_cast<const uint32_t*>(manager + segmentCountAt), mostSegments);
+        for (uint32_t i = 0; i < count; ++i) {
+            const auto segment = reinterpret_cast<float*>(manager + segmentsAt + 8ull * i);
+            if (!(segment[1] > 0) || !std::isfinite(segment[1]))
+                continue;
+            const float to = i + 1 == count ? segment[1] * .99f : segment[1];
+            if (segment[0] < to)
+                segment[0] = to;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
 // The meter: its segments' fill and their most.
 void meter(uintptr_t manager, float& now, float& most) {
     now = most = 0;
@@ -143,9 +160,22 @@ void game_focus::earn(uint64_t damager, Kind kind) {
     });
     ReleaseSRWLockExclusive(&lock);
 }
+void game_focus::keepFull(uint64_t record) {
+    full = record;
+}
 void game_focus::frame() {
     if (!enabled.load(std::memory_order_relaxed))
         return;
+    if (const uint64_t record = full.load(std::memory_order_relaxed)) {
+        // Filled but for the last of it, which the game gives itself: so it
+        // tells whoever waits for a full one.
+        const auto manager = managerOf(record);
+        float now{}, most{};
+        if (manager)
+            meter(manager, now, most);
+        if (most > 0 && now < most - .01f && fill(manager))
+            give(manager, Kind::meleeDefault);
+    }
     Pending batch[queueSize];
     AcquireSRWLockExclusive(&lock);
     const unsigned count = queued;

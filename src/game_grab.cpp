@@ -197,7 +197,7 @@ struct Rival {
     rival::Mirror::Out does;
 };
 Rival rivals[rival::most];
-std::atomic<bool> symbioteOn{}; // powers.hpp
+std::atomic<bool> symbioteOn{}, tendrilsOut{}; // powers.hpp
 bool isRival(uint64_t record) {
     return record && (record == rivals[0].record || record == rivals[1].record);
 }
@@ -366,7 +366,7 @@ bool bones(const Candidate& c, Bones& out) {
 GrabTarget described(const Candidate& c, Vec3 centre, Vec3 velocity) {
     const auto s = shape(c);
     GrabTarget out{c.record, s.core, centre, velocity, s.mass, s.radius};
-    out.heavy = brute(c);
+    out.heavy = brute(c) && !tendrilsOut.load(); // a tendril lifts him alone
     return out;
 }
 class Targets final : public TargetQueries {
@@ -2096,12 +2096,6 @@ void stepOverhead(float dt, const WorldQueries& world) {
 namespace {
 powers::Source source;
 powers::Strand strands[powers::mostStrands];
-struct Pulled { // by a tendril: up, and down again
-    uint64_t record{}, machine{};
-    float left{};
-    unsigned strand{};
-};
-Pulled pulled[3];
 uint64_t strongHealth{}, strongHealthOf{};
 float strongLeft = -1;
 unsigned strandNext{};
@@ -2151,6 +2145,7 @@ bool game_grab::powers(float dt, const Input& in, const bool (&free)[2], const W
     const auto power = form == Form::spider ? Power::webs : static_cast<Power>(allyData.power);
     ReleaseSRWLockShared(&allyLock);
     symbioteOn = form == Form::symbiote;
+    game_focus::keepFull(form == Form::symbiote ? hero : 0);
     for (auto& s : strands)
         s.left = std::max(0.f, s.left - dt);
     // The black suit: a blow at him takes half of what it would.
@@ -2174,44 +2169,8 @@ bool game_grab::powers(float dt, const Input& in, const bool (&free)[2], const W
     float trigger[2]{};
     for (int i = 0; i < 2; ++i)
         trigger[i] = in.hands[i].tracked ? in.hands[i].trigger : 0.f;
-    const auto fire = source.update(dt, power, trigger, free);
-    // The tendrils: those they have go up, and are slammed down.
-    for (auto& p : pulled) {
-        if (!p.record)
-            continue;
-        const float before = p.left;
-        p.left -= dt;
-        Vec3 at{};
-        const Candidate* c{};
-        for (const auto& each : candidates)
-            if (each.record == p.record)
-                c = &each;
-        if (!c || !game_targets::position(*c, at)) {
-            p = {};
-            continue;
-        }
-        strands[p.strand].from = heroBody.position + Vec3{0, .35f, 0};
-        strands[p.strand].to = at + Vec3{0, shape(*c).lift, 0};
-        if (p.left > .28f) {
-            native_bodies::fling(p.machine, p.record, {0, 9, 0}, false);
-        } else if (before > .28f) {
-            native_bodies::Damage d;
-            d.victim = p.record;
-            d.damager = hero;
-            d.point = at + Vec3{0, 1.5f, 0};
-            d.direction = {0, -1, 0};
-            d.normal = {0, 1, 0};
-            d.amount = 38;
-            d.type = 7;
-            d.knockback = 5;
-            d.knockbackAmount = knockAmount;
-            native_bodies::damage(d);
-        } else {
-            native_bodies::fling(p.machine, p.record, {0, -20, 0}, false);
-        }
-        if (p.left <= 0)
-            p = {};
-    }
+    // With the tendrils out the triggers are the web shooters' as ever.
+    const auto fire = source.update(dt, power == Power::tendrils ? Power::webs : power, trigger, free);
     uint32_t burst{}, struckNow{};
     Vec3 burstAt{}, burstWay{};
     if (fire.hand >= 0) {
@@ -2272,33 +2231,6 @@ bool game_grab::powers(float dt, const Input& in, const bool (&free)[2], const W
                 strandOf(from, from + way * 14, 1, .25f);
             }
             note("miles: lightning web");
-        } else if (fire.power == Power::tendrils) {
-            const Vec3 back = heroBody.position + Vec3{0, .35f, 0};
-            const unsigned most = reached(heroBody.position, way, 11, .2f, marks, n, hit, 6);
-            unsigned taken{};
-            for (unsigned k = 0; k < most && taken < 3; ++k) {
-                const auto* c = who[hit[k]];
-                if (!c->machine || brute(*c) || (c->traits & game_targets::boss) || !seen(hit[k]))
-                    continue;
-                native_bodies::Damage d;
-                d.victim = c->record;
-                d.damager = hero;
-                d.point = marks[hit[k]].chest;
-                d.direction = {0, 1, 0};
-                d.normal = {0, -1, 0};
-                d.amount = 6;
-                d.type = 7;
-                d.knockback = 5;
-                d.knockbackAmount = knockAmount;
-                d.impulse = knockImpulse;
-                native_bodies::damage(d);
-                pulled[taken++] = {c->record, c->machine, .8f, strandOf(back, marks[hit[k]].chest, 2, .85f)};
-                ++struckNow;
-            }
-            if (!taken)
-                for (int k = -1; k <= 1; ++k)
-                    strandOf(back, back + way * 5 + Vec3{0, .3f * k, 0} + cross(way, {0, 1, 0}) * static_cast<float>(k), 2, .35f);
-            note("symbiote: tendrils");
         } else if (fire.power == Power::slam) {
             const unsigned most = reached(heroBody.position, way, 8, -1, marks, n, hit, 8);
             for (unsigned k = 0; k < most; ++k) {
@@ -2346,14 +2278,52 @@ bool game_grab::powers(float dt, const Input& in, const bool (&free)[2], const W
         allyData.burstWay = burstWay;
     }
     ReleaseSRWLockExclusive(&allyLock);
-    return power != Power::webs;
+    return power != Power::webs && power != Power::tendrils;
+}
+Input game_grab::tendrils(float dt, const Input& in, const WorldQueries& world) {
+    static float out{};
+    AcquireSRWLockShared(&allyLock);
+    const bool on = allyData.form == static_cast<uint32_t>(powers::Form::symbiote) &&
+                    allyData.power == static_cast<uint32_t>(powers::Power::tendrils);
+    ReleaseSRWLockShared(&allyLock);
+    dt = std::isfinite(dt) ? std::clamp(dt, 0.f, .1f) : 0.f;
+    out = std::clamp(out + (on ? dt : -dt) * 4, 0.f, 1.f);
+    if (tendrilsOut.exchange(on) != on)
+        note(on ? "symbiote: tendrils out" : "symbiote: tendrils gone");
+    Input r = in;
+    float beyond[2]{};
+    if (out > 0)
+        for (int i = 0; i < 2; ++i) {
+            auto& h = r.hands[i];
+            if (!h.tracked || !finite(h.aim.position) || !finite(h.gripRelativeToHead))
+                continue;
+            Vec3 more = powers::tendrilBeyond(trackingTurn(in).rotate(h.gripRelativeToHead), out);
+            const float d = length(more);
+            if (!(d > .01f))
+                continue;
+            const Vec3 way = more / d;
+            if (const auto wall = world.cityRaycast(h.aim.position, way, d + .15f); wall && finite(wall->point))
+                more = way * std::clamp(length(wall->point - h.aim.position) - .15f, 0.f, d);
+            beyond[i] = length(more);
+            h.beyond = more;
+            h.aim.position += more;
+            h.palm.position += more;
+        }
+    AcquireSRWLockExclusive(&allyLock);
+    allyData.tendril[0] = beyond[0];
+    allyData.tendril[1] = beyond[1];
+    ReleaseSRWLockExclusive(&allyLock);
+    return r;
+}
+bool game_grab::symbiote() {
+    return symbioteOn.load();
 }
 game_grab::Boost game_grab::landing(int hand, uint64_t target, Vec3 point, float strength) {
     Boost out;
     source.uncover();
     if (symbioteOn.load()) {
         // The black suit: all but the lightest sends him flying, and feeds it.
-        out.times = 1.9f;
+        out.times = tendrilsOut.load() ? 2.8f : 1.9f;
         out.fly = strength > .2f;
         float now{}, most{};
         if (strongHealth && read(strongHealth + 0x88, &now, 4) && read(strongHealth + 0x80, &most, 4) && now > 0 && most > 0) {
