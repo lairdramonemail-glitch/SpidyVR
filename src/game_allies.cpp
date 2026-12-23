@@ -726,18 +726,27 @@ void talk(const allies::Exchange& e, uint64_t now) {
         const bool both = wanted == 3 && dice % 4 != 0 && playOne(together, last);
         if (!both)
             sayOwn(wanted == 3 ? dice >> 4 & 1 : wanted - 1, takeIdle);
-        chatMs = now + 45000 + dice % 40000;
+        chatMs = now + 30000 + dice % 30000;
     }
     const bool struck = e.blows != blowsHeard, ended = e.fightsOver != fightsHeard,
                finished = e.finishers != finishersHeard;
     finishersHeard = e.finishers;
     blowsHeard = e.blows;
     fightsHeard = e.fightsOver;
-    if (!wanted || !(struck || ended) || now < talkMs || now - talkMs < (ended ? 2500u : finished ? 4500u : 8000u))
+    // A finishing move always has its line, one of the fight's (the player,
+    // December 23); it waits for the one being said.
+    static uint64_t finishedMs{};
+    if (finished)
+        finishedMs = now;
+    const bool finisher = finishedMs && now - finishedMs < 3000;
+    if (!wanted || !(struck || ended || finisher) || now < talkMs || now - talkMs < (finisher ? 300u : ended ? 2500u : 8000u))
         return;
     const unsigned dice = static_cast<unsigned>(now * 2654435761u >> 16);
     const unsigned who = wanted == 3 ? dice & 1 : wanted - 1;
-    say(who, ended ? over : (dice >> 1) % 6 == 5 ? praise : fight1 + (dice >> 1) % 5);
+    // After the last of them, the fight is over: that line, not another.
+    const bool done = ended && !finisher;
+    finishedMs = 0;
+    say(who, done ? over : (dice >> 1) % 6 == 5 ? praise : fight1 + (dice >> 1) % 5);
 }
 // Whether somebody of a fight still stands: his actor, with hit points left.
 // (The game takes the beaten away itself.)
