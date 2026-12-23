@@ -79,6 +79,8 @@ void release(uint64_t actor);
 // had struck whatever it struck. All in real time. False until the actor is
 // freed and seen in a step.
 bool predicted(uint64_t actor, Vec3& centre, Vec3& velocity, Vec3& measured);
+// What it weighs, kg, by its own motion; 0 where that says nothing sensible.
+float weightOf(uint64_t actor);
 // Bots on a web. BotStateFlung is the game's own launched reaction: the bot
 // flails through the air at a velocity, then lands (BotStateGroundFlop, then
 // BotStateStunned). While it flies, its driver BotStateFlungLocal (the

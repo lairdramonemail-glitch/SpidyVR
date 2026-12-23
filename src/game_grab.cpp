@@ -6,6 +6,7 @@
 // would not fling, is steered through his mover, the game's rays keeping him
 // out of walls and the ground.
 #include "spidy/balance.hpp"
+#include "spidy/jolt.hpp"
 #include "spidy/ledge_care.hpp"
 #include "spidy/game_grab.hpp"
 #include "spidy/allies.hpp"
@@ -528,7 +529,10 @@ class Targets final : public TargetQueries {
         if (!t || t->gone || !t->seen)
             return {};
         const auto s = shape(t->who);
-        return GrabTarget{id, s.core, t->position, t->velocity, s.mass, s.radius};
+        GrabTarget out{id, s.core, t->position, t->velocity, s.mass, s.radius};
+        if (s.core == TargetKind::Object && t->actor)
+            out.weight = native_bodies::weightOf(t->actor);
+        return out;
     }
     // Body userData (+0x98) carries its actor's handle in the low 32 bits.
     std::optional<std::uint64_t> owner(std::uint64_t surface) const override {
@@ -759,12 +763,19 @@ struct Unsteady {
     Vec3 pull{};           // this step's
     float still{}, idle{};
     bool driven{}, held{};
+    jolt::Jolts parts; // jolt.hpp
+    jolt::Pose jolted;
+    bool breaks{}, drops{};
+    Vec3 last{};
 };
 std::vector<Unsteady> unsteady;
 struct Kick {
     uint64_t who{};
     Vec3 change{};
+    Vec3 point{}, way{}; // a blow: where, and which way it went
+    int level = -1;      // its knockback; -1 no blow
 };
+float fistPeak[2]{};     // how fast each hand has just been, m/s
 SRWLOCK kickLock = SRWLOCK_INIT;
 Kick kicks[16]{};
 unsigned kickCount{};
@@ -782,9 +793,12 @@ void unbalance(uint64_t who, Vec3 change) {
 void sawBlow(const native_bodies::Damage& d) {
     if (d.damager != hero || d.amount <= .02f || d.knockback >= 4 || (d.type != 1 && d.type != 7) || d.statusType >= 0)
         return;
-    const Vec3 level{d.direction.x, 0, d.direction.z};
-    if (length(level) > .1f)
-        unbalance(d.victim, normalized(level) * (d.knockback <= 1 ? .75f : d.knockback == 2 ? 1.2f : 1.7f));
+    if (!balanced.load(std::memory_order_relaxed) || !d.victim || !finite(d.direction) || length(d.direction) < .1f)
+        return;
+    AcquireSRWLockExclusive(&kickLock);
+    if (kickCount < std::size(kicks))
+        kicks[kickCount++] = {d.victim, {}, d.point, normalized(d.direction), std::max(d.knockback, 0)};
+    ReleaseSRWLockExclusive(&kickLock);
 }
 bool stands(const Candidate& c) {
     return c.kind == Kind::bot && !isRival(c.record) && !(c.traits & (game_targets::boss | game_targets::vehicle)) && game_targets::live(base, c) &&
@@ -843,6 +857,44 @@ Vec3 steps(uint64_t who) {
     const auto* u = unsteadyOf(who, false);
     return u && u->out.active ? u->out.travel : Vec3{};
 }
+// A blow: the part of him it lands on, as hard as the fist was fast.
+void struckAt(Unsteady& u, const Kick& k) {
+    Bones b;
+    if (!bones(u.who, b) || b.joints.pelvis < 0 || b.joints.chest < 0 || b.joints.head < 0)
+        return;
+    jolt::Body body;
+    body.pelvis = b.at(b.joints.pelvis);
+    body.chest = b.at(b.joints.chest);
+    body.head = limbs::headCentre(body.chest, b.at(b.joints.head));
+    for (unsigned i = 0; i < 2; ++i) {
+        const auto &arm = b.joints.limb[i], &leg = b.joints.limb[i + 2];
+        if (arm.root < 0 || arm.mid < 0 || arm.end < 0 || leg.root < 0 || leg.mid < 0 || leg.end < 0)
+            return;
+        body.shoulder[i] = b.at(arm.root);
+        body.elbow[i] = b.at(arm.mid);
+        body.hand[i] = b.at(arm.end);
+        body.hip[i] = b.at(leg.root);
+        body.knee[i] = b.at(leg.mid);
+        body.foot[i] = b.at(leg.end);
+    }
+    auto part = jolt::partAt(body, k.point);
+    if (part == jolt::none)
+        part = jolt::chest; // the game's own blow, told at his feet
+    float hard = k.level <= 1 ? .75f : k.level == 2 ? 1.1f : 1.6f;
+    unsigned nearer = length(palms[0] - k.point) < length(palms[1] - k.point) ? 0 : 1;
+    if (palmsKnown[nearer] && length(palms[nearer] - k.point) < .7f && fistPeak[nearer] > .5f)
+        hard = std::clamp(fistPeak[nearer] / 3.2f, .4f, 2.2f);
+    const auto out = u.parts.strike(part, k.way, hard, brute(u.who) ? 2.6f : 1.f);
+    u.body.push(out.push * (brute(u.who) ? 1.6f : 1.f)); // his weight counts once
+    u.breaks |= out.interrupts;
+    u.drops |= out.drops && !brute(u.who);
+    u.last = k.way;
+    if (limbCalls.note) {
+        char line[80];
+        std::snprintf(line, sizeof(line), "balance: struck at the %s, %.2f%s", jolt::names[part], hard, u.drops ? ", his leg gives" : "");
+        limbCalls.note(line);
+    }
+}
 void stepBalance(float dt) {
     balanced = balanceWanted.load();
     Kick now[16];
@@ -858,8 +910,12 @@ void stepBalance(float dt) {
         return;
     }
     for (unsigned i = 0; i < n; ++i)
-        if (auto* u = unsteadyOf(now[i].who, true))
-            u->body.push(now[i].change);
+        if (auto* u = unsteadyOf(now[i].who, true)) {
+            if (now[i].level >= 0)
+                struckAt(*u, now[i]);
+            else
+                u->body.push(now[i].change);
+        }
     for (auto& u : unsteady)
         u.held = false;
     // What the hands pull him by.
@@ -903,10 +959,21 @@ void stepBalance(float dt) {
         in.from = heroBody.position;
         in.feet = {at + u.ankle[0], at + u.ankle[1]};
         in.pull = u.pull;
-        in.sturdy = brute(u.who) ? 2.6f : 1.f;
+        in.sturdy = (brute(u.who) ? 2.6f : 1.f) * u.parts.steadiness();
         in.held = u.held;
         u.pull = {};
         u.out = u.body.update(in);
+        u.jolted = u.parts.update(dt);
+        if (u.drops && !u.out.falls) {
+            u.out.falls = true;
+            u.out.fall = Vec3{u.last.x, 0, u.last.z} * 1.2f + Vec3{0, .3f, 0};
+        }
+        if (u.breaks) {
+            u.breaks = false;
+            u.out.interrupts = true;
+        }
+        if (u.parts.dazed())
+            u.out.unsteady = std::max(u.out.unsteady, .5f);
         if (u.out.falls) {
             const Vec3 fall = u.out.fall;
             const Candidate who = u.who;
@@ -919,7 +986,7 @@ void stepBalance(float dt) {
             }
             continue;
         }
-        if (u.out.active) {
+        if (u.out.active || u.jolted.any || u.parts.dazed()) {
             u.idle = 0;
             // As he loses it he stops what he was at, and he starts nothing
             // new before he has it back; a brute minds only the step.
@@ -1425,6 +1492,7 @@ void grip(Tracked& t, const TargetCommand& c, float dt, const WorldQueries& worl
 struct Kept {
     uint64_t who{};
     Vec3 axis[3]{}; // the thing's own, as the hand sees them
+    bool told{};
 };
 Kept kept[2];
 void keepTurned(float dt) {
@@ -1451,7 +1519,16 @@ void keepTurned(float dt) {
             off += cross(now[a], palmTurns[i].rotate(k.axis[a])) * .5f;
         // In two hands neither wrist alone turns it.
         const auto& o = core.grabs()[1 - i];
-        const float share = o.phase != GrabPhase::None && o.byHand && o.target == g.target ? .5f : 1.f;
+        const bool both = o.phase != GrabPhase::None && o.byHand && o.target == g.target;
+        const float weight = native_bodies::weightOf(entity);
+        // A heavy one turns after the wrist, as it moves after the hand.
+        const float share = (both ? .5f : 1.f) / (1 + std::max(0.f, weight - 3) / (both ? 45.f : 18.f));
+        if (!k.told && weight > 0 && limbCalls.note) {
+            k.told = true;
+            char line[64];
+            std::snprintf(line, sizeof(line), "hands: it weighs %.1f kg", weight);
+            limbCalls.note(line);
+        }
         for (auto& c : commands)
             if (c.id == g.target && c.spins && !c.thrown && finite(off))
                 c.spin += off * (share * std::min(35.f, .6f / std::max(dt, .001f)));
@@ -3121,7 +3198,8 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
             h.foot[0] = u.out.foot[0];
             h.foot[1] = u.out.foot[1];
             h.feet = u.out.feet;
-            h.unsteady = u.out.unsteady;
+            h.unsteady = u.out.active ? u.out.unsteady : 0.f;
+            h.jolt = u.jolted;
         };
         for (auto& t : tracked) {
             if (t.gone || (t.who.kind != Kind::bot && !t.carried) || n >= limbs::most || ties.tied(t.who.record))
@@ -3151,15 +3229,15 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
                 }
             if (!mine)
                 t.handHeld = 0;
-            if (const auto* u = unsteadyOf(t.who.record, false); u && u->out.active && !h.limp) {
+            if (const auto* u = unsteadyOf(t.who.record, false); u && (u->out.active || u->jolted.any) && !h.limp) {
                 balanceOf(*u, h);
                 shownUnsteady |= 1u << (u - unsteady.data());
             }
-            if (mine || h.limp || h.feet > 0)
+            if (mine || h.limp || h.feet > 0 || h.jolt.any)
                 holds[n++] = h;
         }
         for (size_t k = 0; k < unsteady.size() && n < limbs::most; ++k)
-            if (unsteady[k].out.active && !((shownUnsteady >> k) & 1u)) {
+            if ((unsteady[k].out.active || unsteady[k].jolted.any) && !((shownUnsteady >> k) & 1u)) {
                 limbs::Hold h{unsteady[k].who.record};
                 balanceOf(unsteady[k], h);
                 holds[n++] = h;
@@ -3190,6 +3268,7 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
             if (dt > 0 && palmsKnown[i] && length(from - palmBefore[i]) < .5f)
                 palmSpeed[i] = (from - palmBefore[i]) * (1 / dt);
             palmBefore[i] = from;
+            fistPeak[i] = std::max(length(palmSpeed[i]), fistPeak[i] - 14 * dt);
         }
         const Vec3 eyes = heroBody.position + Vec3{0, .6f, 0}, shoulder = heroBody.position + Vec3{0, .4f, 0};
         for (const auto& c : candidates) {

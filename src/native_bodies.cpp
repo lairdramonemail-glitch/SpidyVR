@@ -122,6 +122,7 @@ struct Followed {
     Vec3 measured{};       // velocity in the world's time before that step
     Vec3 next{};           // velocity in the world's time through that step, contacts aside
     Vec3 gravity{};        // its motion's gravity, metres per second squared
+    float weight{};        // kg, by its motion; 0 not known
     float dt{}, real{};    // the step's physics length and the world's time in it
     bool dynamic{}, driven{};
     // Spidy keeps it in the world's time: the web moves it, or it flies free
@@ -331,6 +332,24 @@ Vec3 gravityOf(uintptr_t world, uintptr_t motion) {
     if (entries && properties != 0xffff)
         read(entries + properties * 0x70ull + 8, &factor, sizeof(factor));
     return std::isfinite(factor) && finite(g) ? g * factor : Vec3{};
+}
+// Its mass: the inverse inertia about its three axes and, last, the inverse
+// mass. Believed only when the four go together as a real thing's do: a
+// radius of gyration of centimetres to metres about each axis.
+float weightBy(uintptr_t motion) {
+    float inverse[4]{};
+    if (!read(motion + 0x20, inverse, sizeof(inverse)))
+        return 0;
+    for (const float v : inverse)
+        if (!std::isfinite(v) || v <= 0)
+            return 0;
+    const float mass = 1 / inverse[3];
+    if (!(mass > .02f && mass < 20000))
+        return 0;
+    for (int i = 0; i < 3; ++i)
+        if (const float gyration = std::sqrt(inverse[3] / inverse[i]); !(gyration > .003f && gyration < 6))
+            return 0;
+    return mass;
 }
 // A motion's angular velocity about world axes: it keeps it about its body's
 // axes (+0x50), turned by its orientation (+0x10, x y z w), as
@@ -726,6 +745,7 @@ void apply(uintptr_t world, const void* input) {
             read(motion, &f.centre, sizeof(Vec3));
             read(motion + 0x40, &velocity, sizeof(Vec3));
             f.gravity = gravityOf(world, motion);
+            f.weight = weightBy(motion);
             // Its real velocity: in the time of the step that gave it.
             f.measured = velocity * previousScale;
             const bool web = slot && ready && (slot->controlling || slot->launching);
@@ -1125,6 +1145,15 @@ bool native_bodies::predicted(uint64_t actor, Vec3& centre, Vec3& velocity, Vec3
         }
     ReleaseSRWLockShared(&lock);
     return found;
+}
+float native_bodies::weightOf(uint64_t actor) {
+    AcquireSRWLockShared(&lock);
+    float weight{};
+    for (const auto& f : followed)
+        if (f.actor == actor && f.step && f.dynamic)
+            weight = f.weight;
+    ReleaseSRWLockShared(&lock);
+    return weight;
 }
 bool native_bodies::fling(uint64_t machine, uint64_t record, Vec3 velocity, bool request) {
     if (!enabled || !machine || !record || !finite(velocity))

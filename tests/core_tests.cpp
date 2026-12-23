@@ -91,6 +91,7 @@
 #include <string>
 #include <vector>
 #include "spidy/balance.hpp"
+#include "spidy/jolt.hpp"
 #include "spidy/tendril_rig.hpp"
 #ifdef _WIN32
 #include "spidy/game_targets.hpp"
@@ -15493,6 +15494,41 @@ int main() {
         const auto w=run(0,5,1,2);check(!w.fell&&w.steps>=3&&w.moved>.8f,"led by the hand he does not walk");
         check(!run(0,2,1,2).steps,"a light hand drags him");
         balance::Balance q;balance::Input in;in.dt=1.f/90;in.feet={Vec3{.1f,.08f,0},Vec3{-.1f,.08f,0}};check(!q.update(in).active&&!q.on(),"he sways by himself");
+    });
+    test("jolt: a blow finds the part it lands on, and that part does what it should", [] {
+        const Man man;const auto at=[&](int j){return guard_pose::at(man.rest.data(),j);};const auto& J=man.rig.joints;
+        jolt::Body b;b.pelvis=at(J.pelvis);b.chest=at(J.chest);b.head=limbs::headCentre(b.chest,at(J.head));
+        for(unsigned i=0;i<2;++i){b.shoulder[i]=at(J.limb[i].root);b.elbow[i]=at(J.limb[i].mid);b.hand[i]=at(J.limb[i].end);b.hip[i]=at(J.limb[i+2].root);b.knee[i]=at(J.limb[i+2].mid);b.foot[i]=at(J.limb[i+2].end);}
+        const Vec3 front{0,0,.12f};
+        check(jolt::partAt(b,b.head+front)==jolt::head&&jolt::partAt(b,b.chest+Vec3{0,-.02f,.14f})==jolt::chest&&jolt::partAt(b,b.pelvis+Vec3{0,.06f,.14f})==jolt::gut,"head, chest or gut taken for another");
+        for(unsigned i=0;i<2;++i)check(jolt::partAt(b,(b.elbow[i]+b.hand[i])*.5f+Vec3{0,0,.04f})==(i?jolt::rightArm:jolt::leftArm)&&jolt::partAt(b,b.knee[i]+Vec3{0,0,.06f})==(i?jolt::rightLeg:jolt::leftLeg),"an arm or a leg taken for another");
+        check(jolt::partAt(b,b.head+Vec3{0,3,0})==jolt::none,"a blow in the air hit him");
+        for(const auto part:{jolt::head,jolt::chest,jolt::gut,jolt::leftArm,jolt::rightLeg}){
+            jolt::Jolts j;const auto o=j.strike(part,{0,0,-1},1);check(length(o.push)>.2f&&length(o.push)<1.3f&&std::abs(o.push.y)<1e-6f&&!o.drops,"his balance is not told");
+            float most=0;jolt::Pose p;for(int i=0;i<27;++i){p=j.update(1.f/90);most=std::max({most,-p.head.z,-p.chest.z,-p.gut.z,-p.arm[0].z,p.knee[1]});}
+            check(most>.05f,"nothing moved");for(int i=0;i<270;++i)p=j.update(1.f/90);check(!p.any&&!j.dazed(),"it never ends");}
+        jolt::Jolts l;check(!l.strike(jolt::leftLeg,{0,0,-1},1).drops&&l.strike(jolt::leftLeg,{0,0,-1},1).drops,"the same leg twice does not bring him down");
+        jolt::Jolts light,hard;light.strike(jolt::head,{0,0,-1},.4f);hard.strike(jolt::head,{0,0,-1},2);check(!light.dazed()&&hard.dazed(),"a tap dazes, or a haymaker does not");
+    });
+    test("limbs: struck, his head goes with the blow, his belly folds, his knee gives, and his feet stay", [] {
+        Man man;limbs::Place place;const auto run=[&](const jolt::Pose& j,auto see){limbs::State s;limbs::Hold h{7};h.jolt=j;h.jolt.any=true;auto p=man.rest;check(limbs::pose(p.data(),man.rig,&h,place,1.f/90,s),"not posed");
+            const auto at=[&](int k){return guard_pose::at(p.data(),k);};for(int i=0;i<2;++i)check(length(at(man.rig.legs[i].hand)-guard_pose::at(man.rest.data(),man.rig.legs[i].hand))<.02f,"a foot moved");
+            see(at);for(int i=0;i<120;++i){p=man.rest;limbs::pose(p.data(),man.rig,nullptr,place,1.f/90,s);}check(s.idle()&&p==man.rest,"it stays");};
+        const auto was=[&](int k){return guard_pose::at(man.rest.data(),k);};const auto& B=man.rig.body;
+        jolt::Pose g;g.gut={0,0,-.15f};run(g,[&](auto at){check(at(B.pelvis).z<was(B.pelvis).z-.08f&&at(B.head).z>at(B.pelvis).z+.1f,"he does not fold round it");});
+        jolt::Pose k;k.knee[0]=1;run(k,[&](auto at){check(at(B.pelvis).y<was(B.pelvis).y-.15f,"his knee holds");});
+        jolt::Pose c;c.chest={0,0,-.12f};run(c,[&](auto at){check(at(B.head).z<was(B.head).z-.05f,"his chest does not go back");});
+        jolt::Pose a;a.arm[0]={0,0,-.2f};run(a,[&](auto at){check(length(at(B.arms[0].hand)-was(B.arms[0].hand))>.1f,"his arm is not knocked away");});
+    });
+    test("what it weighs: a light thing is in the hand at once, a heavy one comes after it", [] {
+        const auto lag=[](float weight){GrabTargets t;TestWorld world;world.anchor={0,20,-30};Body player{{0,1,0},{},true};GrabConfig on;on.handGrab=true;on.handResponse=70;on.handSlip=2.5f;
+            t.add(7,{.2f,1.4f,-.35f},30);t.items[0].weight=weight;WebGrab g(on);auto in=forward();in.hands[0].aim.position={.2f,1.4f,-.3f};const float dt=1.f/90;std::vector<TargetCommand> out;float worst=0;
+            for(int i=0;i<90;++i){if(i>3)in.hands[0].aim.position.x=.2f+.25f*std::sin(14*(i-3)*dt);g.claim(dt,in,world,t,player);out.clear();g.step(dt,world,t,out);
+                if(out.size()==1){t.items[0].velocity=advance(out[0],t.items[0].position,t.items[0].velocity,dt,{0,-9.81f,0});t.items[0].position+=t.items[0].velocity*dt;}
+                if(i>3)worst=std::max(worst,length(g.heldCentre(0)-t.items[0].position));}
+            check(g.grabs()[0].byHand,"it was lost");return worst;};
+        const float none=lag(0),light=lag(2),heavy=lag(60),huge=lag(250);
+        check(std::abs(none-light)<.01f&&light<.06f&&heavy>light+.02f&&huge>heavy+.02f&&huge<1.2f,"its weight is not felt, or tears it away");
     });
     test("limbs: he leans over feet that stay where they stand, and his arms go out", [] {
         Man man;auto p=man.rest;const auto was=p;limbs::Place place;limbs::State s;limbs::Hold h{7};

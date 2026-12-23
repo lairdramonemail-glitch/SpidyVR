@@ -738,10 +738,16 @@ void WebGrab::step(float dt, const WorldQueries& world, const TargetQueries& tar
                 end(i, GrabEventKind::Lost);
                 continue;
             }
-            const float take = (1 - std::exp(-config_.handResponse * dt)) / dt;
+            // By its weight ("real weapon weight", December 23): a light one is
+            // in the hand at once, a heavy one comes after it, and swings as
+            // hard as one arm can, or two.
+            const float over = character ? 0.f : std::max(0.f, target->weight - 3) / (both ? 45.f : 18.f);
+            const float take = (1 - std::exp(-std::max(config_.handResponse / (1 + over), std::min(config_.handResponse, 9.f)) * dt)) / dt;
             TargetCommand c{g.target, g.kind, TargetCommand::Mode::Follow};
-            c.velocity = h.palmVelocity + (character ? Vec3{} : cross(h.turning, arm)) + miss * take - gravity * dt;
+            c.velocity = (h.palmVelocity + (character ? Vec3{} : cross(h.turning, arm))) * (1 / (1 + over * .35f)) + miss * take - gravity * dt;
             c.maxAcceleration = strength + config_.gravity;
+            if (!character && target->weight > 0)
+                c.maxAcceleration = std::clamp((both ? 6500.f : 2000.f) / target->weight, 18.f, 600.f) + config_.gravity;
             c.byHand = true;
             c.lifts = character && (length(miss) > config_.liftMiss || length(h.palmVelocity) > config_.liftSpeed);
             if (rooted)
@@ -750,7 +756,7 @@ void WebGrab::step(float dt, const WorldQueries& world, const TargetQueries& tar
                 c.slack = true;
             c.spins = !character;
             c.spin = h.turning;
-            c.spinAcceleration = config_.handSpin;
+            c.spinAcceleration = std::max(config_.handSpin / (1 + over), std::min(config_.handSpin, 60.f));
             g.length = distance;
             g.taut = true;
             g.tension = std::clamp(length(c.velocity - v) / (dt * strength), 0.f, 1.f);

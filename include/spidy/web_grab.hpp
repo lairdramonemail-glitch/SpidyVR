@@ -24,6 +24,8 @@ struct GrabTarget {
     // attaches to brutes and you can pull yourself to them"): a yank or the
     // trigger takes the player to him instead.
     bool heavy{};
+    // What a thing in the hand weighs, kg, where the game says (0: not known).
+    float weight{};
 };
 class TargetQueries {
   public:
