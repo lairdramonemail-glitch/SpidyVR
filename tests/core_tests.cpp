@@ -12223,7 +12223,7 @@ int main() {
             check(run(c,.6f,menu,false).buttons==start,"the menu button is not Start in the game's menus");
         }
     });
-    test("the gadget wheel: held, it opens in front of the hand; the hand's way lights a gadget; let go, it is "
+    test("the gadget wheel: pressed twice, it opens in front of the hand; the hand's way lights a gadget; let go, it is "
          "chosen", [] {
         const float dt=1.f/90;
         const Vec3 head{0,1.7f,0},hand{.2f,1.2f,-.4f};
@@ -12238,15 +12238,32 @@ int main() {
             return all;
         };
         const uint8_t all=0xff;
-        // A short press is the button's own; nothing opens.
+        const auto twice=[&](GadgetWheel& w,float seconds,Vec3 at,uint8_t places){
+            run(w,.08f,true,at,places);run(w,.08f,false,at,places);return run(w,seconds,true,at,places);
+        };
+        // One short press is the button's own, once no second has come; one held is the pull's.
         {
             GadgetWheel w;
             check(!run(w,.2f,true,hand,all).opened && !w.open(),"a short press opened the wheel");
-            check(run(w,dt,false,hand,all).tap,"a short press is no tap");
+            check(!run(w,.1f,false,hand,all).tap && w.mine(),"a tap before a second press could come");
+            check(run(w,.3f,false,hand,all).tap && !w.mine(),"a short press is no tap");
+            check(!run(w,1,true,hand,all).opened && w.holding(),"held, it opened, or is no hold");
+            check(!run(w,.5f,false,hand,all).tap && !w.open() && !w.holding(),"a hold was a tap as well");
+            // Tapped twice and let go: it stays, and the next press chooses; or it goes by itself.
+            check(twice(w,.08f,hand,all).opened,"two taps opened nothing");
+            check(run(w,.5f,false,hand,all).chosen<0 && w.open(),"two taps did not leave it open");
+            const auto r=w.frame().right;
+            run(w,.05f,false,hand+r*.08f,all);
+            check(w.lit()==2,"open with no button, nothing lights");
+            run(w,.08f,true,hand+r*.08f,all);
+            check(run(w,dt,false,hand+r*.08f,all).chosen==2 && !w.open(),"the next press chose nothing");
+            twice(w,.08f,hand,all);
+            run(w,7,false,hand,all);
+            check(!w.open(),"it stayed open for ever");
         }
         // Held, it opens where the hand is, facing the eyes, upright.
         GadgetWheel w;
-        check(run(w,.35f,true,hand,all).opened && w.open(),"held, the wheel did not open");
+        check(twice(w,.35f,hand,all).opened && w.open(),"pressed twice, the wheel did not open");
         const auto& f=w.frame();
         near(length(f.centre-hand),0,1e-6f);
         // Its up as near the world's as facing the eyes allows.
@@ -12269,18 +12286,18 @@ int main() {
         check(run(w,dt,false,hand,all).chosen<0 && !w.open(),"let go in the middle, something was chosen");
         // Only two gadgets: the nearer of them to the hand's way.
         GadgetWheel two;
-        run(two,.35f,true,hand,0b10001);
+        twice(two,.35f,hand,0b10001);
         const auto& g=two.frame();
         run(two,.05f,true,hand+(g.up+g.right)*.06f,0b10001);
         check(two.lit()==0,"the hand up and right did not light the top gadget");
         check(run(two,dt,false,hand+(g.up+g.right)*.06f,0b10001).chosen==0,"let go on a lit gadget, it was not chosen");
         // Play ending with it open closes it choosing nothing; a press held through it does nothing.
         GadgetWheel cut;
-        run(cut,.35f,true,hand,all);
+        twice(cut,.35f,hand,all);
         run(cut,.05f,true,hand+f.right*.08f,all);
         check(run(cut,dt,true,hand,all,false).chosen<0 && !cut.open(),"the wheel stayed open out of play");
         const auto after=run(cut,.5f,true,hand,all);
-        check(!after.opened && !cut.open() && !run(cut,dt,false,hand,all).tap,"a press held through the end of play did something");
+        check(!after.opened && !cut.open() && !run(cut,.5f,false,hand,all).tap,"a press held through the end of play did something");
     });
     test("the gadget wheel draws its gadgets, names that the font has, and nothing while shut", [] {
         for(int g=1;g<=static_cast<int>(Gadget::gameWebShooter);++g){

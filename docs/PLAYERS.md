@@ -470,7 +470,7 @@ Moving
                          points: at the enemy its aim marker is on, or
                          that way. Otherwise a tap of it does nothing.
                          The game menu is your phone's MENU since October 23
-  Hold X ............... the gadget wheel, in front of that hand (the
+  X twice .............. the gadget wheel, in front of that hand (the
                          right one on a Steam Frame): move the hand toward
                          a gadget to light it (it turns red, its name in
                          the middle) and let go of X to equip it. Your

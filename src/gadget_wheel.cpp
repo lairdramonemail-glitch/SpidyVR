@@ -53,8 +53,8 @@ GadgetWheel::Event GadgetWheel::update(float seconds, bool held, bool allowed, V
     Event e;
     const float dt = std::isfinite(seconds) ? std::clamp(seconds, 0.f, .1f) : 0.f;
     if (!allowed) {
-        down_ = open_ = false;
-        held_ = age_ = litAge_ = 0;
+        down_ = open_ = left_ = false;
+        wait_ = held_ = age_ = litAge_ = 0;
         lit_ = -1;
         spent_ = held;
         return e;
@@ -63,13 +63,19 @@ GadgetWheel::Event GadgetWheel::update(float seconds, bool held, bool allowed, V
         spent_ = held;
         return e;
     }
+    bool second{};
     if (held && !down_) {
         down_ = true;
         held_ = 0;
+        second = wait_ > 0;
+        wait_ = 0;
+    } else if (wait_ > 0 && (wait_ -= dt) <= 0) {
+        wait_ = 0;
+        e.tap = true; // no second one came
     }
     if (down_ && held) {
         held_ += dt;
-        if (!open_ && held_ >= holdSeconds && finite(hand) && finite(head)) {
+        if (!open_ && second && finite(hand) && finite(head)) {
             // Square to the line from the hand to the eyes, upright.
             Vec3 out = normalized(head - hand);
             if (length(out) < .5f)
@@ -103,15 +109,25 @@ GadgetWheel::Event GadgetWheel::update(float seconds, bool held, bool allowed, V
         litAge_ = now != lit_ ? 0 : litAge_ + dt;
         lit_ = now;
     }
-    if (!held && down_) {
-        if (open_)
-            e.chosen = lit_;
-        else
-            e.tap = true;
-        down_ = open_ = false;
-        held_ = age_ = litAge_ = 0;
+    const auto shut = [&] {
+        open_ = left_ = false;
+        age_ = litAge_ = 0;
         lit_ = -1;
+    };
+    if (!held && down_) {
+        down_ = false;
+        if (open_ && !left_ && held_ < holdSeconds && lit_ < 0) {
+            left_ = true; // tapped twice: it stays
+        } else if (open_) {
+            e.chosen = lit_;
+            shut();
+        } else if (held_ < holdSeconds) {
+            wait_ = twiceSeconds;
+        }
+        held_ = 0;
     }
+    if (left_ && !down_ && age_ > stays)
+        shut();
     return e;
 }
 } // namespace spidy

@@ -264,7 +264,7 @@ Spidy changes nothing in the game's folder.
 | Zip to a point, enter a vent (the game's LT + RT) | Push the **right stick** straight up and hold it, swinging too: the game takes you from your webs once its zip begins. No point to zip to? Keep holding: time slows as the game aims; look at a point and let go to zip there |
 | Pause (Settings > the VR category tabs) | **Menu** button, or hold both sticks in for a moment (under SteamVR a Quest's menu button opens SteamVR's dashboard) |
 | Game menu (map, suits, skills) | Your phone's **MENU**: squeeze a **grip** with that hand behind your hip, bring it up in front still squeezed, pick MENU with the stick and press **A**. **B** closes the game menu |
-| Gadget wheel | Hold **X**, move the hand toward a gadget and let go of **X** to equip it; your free hand's **trigger** fires it. Before the game gives you a gadget it shows the web shooter alone: NO GADGETS YET |
+| Gadget wheel | Press **X** twice, move the hand toward a gadget and press **X** again to equip it (or hold the second press and let go); your free hand's **trigger** fires it. Before the game gives you a gadget it shows the web shooter alone: NO GADGETS YET |
 | The whole gamepad, for a moment | Click both sticks (and let go): the grips are the game's LB and RB, the triggers its LT and RT, the right stick its D-pad; your webs are off meanwhile. Click both again, or press nothing for 20 seconds, to leave |
 | Play the game as it is | Pause, **SWITCH TO GAME SCREEN** (under RESUME): the game on a 3D screen in the headset, the controllers an Xbox controller. **SWITCH TO VR** goes back |
 

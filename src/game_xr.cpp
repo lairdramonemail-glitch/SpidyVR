@@ -1263,6 +1263,7 @@ DWORD WINAPI run(void*) {
         game_allies::Bout boutSeen;
         // Miles and the symbiote (powers.hpp).
         powers::FourButtons fourButtons;
+        bool xNamed{};
         powers::Power powerIs{};
         powers::Form formWas{};
         uint32_t powerBlowsSeen{};
@@ -2390,6 +2391,10 @@ DWORD WINAPI run(void*) {
                         const auto asked = game_prompts::demand();
                         game_pad::NamedPress::Input named;
                         named.buttons = frame.buttons;
+                        // The second of two presses of X is the gadget wheel's,
+                        // unless the game asks for X itself (tapped fast).
+                        if (gadgetWheel.mine() && !(asked.buttons & game_pad::x))
+                            named.buttons &= ~static_cast<uint32_t>(buttonX);
                         // The temple's scan has a trigger, the pocket's draw a grip.
                         const uint32_t gestures =
                             values.triggerWebs ? pocketDraw.hands() : templePress.hands() | suitPress.hands();
@@ -4974,7 +4979,11 @@ DWORD WINAPI run(void*) {
                             feel(body_haptics::Kind::webPull);
                             message(3, 0, "Web pull - the game's LB + RB, for as long as you hold both web buttons");
                         }
-                        const bool pulled = yanked && playing && !peter;
+                        // X held is the pull as well, prompt or none, with no web out.
+                        const bool byX = gadgetWheel.holding() && !callTaken && !swingState.webs[0].attached &&
+                                         !swingState.webs[1].attached && !grabPhases[0] && !grabPhases[1] &&
+                                         !(named & game_pad::NamedPress::controlX);
+                        const bool pulled = (yanked || byX) && playing && !peter;
                         // A yank at a thing the game is prompting both triggers for
                         // sends those (its LT + RT for a vent as readily as its
                         // LB + RB for a door): the gesture is the player's first way
@@ -5274,9 +5283,12 @@ DWORD WINAPI run(void*) {
                                 if (pocketDraw.hands() & (1u << i))
                                     buttons.hands[i].squeeze = 0;
                         // An X the game names is its X: no wheel (NamedPress).
-                        if (named & game_pad::NamedPress::controlX)
+                        // Its LB + RB, which every trash can names, leave X
+                        // pressed twice to the wheel.
+                        if ((named & game_pad::NamedPress::controlX) && !gadgetWheel.mine() &&
+                            (asked.buttons & game_pad::x))
                             buttons.buttons &= ~static_cast<uint32_t>(buttonX);
-                        // The gadget wheel: X held opens it in front of the hand
+                        // The gadget wheel: X pressed twice opens it in front of the hand
                         // X is on (the left on Touch and Index, the right on the
                         // Steam Frame); X tapped does nothing (the game menu until
                         // October 23: the phone's MENU now). Chosen, a gadget is
@@ -5303,6 +5315,9 @@ DWORD WINAPI run(void*) {
                             const bool offered = wheelShooter && shooterStarted && !listed.gadgetError &&
                                                  mapping == game_pad::Mapping::gameplay && spiderMan;
                             const bool x = (buttons.buttons & buttonX) != 0;
+                            // A press the game took (its LB + RB) is no tap of its own.
+                            if (x)
+                                xNamed = (named & game_pad::NamedPress::controlX) != 0;
                             if (offered)
                                 buttons.buttons &= ~static_cast<uint32_t>(buttonX);
                             const auto chosen =
@@ -5311,7 +5326,7 @@ DWORD WINAPI run(void*) {
                             const bool called = callTaken;
                             if (callOver)
                                 callTaken = callOver = false;
-                            if (chosen.tap && !peter && !called) {
+                            if (chosen.tap && !peter && !called && !xNamed) {
                                 pinAsk = .07f;
                                 runtime.haptic(hand, .2f);
                             }
@@ -7286,7 +7301,7 @@ DWORD WINAPI run(void*) {
                                 ? "Flat screen - pause, SWITCH TO VR goes back to VR"
                                 // 255 characters, all the message holds.
                                 : "VR active - A jumps (hold: Charge Jump), B dodges, Y interacts, X: LB + RB "
-                                  "where shown (hold: gadget wheel), menu or both sticks held: pause, left "
+                                  "where shown or held (twice: gadget wheel), menu or both sticks held: pause, left "
                                   "stick click: slow time, trigger at temple: scan; right stick down: heal, up: "
                                   "zip (hold to aim, let go)");
                 }

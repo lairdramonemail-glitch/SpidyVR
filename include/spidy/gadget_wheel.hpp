@@ -74,11 +74,15 @@ struct WheelFrame {
 };
 class GadgetWheel {
   public:
-    // A press this long opens the wheel; the hand this far from where it
-    // opened lights a gadget, and back within `release` of it none.
-    static constexpr float holdSeconds = .3f, pick = .06f, release = .04f;
+    // Two presses open the wheel, the second within twiceSeconds of the first
+    // (the player, December 22: X held is the game's pull of things, "can we
+    // make gear a double tap"). The second held, letting go chooses; let go at
+    // once it stays open, and the next press chooses. One press this long is a
+    // hold, the pull's. The hand this far from where it opened lights a gadget,
+    // and back within `release` of it none.
+    static constexpr float holdSeconds = .25f, twiceSeconds = .3f, stays = 6, pick = .06f, release = .04f;
     struct Event {
-        bool tap{};      // a short press: the button's own
+        bool tap{};      // a short press with no second: the button's own
         bool opened{};   // the wheel opened
         bool lit{};      // another gadget lit (a tick in the hand)
         int chosen = -1; // let go with this place lit (0..7); -1: none
@@ -92,6 +96,14 @@ class GadgetWheel {
     Event update(float seconds, bool held, bool allowed, Vec3 hand, Vec3 head, uint8_t places);
     bool open() const {
         return open_;
+    }
+    // The next press is the wheel's, or this one is: nobody else's.
+    bool mine() const {
+        return open_ || wait_ > 0;
+    }
+    // The button is held, and not for the wheel.
+    bool holding() const {
+        return down_ && !open_ && held_ >= holdSeconds;
     }
     const WheelFrame& frame() const {
         return frame_;
@@ -108,8 +120,8 @@ class GadgetWheel {
     }
 
   private:
-    bool down_{}, open_{}, spent_{};
-    float held_{}, age_{}, litAge_{};
+    bool down_{}, open_{}, spent_{}, left_{}; // left_: open with the button up
+    float wait_{}, held_{}, age_{}, litAge_{};
     int lit_ = -1;
     WheelFrame frame_{};
 };

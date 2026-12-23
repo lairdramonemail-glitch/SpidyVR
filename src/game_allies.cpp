@@ -354,16 +354,21 @@ int enhancedSuit() {
         known = archivedAs(enhancedMaterial, enhancedBytes, "Enhanced TASM 2 suit");
     return known;
 }
-// His own face (the "Suit - A" mod), at home, where the others see him.
-constexpr const char* barePath = "characters/hero/hero_andrew_g_static/hero_andrew_g_static.model";
-bool bareSuit() {
-    static std::atomic<int> known{};
-    if (!known.load())
-        known = archivedAs(assetId(barePath), 0, "Andrew without the mask");
-    return known.load() > 0;
+// Their own faces, at home, where the others see them (the player, December 22:
+// "one with a mask one without", "same for andrew"): suits beside the masked
+// ones, under names the game does not have. The "Unmasked Tobey Maguire" mod
+// takes the masked suit's place, so its copy here has a name of its own; and
+// the "Suit - A" mod.
+constexpr const char* barePaths[allies::count] = {"characters/hero/hero_tobey_face/hero_tobey_face.model",
+                                                  "characters/hero/hero_andrew_g_static/hero_andrew_g_static.model"};
+bool bareSuit(unsigned i) {
+    static std::atomic<int> known[allies::count]{};
+    if (!known[i].load())
+        known[i] = archivedAs(assetId(barePaths[i]), 0, i ? "Andrew without the mask" : "Tobey without the mask");
+    return known[i].load() > 0;
 }
 const char* modelPath(unsigned i, bool face = false) {
-    return i == 1 && face && bareSuit() ? barePath : i == 1 && enhancedSuit() > 0 ? enhancedPath : modelPaths[i];
+    return face && bareSuit(i) ? barePaths[i] : i == 1 && enhancedSuit() > 0 ? enhancedPath : modelPaths[i];
 }
 // Norman's entries say where Peter's things are, or their own again. In
 // memory alone. False: the table is not as it should be.
@@ -1076,8 +1081,8 @@ bool step(bool inGame, bool street) {
             ask(doublePath);
             for (unsigned i = 0; i < allies::count; ++i)
                 ask(modelPath(i)); // both at once: the second is there when he is called
-            if (home)
-                ask(modelPath(1, true));
+            for (unsigned i = 0; home && i < allies::count; ++i)
+                ask(modelPath(i, true));
         }
         game_allies::Web lines[game_allies::mostWebs];
         unsigned count{};
