@@ -22,11 +22,8 @@ namespace spidy::tech {
 inline constexpr Vec3 line{.79f, .89f, 1.f}, text{.58f, .68f, .80f}, cyan{.012f, .70f, 1.f},
     panel{.008f, .12f, .34f}, navy{.003f, .010f, .032f}, amber{1.f, .54f, .012f}, red{1.f, .045f, .03f},
     dim{.10f, .14f, .21f};
-// Each hand's aim markers: cyan-blue for the left hand, amber-orange for the
-// right, as the printed ones are blue and orange.
-inline constexpr Vec3 hands[2] = {{.02f, .58f, 1.f}, {1.f, .42f, .03f}};
 
-// The aim marker: anchor, four arcs round a diamond with ticks out at the
+// The aim marker, in the HUD's line white, cyan over a target: anchor, four arcs round a diamond with ticks out at the
 // gaps; air, a ring of faint dashes; blocked, an open red cross; target, three
 // arcs with inward claws round a dashed ring turning the other way.
 void appendAimMarker(std::vector<Vertex>& out, const AimMarker& marker, Vec3 viewer, float pixelAngle);

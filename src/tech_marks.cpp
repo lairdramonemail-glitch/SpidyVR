@@ -306,7 +306,11 @@ void appendAimMarker(std::vector<Vertex>& out, const AimMarker& marker, Vec3 vie
     // Metres per pixel at the marker, and how far the grip has closed toward a shot.
     const float px = pixelAngle * distance;
     const float squeeze = std::isfinite(marker.squeeze) ? std::clamp(marker.squeeze / .65f, 0.f, 1.f) : 0.f;
-    const Vec3 color = hands[marker.hand ? 1 : 0], light = mix(color, {1, 1, 1}, .55f);
+    // The game's own HUD colours, either hand (the player, December 23: "similar
+    // to the hud same color"): its line white, going cyan as the grip closes,
+    // and cyan over one the web would take.
+    const bool on = marker.kind == AimMark::target;
+    const Vec3 color = on ? cyan : mix(line, cyan, squeeze), light = on ? line : mix(line, {1, 1, 1}, .5f);
     Hud hud(out, marker.point, f.right, f.up, f.view, px);
     hud.opacity(opacity);
     switch (marker.kind) {
@@ -641,7 +645,7 @@ void appendCue(std::vector<Vertex>& out, const CueView& cue, Vec3 viewer, float 
         // Nothing called: four arcs on the diagonals, a scope's. A lock's
         // are bolder and cyan, with a pointer in at each side and a ring of
         // dashes turning round them.
-        const Vec3 color = cue.locked ? mix(line, cyan, .6f) : line;
+        const Vec3 color = cue.locked ? cyan : line;
         const float half = size * (cue.locked ? .016f : .011f);
         hud.lit(cue.locked ? .22f : 0, [&] {
             for (int i = 0; i < 4; ++i) {

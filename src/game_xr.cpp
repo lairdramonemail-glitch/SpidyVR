@@ -7272,7 +7272,7 @@ DWORD WINAPI run(void*) {
                         std::vector<Vertex> translucent;
                         for (const auto& mark : marks)
                             appendAimMarker(translucent, mark, viewer, pixelAngle * markerPixels,
-                                            saved->uiStyle);
+                                            UiStyle::tech); // as the game's HUD, whatever the style
                         // Slow motion's focus meter over the back of the left wrist, moved
                         // with the player to this image as the glove is.
                         if (!bare && saved->slow.meter > 0 && rendered.swing.hands[0].tracked) {
@@ -7335,7 +7335,7 @@ DWORD WINAPI run(void*) {
                             auto view = cue;
                             view.age = static_cast<float>(static_cast<double>(shown - cueSince) * 1e-9);
                             if (view.age >= 0)
-                                appendCue(translucent, view, viewer, pixelAngle, saved->uiStyle);
+                                appendCue(translucent, view, viewer, pixelAngle, UiStyle::tech);
                         }
                         // A knockout's lettering, where he stood.
                         if (combatVisuals)

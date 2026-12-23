@@ -8968,14 +8968,14 @@ int main() {
                     check(firstColour<v.size()&&lastDark<firstColour,"a shadow drawn over the marker's colour");
                     check(faded>v.size()/4,"marker edges do not fade out");
                 }
-            // Each hand its own colour: the left hand's blue, the right hand's orange.
+            // Each hand its own colour, blue and orange; in the tech style both the HUD's line white.
             auto hue=[&](unsigned hand){
                 std::vector<Vertex> v;AimMarker m;m.point={0,1.7f,-10};m.hand=hand;appendAimMarker(v,m,viewer,.001f,style);
                 float warm=0;size_t coloured=0;
                 for(const auto& p:v)if(!dark(p)){warm+=p.color.x-p.color.z;++coloured;}
                 return warm/static_cast<float>(std::max<size_t>(coloured,1));
             };
-            check(hue(0)<-.5f&&hue(1)>.5f,"the hands' markers share a colour");
+            check(style==UiStyle::tech?std::abs(hue(0)-hue(1))<.02f&&hue(0)<0:hue(0)<-.5f&&hue(1)>.5f,"the hands' markers are not the style's colours");
             // A fading marker is as translucent as it is faded; a gone one draws nothing.
             {
                 std::vector<Vertex> v;AimMarker m;m.point={0,1.7f,-10};m.opacity=.5f;appendAimMarker(v,m,viewer,.001f,style);
