@@ -603,7 +603,24 @@ void matrixOf(const allies::Pose& p, float ahead, float (&m)[16]) {
                         at.x,   at.y,   at.z,   1};
     std::memcpy(m, all, sizeof(all));
 }
-uint32_t create(uintptr_t asset, const float* m) {
+// An enemy belongs to a part of the town, the player's own, as the game's own
+// spawn for trying them out has it (1f65170 and 3e7160: before he is set up and
+// after); one of nowhere was never given his turns. (The player's guide to
+// spawning them, December 23: put where the game itself makes something, they
+// live.)
+constexpr uintptr_t zoneOfRva = 0x1f7b6e0, zoneRva = 0x159e590, regionOfRva = 0x1984320, regionRva = 0x159e4a0;
+constexpr Check placeChecks[] = {
+    {zoneOfRva, {0x0f, 0xb6, 0x81, 0x1d, 0x01, 0x00, 0x00, 0x0f, 0xb7, 0x89, 0x14, 0x01, 0x00, 0x00, 0x48, 0xc1}},
+    {zoneRva, {0x4c, 0x8b, 0xc2, 0x48, 0x8b, 0xd1, 0x48, 0x8d, 0x0d, 0xe3, 0x49, 0x4a, 0x06, 0xe9, 0x5e, 0x86}},
+    {regionOfRva, {0xc7, 0x01, 0xff, 0xff, 0xff, 0xff, 0x48, 0x85, 0xd2, 0x74, 0x29, 0x44, 0x0f, 0xb7, 0x82, 0x14}},
+    {regionRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8d, 0xb9, 0xa8, 0x00, 0x00}},
+};
+uint32_t create(uintptr_t asset, const float* m, uintptr_t beside = 0) {
+    static int known{};
+    if (!known)
+        known = std::all_of(std::begin(placeChecks), std::end(placeChecks), same) ? 1 : -1;
+    if (known < 0)
+        beside = 0;
     alignas(16) unsigned char params[0x40]{};
     alignas(16) float place[16];
     std::memcpy(place, m, sizeof(place));
@@ -612,8 +629,17 @@ uint32_t create(uintptr_t asset, const float* m) {
     at<void(__fastcall*)(void*, const float*)>(placeRva)(params, place);
     at<void*(__fastcall*)(uintptr_t, uint32_t*, void*)>(createRva)(base + actorSystem, &handle, params);
     if (const auto actor = actorOf(handle)) {
+        if (beside)
+            at<void(__fastcall*)(uintptr_t, uint64_t)>(zoneRva)(actor, at<uint64_t(__fastcall*)(uintptr_t)>(zoneOfRva)(beside));
         at<void(__fastcall*)(uintptr_t)>(setUpRva)(actor);
+        if (beside) {
+            uint32_t region[4]{};
+            at<uint32_t*(__fastcall*)(uint32_t*, uintptr_t)>(regionOfRva)(region, beside);
+            at<void(__fastcall*)(uintptr_t, uint32_t)>(regionRva)(actor, region[0]);
+        }
         at<void(__fastcall*)(uintptr_t)>(activateRva)(actor);
+        if (beside && value<uintptr_t>(actor)) // seen, as the game's own spawn has him
+            game_fp::note("foes: he belongs to this part of the town");
         return handle;
     }
     return 0;
@@ -838,7 +864,7 @@ bool joinSide(Side& s, uint32_t who, uintptr_t against) {
         pose.forward = {0, 0, 1};
         alignas(16) float m[16];
         matrixOf(pose, 0, m);
-        s.owner = create(asset, m);
+        s.owner = create(asset, m, against);
         if (!s.owner)
             return false;
         s.begun = false;
@@ -1048,7 +1074,7 @@ void stepFoes(const allies::Exchange& e, bool street, uint64_t now) {
                 pose.forward = normalized(to);
             alignas(16) float m[16];
             matrixOf(pose, 0, m);
-            c.handle = create(asset, m);
+            c.handle = create(asset, m, heroNow);
             c.sinceMs = now;
             char line[112];
             std::snprintf(line, sizeof(line), "foes: %s %s (%08x) at %.0f %.0f %.0f", foes::names[k],
@@ -1218,7 +1244,7 @@ void stepTraining(const allies::Exchange& e, uint64_t now) {
                 pose.forward = normalized(to);
             alignas(16) float m[16];
             matrixOf(pose, 0, m);
-            t.handle = create(asset, m);
+            t.handle = create(asset, m, heroNow);
             t.lookMs = t.awayMs = t.beatenMs = 0;
             t.dressed = 0;
             t.told = 0;
