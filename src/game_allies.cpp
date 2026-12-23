@@ -520,22 +520,40 @@ void readVoices() {
     std::snprintf(clipsFound, sizeof(clipsFound), "allies: the player's own clips: Tobey %u, Andrew %u, together %u", count[0],
                   count[1], count[2]);
 }
-bool playOne(const std::vector<Clip_>& of, unsigned& last) {
+// One of the lines for this moment, by chance, and none of them again before the
+// others have had their turn (the player, December 23: "random but still
+// categorized, certain lines for certain moments").
+struct Turn {
+    std::vector<unsigned> left; // those still to come
+    unsigned last = ~0u;
+};
+bool playOne(const std::vector<Clip_>& of, Turn& turn) {
     const auto now = GetTickCount64();
     if (of.empty() || now < clipEndMs)
         return false;
-    unsigned at_ = static_cast<unsigned>(now * 2654435761u >> 13) % static_cast<unsigned>(of.size());
-    if (at_ == last)
-        at_ = (at_ + 1) % static_cast<unsigned>(of.size());
-    last = at_;
+    if (turn.left.empty())
+        for (unsigned k = 0; k < of.size(); ++k)
+            if (k != turn.last || of.size() == 1)
+                turn.left.push_back(k);
+    LARGE_INTEGER ticks{};
+    QueryPerformanceCounter(&ticks);
+    const auto dice = (static_cast<uint64_t>(ticks.QuadPart) * 11400714819323198485ull) >> 33;
+    const auto k = turn.left.begin() + static_cast<ptrdiff_t>(dice % turn.left.size());
+    const unsigned at_ = turn.last = *k;
+    turn.left.erase(k);
+    if (at_ >= of.size())
+        return false;
     voice_pool::play(of[at_].wave.data(), of[at_].wave.size());
     clipEndMs = now + of[at_].ms;
     talkMs = clipEndMs;
     return true;
 }
 bool sayOwn(unsigned who, Take what) {
-    static unsigned last[allies::count][takeKinds]{};
-    return playOne(takes[who][what], last[who][what]);
+    static Turn turns[allies::count][takeKinds];
+    // No line of his own for a good blow: one of the fight's.
+    if (what == takePraise && takes[who][what].empty())
+        what = takeFight;
+    return playOne(takes[who][what], turns[who][what]);
 }
 void say(unsigned who, unsigned line) {
     if (who < allies::count && ownVoice[who]) {
@@ -703,7 +721,7 @@ void talk(const allies::Exchange& e, uint64_t now) {
         blowMs = now;
     // Nothing going on: the two of them talk, or the one has something to say.
     if (wanted && now - blowMs > 20000 && now > talkMs && now - talkMs > 20000 && now > chatMs) {
-        static unsigned last{};
+        static Turn last;
         const unsigned dice = static_cast<unsigned>(now * 2654435761u >> 16);
         const bool both = wanted == 3 && dice % 4 != 0 && playOne(together, last);
         if (!both)
