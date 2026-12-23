@@ -317,9 +317,11 @@ Tracked* follow(const Candidate& c, Vec3 centre) {
     tracked.push_back(fresh);
     return &tracked.back();
 }
-// A brute: his web brings the player to him, whether he guards or not.
+// A brute: his web brings the player to him, whether he guards or not. In the
+// black suit nobody is one (the player, December 23: "in symbiote mode there are
+// no restrictions, he can pull, stun, web any enemy, even brutes").
 bool brute(const Candidate& c) {
-    return c.kind == Kind::bot && (c.traits & game_targets::guardBrawler) != 0;
+    return c.kind == Kind::bot && !symbioteOn.load(std::memory_order_relaxed) && (c.traits & game_targets::guardBrawler) != 0;
 }
 // The candidate a web along the ray takes (TargetQueries::pick), and its centre.
 const Candidate* nearest(Vec3 origin, Vec3 direction, float distance, float cone, Vec3& centre,
@@ -392,7 +394,7 @@ bool bones(const Candidate& c, Bones& out) {
 GrabTarget described(const Candidate& c, Vec3 centre, Vec3 velocity) {
     const auto s = shape(c);
     GrabTarget out{c.record, s.core, centre, velocity, s.mass, s.radius};
-    out.heavy = brute(c) && !tendrilsOut.load(); // a tendril lifts him alone
+    out.heavy = brute(c);
     return out;
 }
 // What somebody has in his hand (a phone, a bag, a coffee; a thug's weapon): a
@@ -2646,6 +2648,7 @@ bool game_grab::powers(float dt, const Input& in, const bool (&free)[2], const W
     const auto power = form == Form::spider ? Power::webs : static_cast<Power>(allyData.power);
     ReleaseSRWLockShared(&allyLock);
     symbioteOn = form == Form::symbiote;
+    game_guard::nobodyHolds(form == Form::symbiote);
     game_focus::keepFull(form == Form::symbiote ? hero : 0);
     for (auto& s : strands)
         s.left = std::max(0.f, s.left - dt);
@@ -2758,11 +2761,6 @@ bool game_grab::powers(float dt, const Input& in, const bool (&free)[2], const W
                 native_bodies::damage(d);
                 ++struckNow;
             }
-            const Vec3 feet = heroBody.position - Vec3{0, .9f, 0};
-            for (int k = 0; k < 8; ++k) {
-                const float a = k * .785398f;
-                strandOf(feet, feet + Vec3{std::sin(a), .05f, std::cos(a)} * 5, 2, .4f);
-            }
             note("symbiote: slam");
         } else if (fire.power == Power::cloak) {
             note(source.cloaked() ? "miles: camouflage on" : "miles: camouflage off");
@@ -2835,6 +2833,9 @@ Input game_grab::fromTendrils(const Input& in) {
             r.hands[i].aim.position += normalized(arm) * beyond[i];
     }
     return r;
+}
+void game_grab::say(const char* text) {
+    note(text);
 }
 bool game_grab::symbiote() {
     return symbioteOn.load();

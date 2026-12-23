@@ -126,6 +126,8 @@ bool powers(float dt, const Input&, const bool (&free)[2], const WorldQueries&);
 Input tendrils(float dt, const Input&, const WorldQueries&);
 Input fromTendrils(const Input& in);
 bool symbiote();
+// A line for the log.
+void say(const char* text);
 // What that makes of a fist's blow as it lands.
 struct Boost {
     float times = 1;

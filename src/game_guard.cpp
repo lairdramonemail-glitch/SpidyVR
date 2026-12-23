@@ -680,7 +680,15 @@ guards::Kind game_guard::kindOf(const game_targets::Candidate& c) {
     return kind;
 }
 
+namespace {
+std::atomic<bool> through{};
+}
+void game_guard::nobodyHolds(bool now) {
+    through = now;
+}
 bool game_guard::holds(const game_targets::Candidate& c) {
+    if (through.load(std::memory_order_relaxed))
+        return false;
     const guards::Kind kind = bookKind(c);
     if (kind == guards::Kind::None)
         return false;
@@ -697,7 +705,7 @@ bool game_guard::holds(const game_targets::Candidate& c) {
 }
 
 guards::Outcome game_guard::blow(const game_targets::Candidate& c, const Strike& strike) {
-    if (!on.load(std::memory_order_relaxed))
+    if (!on.load(std::memory_order_relaxed) || through.load(std::memory_order_relaxed))
         return {};
     // The guard his classes give him (the census says it), and the kind the book keeps him under: his own,
     // else a runner's, which stands only while he runs at the hero.

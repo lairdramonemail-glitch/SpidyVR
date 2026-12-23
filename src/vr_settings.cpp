@@ -789,10 +789,10 @@ const std::array<Row, 106>& rows() {
          "Fast travel to Norman's old place. Inside it, takes you back to the city.", penthouseChoices},
         {Item::aimHelp, "AIM HELP", "Steadies where a still hand points. A fast hand is as quick as ever.", levelChoices},
         {Item::mirrorMatch, "MIRROR MATCH",
-         "In training, Tobey or Andrew does whatever you do, a moment later.", {}},
-        {Item::mirrorDelay, "MIRROR DELAY", "How far behind you he is. Shorter is harder.", mirrorDelayChoices},
+         "In training, Tobey or Andrew does whatever you do, a moment later.", {}, Place::retired},
+        {Item::mirrorDelay, "MIRROR DELAY", "How far behind you he is. Shorter is harder.", mirrorDelayChoices, Place::retired},
         {Item::trainingLevel, "TRAINING LEVEL",
-         "How tough he is, how soon he breaks free, how often he sends you flying.", trainingLevelChoices},
+         "How tough he is, how soon he breaks free, how often he sends you flying.", trainingLevelChoices, Place::retired},
         {Item::fullTumble, "FULL TUMBLE",
          "Knocked flying, your view rolls with your body. Can cause motion sickness.", {}},
         {Item::enemyBalance, "ENEMY BALANCE",
@@ -822,7 +822,7 @@ const std::array<Screen, categoryCount>& screens() {
         Item::palmShooters, Item::webAngle, Item::webTie, Item::webLines,
     };
     static constexpr Item swinging[] = {
-        Item::penthouse, Item::mirrorMatch, Item::mirrorDelay, Item::trainingLevel, Item::fullTumble, Item::enemyBalance,
+        Item::penthouse, Item::fullTumble, Item::enemyBalance,
         Item::swingSpeed, Item::weight, Item::elasticWeb, Item::softRelease,
         Item::swingAssist, Item::webSlingshot, Item::airSlingshot, Item::slingshotSpeed,
         Item::betterClimbing, Item::singleHandYankStrength, Item::twoHandZip, Item::ropeSteering,

@@ -1435,7 +1435,6 @@ void stepTendrils(uint64_t now) {
     if (!web)
         web = archivedAs(assetId(blackWebPath), 0, "the symbiote's own webs");
     // Both kept at hand, so that neither is late.
-    const bool black = formNow.load() == static_cast<uint32_t>(powers::Form::symbiote);
     if (now - askedAt > 4000) {
         askedAt = now;
         if (web > 0)
@@ -1443,9 +1442,11 @@ void stepTendrils(uint64_t now) {
         if (there > 0)
             ask(tendrilPaths[0]);
     }
-    native_webs::black(black && web > 0 ? assetId(blackWebPath) : 0);
+    // His webs stay the game's own, in the black suit as well (December 23).
+    constexpr bool black = false;
+    native_webs::black(0);
     if (web > 0)
-        blacken(black && heroNow, now);
+        blacken(black, now);
     static bool toldBlack{};
     if (const bool is = native_webs::isBlack(); is != toldBlack) {
         toldBlack = is;
@@ -1533,12 +1534,12 @@ constexpr const char* propPaths[] = {nullptr, "characters/civilian/civ_att_phone
 // The game's names for what they do; the first that plays, from one by chance.
 constexpr const char* guestMoves[static_cast<size_t>(guests::Act::count)][5] = {
     {"Idle", "Performance_Idle", "Idle_Fidget"},
-    {"Sit_Idle", "Sit_On_Bench", "Sit_Look_At_TV_01", "Sit_Look_At_TV_02"},
-    {"Sit_Idle_Cellphone_Onehand_Male", "Sit_to_Stand_Cellphone_Idle_Onehand_Male", "Sit_Idle"},
-    {"Sit_Drink_Coffee", "Sit_Idle"},
-    {"Sit_Read_In_Chair", "Sit_Idle"},
-    {"Sit_Idle_Converse_Left", "Sit_Idle"},
-    {"Sit_Idle_Converse_Right", "Sit_Idle"},
+    {"Sit_Look_At_TV_01", "Sit_Look_At_TV_02", "Sit_Idle", "Sit_On_Bench"},
+    {"Sit_Idle_Cellphone_Onehand_Male", "Sit_to_Stand_Cellphone_Idle_Onehand_Male", "Sit_Look_At_TV_01"},
+    {"Sit_Drink_Coffee", "Sit_Look_At_TV_01"},
+    {"Sit_Read_In_Chair", "Sit_Look_At_TV_01"},
+    {"Sit_Idle_Converse_Left", "Sit_Bench_Convo_01_Left", "Sit_Bench_Convo_02_Left", "Sit_Bench_Convo_01_Right", "Sit_Look_At_TV_02"},
+    {"Sit_Idle_Converse_Right", "Sit_Bench_Convo_01_Right", "Sit_Bench_Convo_02_Right", "Sit_Bench_Convo_01_Left", "Sit_Look_At_TV_02"},
     {"Idle_ByGlass", "Look_In_Window_A", "Look_In_WIndow_A", "Look_In_Window_B", "Idle"},
     {"Phone_Picture_Loop", "Idle_texting", "Idle"},
     {"Idle_texting", "Idle_Text", "Stand_Read_Text", "Idle"},
@@ -1669,7 +1670,7 @@ const char* playGuest(uintptr_t anim, guests::Act act, unsigned dice, bool& firs
         if (made && !(made & 0x80000000u)) {
             at<void(__fastcall*)(uintptr_t, float, uint32_t)>(setRateRva)(anim, walks ? .85f : 1.f, 0);
             first = k == 0 || guestVaries(act) || (act == guests::Act::lookOut && k < 4) ||
-                    (guests::propOf(act) != guests::Prop::none && std::strcmp(name, "Idle") && std::strcmp(name, "Sit_Idle"));
+                    (guests::propOf(act) != guests::Prop::none && std::strcmp(name, "Idle") && std::strcmp(name, "Sit_Look_At_TV_01"));
             return name;
         }
     }

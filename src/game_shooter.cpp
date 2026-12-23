@@ -3,6 +3,7 @@
 // thread, and what they do where they land (game_shooter.hpp).
 #include "spidy/game_shooter.hpp"
 #include "spidy/game_focus.hpp"
+#include "spidy/game_grab.hpp"
 #include "spidy/game_guard.hpp"
 #include "spidy/game_sound.hpp"
 #include "spidy/game_warp.hpp"
@@ -111,6 +112,7 @@ std::atomic<uint64_t> frames{};
 SRWLOCK lifecycle = SRWLOCK_INIT, updating = SRWLOCK_INIT, queueLock = SRWLOCK_INIT, output = SRWLOCK_INIT;
 bool hooked{};
 void* hooks[3]{};
+void* runHook{}; // nobody runs away (runsAway)
 Frame originalFrame{};
 Muzzle originalMuzzle{};
 ShotEvent originalShotEvent{};
@@ -137,7 +139,7 @@ struct Webbing {
 constexpr size_t webbingSlots = 32;
 Webbing webbings[webbingSlots]{};
 SRWLOCK webbingLock = SRWLOCK_INIT;
-void addWebbing(uint64_t record) {
+void addWebbing(uint64_t record, float amount) {
     const auto now = GetTickCount64();
     AcquireSRWLockExclusive(&webbingLock);
     Webbing* slot{};
@@ -153,7 +155,7 @@ void addWebbing(uint64_t record) {
     }
     const float since = slot->at ? static_cast<float>(now - slot->at) / 1000.f : 0.f;
     slot->amount =
-        std::max(0.f, slot->amount - since * game_shooter::webbingDecay) + game_shooter::webbingPerHit;
+        std::max(0.f, slot->amount - since * game_shooter::webbingDecay) + amount;
     slot->at = now;
     if (slot->amount >= game_shooter::webbedThreshold)
         slot->upAt = now;
@@ -816,10 +818,13 @@ void collided(uintptr_t shot, uintptr_t event) {
                 d.knockback = 1; // kTwitch
                 d.knockbackAmount = 1;
                 d.statusType = 19; // kWebEncase
-                d.statusAmount = webbingPerHit;
+                // The black suit's webs hold anybody at the first ball, a brute too
+                // (the player, December 23: "no restrictions").
+                const float webbing = game_grab::symbiote() ? 120.f : webbingPerHit;
+                d.statusAmount = webbing;
                 webbed = native_bodies::damage(d) != 0;
                 if (webbed && c.kind == game_targets::Kind::bot) {
-                    addWebbing(record);
+                    addWebbing(record, webbing);
                     // The ball is the mod's own damage and nothing more: it opens no guard (his state says
                     // when he is webbed). The guards' log says of the hit (game_guard::ballHit).
                     game_guard::ballHit(c);
@@ -857,6 +862,34 @@ void* shotEvent(void* shot, uint64_t hash, void* event, uint64_t r9) {
         --active;
     }
     return originalShotEvent(shot, hash, event, r9);
+}
+// The last of a fight may lose heart: the game rolls for it and gives him its
+// BehaviorRunAway, and he runs off screaming (the player, December 23: "some
+// enemies run away and scream instead of fighting"). Told to run from nobody it
+// ends at once by its own way out (38abdd), and he is back in the fight. Only
+// enemies: who is rescued from a crime still runs.
+constexpr uintptr_t runAwayRva = 0x38aae0;
+using RunAway = void(__fastcall*)(uintptr_t, const void*);
+RunAway originalRunAway{};
+std::atomic<uint32_t> stayed{};
+void __fastcall runsAway(uintptr_t self, const void* params) {
+    ++active;
+    bool his = false;
+    if (enabled.load(std::memory_order_relaxed)) {
+        static std::vector<game_targets::Candidate> bots;
+        const auto actor = pointer(self + 8);
+        watch.current(bots);
+        for (const auto& c : bots)
+            his = his || (c.record == actor && actor && game_targets::enemy(c));
+    }
+    --active;
+    if (!his)
+        return originalRunAway(self, params);
+    alignas(16) uint32_t nobody[8]{};
+    read(reinterpret_cast<uintptr_t>(params) + 4, &nobody[1], 4);
+    originalRunAway(self, nobody);
+    if (stayed.fetch_add(1) < 5)
+        game_grab::say("fight: he would have run away, and stays");
 }
 // The pulls waiting for the main thread, in order.
 void fireQueued() {
@@ -1053,6 +1086,16 @@ uint32_t game_shooter::start(uintptr_t gameBase) {
                 break;
             }
             hooked = true;
+            // By itself: without it they run as the game has them.
+            constexpr unsigned char is[16]{0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x08, 0x48,
+                                           0x89, 0x70, 0x10, 0x48, 0x89, 0x78, 0x18, 0x55};
+            unsigned char there[16]{};
+            if (read(base + runAwayRva, there, sizeof(there)) && !std::memcmp(there, is, sizeof(is))) {
+                runHook = reinterpret_cast<void*>(base + runAwayRva);
+                if (MH_CreateHook(runHook, reinterpret_cast<void*>(runsAway),
+                                  reinterpret_cast<void**>(&originalRunAway)) != MH_OK)
+                    runHook = nullptr;
+            }
         }
         AcquireSRWLockExclusive(&updating);
         shooter.reset();
@@ -1086,6 +1129,8 @@ uint32_t game_shooter::start(uintptr_t gameBase) {
             break;
         }
         enabled = true;
+        if (runHook)
+            MH_EnableHook(runHook);
     } while (false);
     publish([&](Data& d) {
         const auto sequence = d.sequence;
@@ -1103,6 +1148,8 @@ uint32_t game_shooter::stop() {
     AcquireSRWLockExclusive(&lifecycle);
     enabled = false;
     uint32_t result{};
+    if (runHook)
+        MH_DisableHook(runHook);
     if (hooked)
         for (auto* hook : hooks)
             if (const auto s = MH_DisableHook(hook); s != MH_OK && s != MH_ERROR_DISABLED && !result)

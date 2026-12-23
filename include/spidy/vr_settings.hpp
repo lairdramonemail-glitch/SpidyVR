@@ -511,7 +511,8 @@ inline constexpr Item lastItem = Item::enemyBalance;
 // the realistic flips' finest tuning, its thresholds and how a spin builds
 // and dies away (the user, October 25: "cleanup the redundant"). The tab's
 // RESET ALL leaves the last two alone.
-enum class Place : uint8_t { tab, page, launcher };
+// retired: kept for the row numbers and the saved settings, shown nowhere.
+enum class Place : uint8_t { tab, page, launcher, retired };
 // The stable row catalog (screens() supplies the display order): a section's heading (item none) or a
 // setting. The sections: WEBS, SWINGING, COMFORT, HAPTICS, DISPLAY, BODY and
 // EXPERIMENTAL (the player, October 19: "sort the options in spidy vr

@@ -15470,7 +15470,7 @@ int main() {
         for(int v=0;v<venueCount;++v)for(const auto& p:std::span(venues[v].spots,venues[v].count)){check(home_spots::at(p.at+Vec3{0,1,0},v)==p.spot,"standing at it is not at it");
             for(const auto& q:std::span(venues[v].spots,venues[v].count))check(p.spot==q.spot||length(p.at-q.at)>p.within+q.within,"two places overlap");
             check(home_spots::at(p.at+Vec3{0,8,0},v)==Spot::none&&home_spots::at(p.at+Vec3{0,-40,0},v)==Spot::none,"another floor is at it");
-            check(p.spot!=Spot::fight||venues[v].fight,"a fight with nobody");
+            check(p.spot!=Spot::fight||venues[v].fight,"a fight with nobody");check(p.spot!=Spot::train,"training was given up");
             for(const char* c=p.name;*c;++c)check(drawable(*c)||*c==' ',"a name the font has not");
             for(const char* c=p.does;*c;++c)check(drawable(*c)||*c==' ',"a letter the font has not");}
         for(int v=0;v<venueCount;++v)for(const char* t:{venues[v].name,venues[v].note})for(const char* c=t;*c;++c)check(drawable(*c)||*c==' ',"a place's name the font has not");
@@ -25427,7 +25427,7 @@ int main() {
         }
         for (const Row& row : rows())
             check(seen.test(static_cast<size_t>(row.item)) ==
-                      (row.item != Item::none && row.place != Place::page), "missing setting destination");
+                      (row.item != Item::none && row.place != Place::page && row.place != Place::retired), "missing setting destination");
         check(rowFor(Item::none) == nullptr, "headings are not settings");
     });
     test("VR category reset preserves other screens, hidden tuning and off-grid values", [] {
@@ -25787,12 +25787,14 @@ int main() {
                 row.item == Item::automaticMinimumSpeed || row.item == Item::automaticResponse ||
                 row.item == Item::automaticFalloff || row.item == Item::automaticHandThreshold ||
                 row.item == Item::enemyTypes;
+            const bool retired = row.item == Item::mirrorMatch || row.item == Item::mirrorDelay || row.item == Item::trainingLevel;
             check(row.place == (row.item == Item::view ? Place::page
+                                : retired                ? Place::retired
                                 : launcherOnly           ? Place::launcher
                                                          : Place::tab),
                   "a row in the wrong place");
         }
-        check(std::count_if(all.begin(), all.end(), [](const Row& r) { return r.place == Place::tab; }) == 100,
+        check(std::count_if(all.begin(), all.end(), [](const Row& r) { return r.place == Place::tab; }) == 97,
               "the tab's own rows");
         check(all[1].item == Item::webStyle && std::strcmp(all[1].title, "WEB STYLE") == 0 &&
                   all[1].choices.size() == 2 && std::strcmp(all[1].choices[0], "REALISTIC") == 0 &&

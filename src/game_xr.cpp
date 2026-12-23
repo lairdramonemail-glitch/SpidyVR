@@ -1,6 +1,5 @@
 // Bounded first-person OpenXR integration using the game's two native views.
 #include "spidy/takeover.hpp"
-#include "spidy/tendril_limbs.hpp"
 #include "spidy/ledge_care.hpp"
 #include "spidy/native_appearance.hpp"
 #include "spidy/native_body.hpp"
@@ -1276,12 +1275,7 @@ DWORD WINAPI run(void*) {
         uint32_t powerBlowsSeen{};
         float darkFlash{};
         takeover::Takeover suitTakeover; // takeover.hpp
-        powers::TendrilsOut tendrilsOut;
         powers::FistSlam fistSlam;
-        powers::TPose tPose;
-        bool asTendrils{}; // his arms are the tendrils now
-        float slamAge = 9;
-        Vec3 slamFeet{};
         bool chargedWas[2]{};
         bool knockKey{}, knockAsk{}, preyBefore{};
         float knockDrop{};
@@ -2156,22 +2150,11 @@ DWORD WINAPI run(void*) {
                                 wheelShooter(&webShots);
                             }
                             message(3, 0, form == powers::Form::miles      ? "Miles: lightning on the wheel"
-                                          : form == powers::Form::symbiote ? "Symbiote: hold a T-pose for the tendrils, both fists down to slam"
+                                          : form == powers::Form::symbiote ? "Symbiote: strong hands, finishers always ready"
                                                                            : "Spider-Man: gadgets on the wheel");
                         }
-                        // The black suit's own limbs: out while he stands, in while he
-                        // swings; and the slam (powers.hpp).
-                        if (form == powers::Form::symbiote) {
-                            const bool stands = can && swingState.status && swingState.grounded;
-                            const bool webs = swingState.webs[0].attached || swingState.webs[1].attached;
-                            // How far they reach: beyond the hand as he stands, as
-                            // far as it as he swings.
-                            powerIs = tendrilsOut.update(frame.seconds, asTendrils && !suitTakeover.view().on, stands, webs)
-                                          ? powers::Power::tendrils : powers::Power::webs;
-                        } else {
-                            tendrilsOut = {};
-                            asTendrils = false;
-                        }
+                        // Its hands are his own, and its webs the game's (the player,
+                        // December 23: "the normal hands, no tendrils, no black webs").
                         {
                             Vec3 at[2]{};
                             bool tracked[2]{}, fists[2]{};
@@ -2180,22 +2163,9 @@ DWORD WINAPI run(void*) {
                                 tracked[i] = validTrackedPose(frame.hands[i].grip);
                                 fists[i] = frame.hands[i].squeeze > .5f;
                             }
-                            slamAge += std::clamp(frame.seconds, 0.f, .1f);
-                            const bool may = can && form == powers::Form::symbiote && !suitTakeover.view().on && !grabPhases[0] &&
-                                             !grabPhases[1] && !swingState.webs[0].attached && !swingState.webs[1].attached;
-                            const bool pressed[2]{frame.hands[0].squeeze > .3f || frame.hands[0].trigger > .3f,
-                                                  frame.hands[1].squeeze > .3f || frame.hands[1].trigger > .3f};
-                            if (tPose.update(frame.seconds, may, at, tracked, pressed)) {
-                                asTendrils = !asTendrils;
-                                both(1.f, .3f);
-                                message(3, 0, asTendrils ? "Tendrils: they are your arms (T-pose again: hands)" : "Your own arms again");
-                            } else if (tPose.share() > .15f)
-                                both(.15f + .5f * tPose.share(), .03f);
                             if (fistSlam.update(frame.seconds, can && form == powers::Form::symbiote && !suitTakeover.view().on &&
                                                                    !grabPhases[0] && !grabPhases[1], at, tracked, fists)) {
                                 game_allies::slam();
-                                slamAge = 0;
-                                slamFeet = {NAN, 0, 0};
                                 both(1.f, .35f);
                             }
                         }
@@ -6379,24 +6349,16 @@ DWORD WINAPI run(void*) {
                         native_body::crouching(lowNow && !motion.ventCrawl);
                         native_body::submit(pose);
                         // The black suit's tendrils, the mod's own (tendril_rig.hpp):
-                        // the hands' two and two over his shoulders; all twelve of
-                        // them round him as the suit comes, and out of the ground.
-                        static float outNow{};
-                        const bool out = formWas == powers::Form::symbiote && powerIs == powers::Power::tendrils;
-                        outNow = std::clamp(outNow + (out ? 4.f : -10.f) * std::clamp(frame.seconds, 0.f, .05f), 0.f, 1.f);
-                        static float limbsNow{};
-                        limbsNow = std::clamp(limbsNow + (asTendrils ? 2.6f : -3.4f) * std::clamp(frame.seconds, 0.f, .05f), 0.f, 1.f);
+                        // all twelve of them round him as the suit comes and goes,
+                        // and none otherwise (the player, December 23).
                         const auto& coming = suitTakeover.view();
-                        const bool slams = slamAge <= takeover::slamSeconds;
                         const bool show = !flatScreen && validTrackedPose(motion.headPose);
-                        game_allies::tendrils(!show ? 0 : coming.on || slams ? tendril_rig::most : formWas == powers::Form::symbiote ? 1 : 0);
-                        if (show && (coming.on || slams || formWas == powers::Form::symbiote)) {
-                            const auto reach_ = game_allies::powersSeen();
+                        game_allies::tendrils(show && coming.on ? tendril_rig::most : 0);
+                        if (show && coming.on) {
                             const Vec3 look = motion.headPose.orientation.rotate({0, 0, -1});
                             const Vec3 level = length(Vec3{look.x, 0, look.z}) > .2f ? normalized(Vec3{look.x, 0, look.z})
                                                                                      : Vec3{0, 0, -1};
                             const Vec3 right = cross(level, {0, 1, 0});
-                            const float moment = static_cast<float>(GetTickCount64() % 1'000'000) * .001f;
                             tendril_rig::Sets sets;
                             // Those not in use wait in his back, of no size.
                             for (auto& set : sets)
@@ -6405,7 +6367,7 @@ DWORD WINAPI run(void*) {
                                     for (unsigned k = 0; k < tendril_rig::points; ++k)
                                         line.at[k] = motion.headPose.position + Vec3{0, -.45f - .002f * k, 0} - level * .15f - motion.anchor;
                                 }
-                            if (coming.on) {
+                            {
                                 takeover::Body his;
                                 his.head = motion.headPose;
                                 his.forward = level;
@@ -6415,50 +6377,6 @@ DWORD WINAPI run(void*) {
                                     his.grip[hand] = motion.grips[hand];
                                 }
                                 takeover::lay(sets, coming, his, motion.anchor);
-                            } else if (slams) {
-                                if (!finite(slamFeet))
-                                    slamFeet = motion.headPose.position;
-                                takeover::slam(sets, slamAge, Vec3{slamFeet.x, motion.headPose.position.y - 1.6f, slamFeet.z}, motion.anchor);
-                            } else if (limbsNow > 0) {
-                                const float grown = limbsNow * limbsNow * (3 - 2 * limbsNow);
-                                // His arms and two legs more (tendril_limbs.hpp).
-                                static Vec3 chest{0, 0, -1};
-                                static tendril_limbs::Legs walking;
-                                chest += (level - chest) * std::min(1.f, std::clamp(frame.seconds, 0.f, .05f) * (dot(chest, level) < .8f ? 9.f : 2.f));
-                                chest = length(chest) > .1f ? normalized(chest) : level;
-                                const Vec3 across = cross(chest, {0, 1, 0}), eyes = motion.headPose.position;
-                                auto& lines = sets[0];
-                                tendril_limbs::Legs::Body body;
-                                body.back = eyes + Vec3{0, -.62f, 0} - chest * .13f;
-                                body.ahead = chest;
-                                body.right = across;
-                                body.velocity = finite(swingState.velocity) ? swingState.velocity : Vec3{};
-                                body.floor = motion.anchor.y;
-                                body.stands = swingState.status && swingState.grounded;
-                                const auto feet_ = walking.update(frame.seconds, body);
-                                for (unsigned hand = 0; hand < 2; ++hand) {
-                                    const Vec3 side = across * (hand ? 1.f : -1.f);
-                                    const Vec3 root = eyes + Vec3{0, -.27f, 0} - chest * .08f + side * .17f;
-                                    Vec3 tip = root + side * .25f + Vec3{0, -.45f, 0} + chest * .2f, points_ = chest;
-                                    if (motion.swing.hands[hand].tracked) {
-                                        tip = motion.grips[hand].position;
-                                        points_ = motion.grips[hand].orientation.rotate({0, 0, -1});
-                                        Vec3 more = powers::tendrilBeyond(tip - eyes, outNow);
-                                        if (length(more) > reach_.tendril[hand] + .3f && length(more) > .01f)
-                                            more = normalized(more) * (reach_.tendril[hand] + .1f); // a wall stops it
-                                        tip += more;
-                                    }
-                                    const auto arm = tendril_limbs::arm(root, side, tip, points_, eyes, moment, hand * 2.f);
-                                    const auto leg = tendril_limbs::leg(body.back + side * .1f, side, feet_[hand], eyes, body.stands);
-                                    for (unsigned k = 0; k < tendril_rig::points; ++k) {
-                                        lines[hand].at[k] = root + (arm[k] - root) * grown - motion.anchor;
-                                        lines[hand + 2].at[k] = body.back + (leg[k] - body.back) * grown - motion.anchor;
-                                    }
-                                    lines[hand].thick = std::max(.001f, .8f * grown);
-                                    lines[hand + 2].thick = std::max(.001f, grown);
-                                }
-                                if (limbsNow > .45f && native_body::tendrilsLaid())
-                                    native_body::armless();
                             }
                             native_body::tendrilLines(sets);
                         }

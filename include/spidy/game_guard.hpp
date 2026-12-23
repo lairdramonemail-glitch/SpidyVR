@@ -124,6 +124,8 @@ guards::Kind kindOf(const game_targets::Candidate& c);
 // guard.txt says `runners on` (watch() has seen him come at the hero fast enough, within the last moments,
 // and his state is still a running one): the guard of a runner. Safe from any thread.
 bool holds(const game_targets::Candidate& c);
+// The black suit goes through every guard: holds() is false for all.
+void nobodyHolds(bool on);
 // A blow of the hero's: what the guard does with it. Blocked blows are counted for the headset; a guard
 // opened is written to the session log with the enemy's classes the first time.
 guards::Outcome blow(const game_targets::Candidate& c, const Strike& strike);
