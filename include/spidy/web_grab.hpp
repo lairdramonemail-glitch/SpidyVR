@@ -238,6 +238,14 @@ struct TargetCommand {
 // The target's velocity after a step of `dt` under the command, from its
 // actual position and velocity: gravity included, contacts not.
 Vec3 advance(const TargetCommand&, Vec3 position, Vec3 velocity, float dt, Vec3 gravity);
+// The same for what the player holds while time is slowed (the player, December
+// 23: "whatever I'm interacting with moves in real time but everything else is
+// slow"): the law runs in the player's own time. velocity, dt and the result are
+// the slowed world's; was, now: that world's seconds per real second through the
+// step before, which gave it `velocity`, and through this one (1: not held, or
+// not slowed). As time runs on again, or he lets go, the same real speed is left
+// to it: nothing is flung.
+Vec3 advanceQuick(const TargetCommand&, Vec3 position, Vec3 velocity, float dt, Vec3 gravity, float was, float now);
 // Its angular velocity after that step.
 Vec3 advanceSpin(const TargetCommand&, Vec3 spin, float dt);
 class WebGrab {

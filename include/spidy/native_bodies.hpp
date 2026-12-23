@@ -158,6 +158,9 @@ uint64_t physicsSteps(float& dt);
 // the game steps its physics at the frame rate, more when it steps 1/30 s
 // faster.
 float timeScale();
+// The world's seconds per real second for what the player holds: 1 at normal
+// speed, less in slow motion (advanceQuick).
+float slowed();
 
 // The state log (November 2, research for the web tie on ceilings): every
 // state request the game makes for a watched bot (watchStates), through

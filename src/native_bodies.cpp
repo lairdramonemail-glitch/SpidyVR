@@ -124,6 +124,7 @@ struct Followed {
     Vec3 gravity{};        // its motion's gravity, metres per second squared
     float weight{};        // kg, by its motion; 0 not known
     float dt{}, real{};    // the step's physics length and the world's time in it
+    float quick = 1;       // advanceQuick's `now` in the step that gave it its velocity
     bool dynamic{}, driven{};
     // Spidy keeps it in the world's time: the web moves it, or it flies free
     // after the web, until it rests. Seconds flying free, and lying still.
@@ -178,6 +179,12 @@ float worldTime() {
     if (!read(base + game_time::clockScaleRva, &clock, sizeof(clock)) || !std::isfinite(clock) || clock <= 0)
         return 1;
     return static_cast<float>(std::clamp(clock, .01, 4.));
+}
+// For what is held (advanceQuick): no slower than a tenth, and 1 but for a
+// slow motion worth the name.
+float slowedNow() {
+    const float clock = worldTime();
+    return clock >= .95f ? 1.f : std::max(clock, .1f);
 }
 template <class T> T value(uintptr_t p) {
     T v{};
@@ -751,8 +758,11 @@ void apply(uintptr_t world, const void* input) {
             const bool web = slot && ready && (slot->controlling || slot->launching);
             f.owned |= web;
             const TargetCommand* law = !web ? nullptr : slot->launching ? &slot->launch : &slot->control;
-            const Vec3 next = limited(law ? advance(*law, f.centre, f.measured, worldStep, f.gravity)
-                                          : f.measured + f.gravity * worldStep,
+            // Held, it goes in the player's own time; let go of, or as time runs
+            // on again, it keeps its real speed and no more.
+            const float was = f.quick, quick = law && !slot->launching ? slowedNow() : 1.f;
+            const Vec3 next = limited(law ? advanceQuick(*law, f.centre, f.measured, worldStep, f.gravity, was, quick)
+                                          : f.measured * was + f.gravity * worldStep,
                                       maxSpeed);
             if (f.owned && ready && finite(next) && finite(f.measured)) {
                 // What the web, or gravity alone, does to it in this step's
@@ -782,7 +792,8 @@ void apply(uintptr_t world, const void* input) {
                             limited(v * previousScale + change, maxSpeed) / scale - gravityOf(world, m) * dt;
                         const Vec3 spin = spinOf(m);
                         const Vec3 turned =
-                            (law ? advanceSpin(*law, spin * previousScale, worldStep) : spin * previousScale) /
+                            (law ? advanceSpin(*law, spin * previousScale * was, worldStep / quick) * (1 / quick)
+                                 : spin * previousScale * was) /
                             scale;
                         if (!finite(linear) || !finite(turned))
                             continue;
@@ -795,6 +806,7 @@ void apply(uintptr_t world, const void* input) {
                         ++totals.writes;
                     }
                 f.next = next;
+                f.quick = quick;
                 f.driven = true;
                 f.until = now + followMs;
                 if (web) {
@@ -1136,11 +1148,11 @@ bool native_bodies::predicted(uint64_t actor, Vec3& centre, Vec3& velocity, Vec3
     bool found{};
     for (const auto& f : followed)
         if (f.actor == actor && f.step && f.dynamic) {
-            measured = f.measured;
+            measured = f.measured * f.quick;
             // Through the step in flight, in real time, as the web or
             // gravity moves it (contacts are not foreseen).
-            velocity = f.next;
-            centre = f.centre + velocity * f.real;
+            velocity = f.next * f.quick;
+            centre = f.centre + f.next * f.real;
             found = finite(centre) && finite(velocity) && finite(measured);
         }
     ReleaseSRWLockShared(&lock);
@@ -1237,6 +1249,9 @@ uint64_t native_bodies::physicsSteps(float& dt) {
     dt = worldStep;
     ReleaseSRWLockShared(&lock);
     return steps;
+}
+float native_bodies::slowed() {
+    return slowedNow();
 }
 float native_bodies::timeScale() {
     AcquireSRWLockShared(&lock);

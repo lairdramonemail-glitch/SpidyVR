@@ -21,6 +21,7 @@
 #include "spidy/native_movement.hpp"
 #include "spidy/native_query_context.hpp"
 #include <algorithm>
+#include <utility>
 #include <cstdio>
 #include <cstring>
 #include <unordered_map>
@@ -92,6 +93,7 @@ struct Tracked {
     Candidate who{};
     uint64_t actor{}, mover{};
     Vec3 position{}, velocity{}; // centre, at the latest step
+    float quick = 1; // the slowed world's seconds per real one as the hand last moved him (advanceQuick)
     bool seen{}, gone{};
     // Props: the web gave it a command in the latest step.
     bool driven{};
@@ -1020,6 +1022,13 @@ void stepBalance(float dt) {
 }
 // The velocity of the flight the game carries him on, from the next step:
 // `anew` for a launch or a throw, not the web's law carrying it on.
+// The hand's law in the player's own time, however slow the world is.
+Vec3 inHand(Tracked& t, const TargetCommand& c, Vec3 v, float dt, Vec3 gravity) {
+    const float now = native_bodies::slowed();
+    const Vec3 out = advanceQuick(c, t.position, v, dt, gravity, t.quick, now);
+    t.quick = c.mode == TargetCommand::Mode::Launch ? 1.f : now;
+    return out;
+}
 void fly(Tracked& t, Vec3 v, bool anew) {
     native_bodies::fling(t.who.machine, t.who.record, v, false);
     t.expected = v;
@@ -1428,7 +1437,7 @@ void grip(Tracked& t, const TargetCommand& c, float dt, const WorldQueries& worl
             steer(t, false, {});
             t.steering = false;
         }
-        fly(t, limited(advance(c, t.position, t.flying ? t.expected : t.paced, dt, gravity), maxDriveSpeed),
+        fly(t, limited(inHand(t, c, t.flying ? t.expected : t.paced, dt, gravity), maxDriveSpeed),
             t.launching);
         t.launching = t.falling = false;
         t.flying = t.flew = true;
@@ -1479,7 +1488,7 @@ void grip(Tracked& t, const TargetCommand& c, float dt, const WorldQueries& worl
     // Down from a flight: he lies until the next lift.
     if (t.flew && t.knocked <= handRegrip)
         return;
-    Vec3 v = advance(c, t.position, t.velocity, dt, gravity);
+    Vec3 v = inHand(t, c, t.velocity, dt, gravity);
     v = limited(v, maxDriveSpeed);
     // His mover keeps him standing: it does not carry him up, however slowly
     // the hand rises, so that the hand soon lifts him (lifts) instead. One no
@@ -1564,9 +1573,13 @@ void carry(Tracked& t, const TargetCommand* c, float dt, const WorldQueries& wor
     if (c && c->thrown)
         v = c->velocity;
     else if (c && !(c->slack && t.grounded && !t.flying))
-        v = advance(*c, t.position, v, dt, gravity);
-    else
-        v += gravity * dt;
+        v = inHand(t, *c, v, dt, gravity);
+    else {
+        v = v * t.quick + gravity * dt;
+        t.quick = 1;
+    }
+    if (c && c->thrown)
+        t.quick = 1;
     v = limited(finite(v) ? v : Vec3{}, maxDriveSpeed);
     const Vec3 meant = v;
     bool found{};
@@ -1673,6 +1686,14 @@ void snatch(Tracked& t, float dt, bool flung) {
 }
 // The web lets go of an enemy: `thrown` at `velocity`, or let go of.
 void release(Tracked& t, bool thrown, Vec3 velocity, bool flung) {
+    // Out of the hand in slow motion: at the speed he really had, or he would be
+    // off like a shot as time runs on (the player, December 23).
+    const float quick = std::exchange(t.quick, 1.f);
+    if (!thrown && quick < 1) {
+        velocity = velocity * quick;
+        if (flung && t.flying)
+            fly(t, t.expected * quick, true);
+    }
     if (thrown && t.launching) {
         t.launch = velocity; // thrown before his flight began: it starts with the throw
         return;
@@ -1711,13 +1732,14 @@ void strike(Tracked& t, float dt, bool flung, const Vec3& gravity) {
     if (!flight)
         return;
     uint64_t impacts{}, struck{};
-    const float speed = length(t.paced);
+    const Vec3 paced = t.paced * t.quick, expected = t.expected * t.quick;
+    const float speed = length(paced);
     const bool settled = t.settle >= settleSeconds;
     if (flung) {
         // Seen flying fast, it stopped short, and not because the web asked.
         if (const float loss = impactLoss(t.cruise, speed, strikes);
-            settled && loss > 0 && length(t.expected) >= strikes.kept * t.cruise) {
-            impacts += blow(t.who.record, hero, t.position, length(t.expected) > .1f ? t.expected : t.paced,
+            settled && loss > 0 && length(expected) >= strikes.kept * t.cruise) {
+            impacts += blow(t.who.record, hero, t.position, length(expected) > .1f ? expected : paced,
                             impactBlow(loss, strikes));
             // What stopped him stops the flight the web carries on.
             t.expected = t.paced;
@@ -1730,11 +1752,11 @@ void strike(Tracked& t, float dt, bool flung, const Vec3& gravity) {
                     !touchesBot(t.position, shape(t.who).radius, c, feet, strikes))
                     continue;
                 // The one struck is knocked away from the one flying into him.
-                if (blow(c.record, t.who.record, feet + Vec3{0, shape(c).lift, 0}, t.paced,
+                if (blow(c.record, t.who.record, feet + Vec3{0, shape(c).lift, 0}, paced,
                          strikeBlow(speed, strikes))) {
                     ++struck;
                     game_focus::earn(hero, game_focus::Kind::botFlungIntoBot);
-                    impacts += blow(t.who.record, hero, t.position, t.paced * -1.f, impactBlow(speed * .6f, strikes));
+                    impacts += blow(t.who.record, hero, t.position, paced * -1.f, impactBlow(speed * .6f, strikes));
                 }
             }
         // Let go of, the flight falls freely from here.
@@ -1743,9 +1765,9 @@ void strike(Tracked& t, float dt, bool flung, const Vec3& gravity) {
     } else {
         // The game ended the flight, let go of or on the web: it landed, as
         // hard as it came down.
-        const float landed = std::max(t.cruise, length(t.expected));
+        const float landed = std::max(t.cruise, length(expected));
         if (settled && landed >= strikes.landSpeed)
-            impacts += blow(t.who.record, hero, t.position, t.expected, impactBlow(landed, strikes));
+            impacts += blow(t.who.record, hero, t.position, expected, impactBlow(landed, strikes));
         t.free = -1;
     }
     if (impacts || struck) {
@@ -2052,7 +2074,7 @@ void game_grab::cancel() {
         else if (t.steering && t.grounded)
             steer(t, false, {}); // on his feet: he stands
         else if (t.steering || t.falling)
-            handOff(t, t.velocity); // the game's flight brings it down now
+            handOff(t, t.velocity * std::exchange(t.quick, 1.f)); // the game's flight brings it down now
         // A flight the web steered goes on as the game flies it.
     }
     tracked.erase(std::remove_if(tracked.begin(), tracked.end(),
@@ -3528,6 +3550,7 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
         if (!finite(t.paced))
             t.paced = {};
         t.cruise = std::max({t.speeds[0], t.speeds[1], t.speeds[2]});
+        const float quickWas = t.quick;
         const bool tiedNow = ties.tied(t.who.record);
         // What it struck since the step before, under what it was given then
         // (a tied enemy is brought onto his surface, not struck against it).
@@ -3537,7 +3560,7 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
             continue;
         t.speeds[2] = t.speeds[1];
         t.speeds[1] = t.speeds[0];
-        t.speeds[0] = length(t.paced);
+        t.speeds[0] = length(t.paced) * quickWas;
         t.back2 = t.back1;
         t.back1 = t.position;
         t.dt1 = dt;

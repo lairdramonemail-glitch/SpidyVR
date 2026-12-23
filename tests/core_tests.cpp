@@ -15425,6 +15425,24 @@ int main() {
         check(reached({0,1,0},{0,0,-1},9,-1,m,4,hit,3)==3&&hit[0]==1,"not all round");check(reached({0,1,0},{0,0,-1},2,.85f,m,4,hit,4)==0,"too far");
         check(length(jagged({0,0,0},{0,0,-4},0,3))<1e-4f&&length(jagged({0,0,0},{0,0,-4},1,3)-Vec3{0,0,-4})<1e-3f&&length(jagged({0,0,0},{0,0,-4},.5f,3)-jagged({0,0,0},{0,0,-4},.5f,4))>1e-3f,"the bolt");
     });
+    test("held in slow motion: as quick as the hand, the world slow, and not flung as time runs on or he lets go", [] {
+        const Vec3 g{0,-9.8f,0};const float real=1.f/90;
+        const auto run=[&](bool quick,float& lag,float& after){
+            Vec3 p{},v{};float was=1,clock=1;lag=after=0;Vec3 hand{};
+            for(int i=0;i<360;++i){const float want=i<200?.3f:1.f;clock+=std::clamp(want-clock,-.05f,.05f);const float dt=real*clock,t=i*real;
+                const Vec3 to{.5f*std::sin(t*4),.2f*std::sin(t*3),0},palm=(to-hand)*(1/real);hand=to;
+                TargetCommand c;c.mode=TargetCommand::Mode::Follow;c.byHand=true;c.maxAcceleration=400;const float take=(1-std::exp(-30*dt))/dt;
+                c.velocity=palm+(hand-p)*take-g*dt;const float now=!quick||clock>=.95f?1.f:std::max(clock,.1f);
+                v=advanceQuick(c,p,v,dt,g,was,now);was=now;p+=v*dt;
+                if(i>40&&i<200)lag=std::max(lag,length(p-hand));if(i>=200)after=std::max(after,length(v)*was);if(i>=260)check(length(p-hand)<.04f,"not back in the hand");}
+        };
+        float lag,after,slowLag,slowAfter;run(true,lag,after);run(false,slowLag,slowAfter);
+        check(lag<.05f&&slowLag>lag*2,"it lags in slow motion");check(after<4,"flung as time runs on");
+        // Without slow motion nothing is different, a throw is what it was.
+        TargetCommand c;c.mode=TargetCommand::Mode::Rope;c.ropeCount=1;c.ropes[0]={{0,3,0},{1,0,0},1};c.response=10;c.damping=2;c.maxAcceleration=100;
+        check(length(advanceQuick(c,{},{1,2,3},real,g,1,1)-advance(c,{},{1,2,3},real,g))==0,"another law");
+        c.mode=TargetCommand::Mode::Launch;c.velocity={5,1,0};check(length(advanceQuick(c,{},{},real,g,.3f,.3f)-c.velocity)==0,"another throw");
+    });
     test("Peter's web shooters: gone when chosen from the suits, kept by the mask, drawn at his left side and put on the other wrist", [] {
         using namespace web_shooters;using E=Wrists::Event;const float dt=1.f/90;
         const auto pose=[](Vec3 at){Pose p;p.position=at;return p;};const Pose head=pose({0,1.7f,0});const bool seen[2]{true,true};

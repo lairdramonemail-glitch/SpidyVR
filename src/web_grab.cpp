@@ -105,6 +105,16 @@ Vec3 advance(const TargetCommand& c, Vec3 p, Vec3 v, float dt, Vec3 gravity) {
     }
     return v;
 }
+Vec3 advanceQuick(const TargetCommand& c, Vec3 p, Vec3 v, float dt, Vec3 gravity, float was, float now) {
+    if (c.mode == TargetCommand::Mode::Launch || (was >= 1 && now >= 1))
+        return advance(c, p, v, dt, gravity);
+    const float real = dt / now;
+    auto mine = c;
+    // The hand's own law has this step's weight in it already, in slowed time.
+    if (c.byHand && c.mode == TargetCommand::Mode::Follow)
+        mine.velocity += gravity * (dt - real);
+    return advance(mine, p, v * was, real, gravity) * (1 / now);
+}
 Vec3 advanceSpin(const TargetCommand& c, Vec3 spin, float dt) {
     if (!c.spins)
         return spin;
