@@ -75,6 +75,7 @@
 #include "spidy/xr_layers.hpp"
 #include "spidy/xr_session.hpp"
 #include <algorithm>
+#include <utility>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -947,12 +948,23 @@ DWORD WINAPI run(void*) {
         // fires the equipped one (off: web balls, the game's own Web Shooter's
         // while it is the one equipped: game_shooter.hpp).
         GadgetWheel gadgetWheel;
+        powers::Power powerWheel{}; // the power the wheel has chosen (powers.hpp)
         game_shooter::Data listed{};
         bool gadgetFire{};
         // The gadgets in the wheel's places, the web shooter's at the top, and
         // the place equipped (the web shooter's while the free hand's trigger
         // fires web balls): the wheel's, and the phone's GEAR in its order.
         const auto wheelPlaces = [&](GadgetWheelView& view) {
+            // Miles's powers, or the black suit's, in the gadgets' place.
+            if (const auto form = game_extras::form(); form != powers::Form::spider) {
+                for (int i = 0; i < powers::placesOf(form); ++i) {
+                    const int p = powers::placeOf(form, i);
+                    view.places[p] = powers::pictured(powers::chosen(form, p));
+                }
+                view.equipped = powers::placeOf(form, powerWheel);
+                view.bare = false;
+                return;
+            }
             view.places[0] = Gadget::webShooter;
             view.equipped = 0;
             view.bare = true;
@@ -1249,6 +1261,13 @@ DWORD WINAPI run(void*) {
         bool pullTaken{}, pullKey{};
         // Knocked flying in training, and the takedown up to a ceiling (rival.hpp).
         game_allies::Bout boutSeen;
+        // Miles and the symbiote (powers.hpp).
+        powers::FourButtons fourButtons;
+        powers::Power powerIs{};
+        powers::Form formWas{};
+        uint32_t powerBlowsSeen{};
+        float darkFlash{};
+        bool chargedWas[2]{};
         bool knockKey{}, knockAsk{}, preyBefore{};
         float knockDrop{};
         float callWait{};
@@ -2046,6 +2065,68 @@ DWORD WINAPI run(void*) {
                         ++SpidyXrData.toggles;
                         SpidyXrData.flatScreen = flatScreen;
                         InterlockedIncrement64(&SpidyXrData.sequence);
+                    }
+                    // A, B, X and Y held together: the black suit, on or off (powers.hpp).
+                    {
+                        const auto both = [&](float strength, float seconds) {
+                            runtime.haptic(0, strength, seconds);
+                            runtime.haptic(1, strength, seconds);
+                        };
+                        const bool can = !flatScreen && !wasScreen && !calibrationInput && spiderMan && player.record;
+                        const int down = can ? ((frame.jump || (frame.buttons & buttonA)) != 0) + ((frame.buttons & buttonB) != 0) +
+                                                   ((frame.buttons & buttonX) != 0) + ((frame.buttons & buttonY) != 0)
+                                             : 0;
+                        const bool change = fourButtons.update(frame.seconds, down);
+                        if (fourButtons.share() > 0)
+                            both(.15f + .6f * fourButtons.share(), .03f);
+                        if (change) {
+                            // On or off, whenever he likes (the player, December 22).
+                            const bool on = game_extras::form() != powers::Form::symbiote;
+                            if (game_extras::form() != powers::Form::miles && game_extras::symbiote(on)) {
+                                both(1.f, .35f);
+                                darkFlash = 1;
+                                message(3, 0, on ? "Symbiote: on" : "Symbiote: off");
+                            } else {
+                                both(.2f, .3f);
+                                message(3, 0, "Symbiote: not now");
+                            }
+                        }
+                        if (fourButtons.taken()) {
+                            frame.jump = false;
+                            frame.buttons &= ~static_cast<uint32_t>(buttonA | buttonB | buttonX | buttonY);
+                        }
+                        darkFlash = std::max(0.f, darkFlash - std::clamp(frame.seconds, 0.f, .1f) * 1.4f);
+                        // Another suit: the wheel is another, and starts at the webs.
+                        const auto form = game_extras::form();
+                        if (form != formWas) {
+                            formWas = form;
+                            powerIs = powers::Power::webs;
+                            if (form != powers::Form::spider && wheelShooter && shooterStarted) {
+                                gadgetFire = false;
+                                game_shooter::GadgetCommand webShots;
+                                wheelShooter(&webShots);
+                            }
+                            message(3, 0, form == powers::Form::miles      ? "Miles: lightning on the wheel"
+                                          : form == powers::Form::symbiote ? "Symbiote: tendrils and slam on the wheel"
+                                                                           : "Spider-Man: gadgets on the wheel");
+                        }
+                        powerWheel = powerIs;
+                        game_allies::powers(form, powerIs);
+                        const auto seen = game_allies::powersSeen();
+                        game_extras::unseen(form == powers::Form::miles && seen.cloaked);
+                        if (seen.blows != powerBlowsSeen) {
+                            powerBlowsSeen = seen.blows;
+                            both(.8f, .12f);
+                            game_extras::provoked();
+                        }
+                        for (int i = 0; i < 2; ++i) {
+                            const bool charged = seen.charge[i] >= 1;
+                            if (charged != chargedWas[i])
+                                runtime.haptic(i, charged ? .7f : .3f, .08f);
+                            else if (seen.charge[i] > 0)
+                                runtime.haptic(i, .12f + .2f * seen.charge[i], .02f);
+                            chargedWas[i] = charged;
+                        }
                     }
                     // Knocked flying (rival.hpp): the sticks and the buttons are nobody's
                     // until he has himself again, and A gives him that.
@@ -3820,6 +3901,9 @@ DWORD WINAPI run(void*) {
                                 mark.view = {strikes.knockoutPoint, 0};
                                 mark.since = frame.predictedDisplayTime;
                             }
+                            if (strikes.blows > blowsBefore) {
+                                game_extras::provoked();
+                            }
                             blowsBefore = strikes.blows;
                             strikesBefore = strikes.opened;
                             knockoutsBefore = strikes.knockouts;
@@ -5210,6 +5294,12 @@ DWORD WINAPI run(void*) {
                             for (uint32_t g = 0; g < owned; ++g)
                                 if (listed.gadgets[g].place < gadgetPlaces)
                                     places |= static_cast<uint8_t>(1u << listed.gadgets[g].place);
+                            const auto form = game_extras::form();
+                            if (form != powers::Form::spider) {
+                                places = 0;
+                                for (int i = 0; i < powers::placesOf(form); ++i)
+                                    places |= static_cast<uint8_t>(1u << powers::placeOf(form, i));
+                            }
                             const bool offered = wheelShooter && shooterStarted && !listed.gadgetError &&
                                                  mapping == game_pad::Mapping::gameplay && spiderMan;
                             const bool x = (buttons.buttons & buttonX) != 0;
@@ -5233,7 +5323,13 @@ DWORD WINAPI run(void*) {
                                 runtime.haptic(hand, .12f);
                                 feel(body_haptics::Kind::gadget, static_cast<int>(hand), .15f);
                             }
-                            if (chosen.chosen >= 0) {
+                            if (chosen.chosen >= 0 && form != powers::Form::spider) {
+                                runtime.haptic(hand, .5f);
+                                powerIs = powers::chosen(form, chosen.chosen);
+                                char line[64];
+                                sprintf_s(line, "Power: %s", gadgetName(powers::pictured(powerIs)));
+                                message(3, 0, line);
+                            } else if (chosen.chosen >= 0) {
                                 runtime.haptic(hand, .5f);
                                 feel(body_haptics::Kind::gadget, static_cast<int>(hand), .5f);
                                 game_shooter::GadgetCommand command;
@@ -6218,7 +6314,12 @@ DWORD WINAPI run(void*) {
                     saved.vignette = comfortVignette.update(
                         frame.seconds, motion.anchor, motion.headPose.orientation * frame.head.orientation.conjugate(),
                         motion.active && !flatScreen, values.comfortVignette);
+                    // Into the black suit and out of it, a moment's dark; camouflaged, its edge.
+                    saved.vignette = std::max({saved.vignette, darkFlash * .95f,
+                                               game_allies::powersSeen().cloaked ? .3f : 0.f});
                     saved.padLayer = padLayer.latched();
+                    saved.black = formWas == powers::Form::symbiote;
+                    saved.power = static_cast<uint32_t>(powerIs);
                     if (gadgetWheel.open()) {
                         // The gadget wheel, from tracking space into this frame's
                         // world, with the gadgets in their places.
@@ -6571,6 +6672,19 @@ DWORD WINAPI run(void*) {
                                 } else if (web.attached && slot == static_cast<int>(hand) &&
                                            native_eyes::renderWebStart(imageGeneration, hand, ropeStarts[hand])) {
                                     ropeHands |= 1u << hand;
+                                    // The black suit's webs: black, over the game's own.
+                                    if (saved->black) {
+                                        WebLook dark;
+                                        dark.radius = .009f;
+                                        dark.minPixels = 2.6f;
+                                        dark.core = {.012f, .012f, .016f};
+                                        dark.edge = {.05f, .05f, .07f};
+                                        line.start = ropeStarts[hand];
+                                        line.end = web.anchor;
+                                        line.slack = 0;
+                                        line.extended = 1;
+                                        appendWeb(vertices, line, viewer, pixelAngle, dark);
+                                    }
                                     webGap = std::max(webGap, length(shooters[hand] - ropeStarts[hand]));
                                 }
                                 continue;
@@ -6622,6 +6736,76 @@ DWORD WINAPI run(void*) {
                             line.extended = 1;
                             line.seed = 3.1f + static_cast<float>(i) * .9f + strand.anchor.x * .23f;
                             appendWeb(vertices, line, viewer, pixelAngle, tieLook);
+                        }
+                        // Lightning and tendrils (powers.hpp), and what glows about the hands.
+                        if (!bare && !saved->flatScreen) {
+                            const auto seen = game_allies::powersSeen();
+                            const auto moment = static_cast<uint32_t>(shown / 45'000'000);
+                            const auto bolt = [&](Vec3 from, Vec3 to, uint32_t seed, float thick, float bright) {
+                                WebLook look;
+                                look.radius = thick;
+                                look.minPixels = 1.8f;
+                                look.core = Vec3{.75f, .95f, 1.f} * bright;
+                                look.edge = Vec3{.1f, .5f, 1.f} * bright;
+                                Vec3 last = from;
+                                const int pieces = std::clamp(static_cast<int>(length(to - from) * 2), 4, 14);
+                                for (int k = 1; k <= pieces; ++k) {
+                                    const Vec3 next = powers::jagged(from, to, static_cast<float>(k) / pieces, seed);
+                                    WebLine piece;
+                                    piece.start = last;
+                                    piece.end = next;
+                                    piece.extended = 1;
+                                    piece.splat = false;
+                                    appendWeb(vertices, piece, viewer, pixelAngle, look);
+                                    last = next;
+                                }
+                            };
+                            for (uint32_t k = 0; k < seen.count; ++k) {
+                                const auto& s = seen.strands[k];
+                                if (!finite(s.from) || !finite(s.to))
+                                    continue;
+                                if (s.kind == 1) {
+                                    bolt(s.from, s.to, moment + k * 7, .008f, 1);
+                                    bolt(s.from, s.to, moment + k * 7 + 3, .004f, .8f);
+                                } else {
+                                    // Thick, black, and bent up on its way.
+                                    WebLook look;
+                                    look.radius = .028f;
+                                    look.minPixels = 3;
+                                    look.core = {.01f, .01f, .014f};
+                                    look.edge = {.06f, .06f, .09f};
+                                    Vec3 last = s.from;
+                                    for (int p = 1; p <= 10; ++p) {
+                                        const float u = p * .1f;
+                                        const Vec3 next = s.from + (s.to - s.from) * u +
+                                                          Vec3{0, std::sin(3.14159f * u) * .12f * length(s.to - s.from), 0};
+                                        WebLine piece;
+                                        piece.start = last;
+                                        piece.end = next;
+                                        piece.extended = 1;
+                                        piece.splat = false;
+                                        appendWeb(vertices, piece, viewer, pixelAngle, look);
+                                        last = next;
+                                    }
+                                }
+                            }
+                            // The hands say which is on, and what is left of it.
+                            const bool lightning = saved->power >= 1 && saved->power <= 3;
+                            for (unsigned hand = 0; hand < 2; ++hand) {
+                                if (!rendered.swing.hands[hand].tracked || (!lightning && seen.charge[hand] <= 0))
+                                    continue;
+                                const Vec3 at = rendered.grips[hand].position + travel;
+                                const int arcs = seen.charge[hand] > 0 ? 3 + static_cast<int>(5 * seen.charge[hand])
+                                                                       : 1 + static_cast<int>(2 * seen.energy);
+                                for (int k = 0; k < arcs; ++k) {
+                                    const float a = static_cast<float>((moment * 37 + k * 131 + hand * 59) % 628) * .01f,
+                                                b = static_cast<float>((moment * 53 + k * 71) % 314) * .01f;
+                                    const auto on = [&](float x, float y) {
+                                        return at + Vec3{std::sin(y) * std::cos(x), std::cos(y), std::sin(y) * std::sin(x)} * .065f;
+                                    };
+                                    bolt(on(a, b), on(a + 1.1f, b + .8f), moment + k * 11, .0018f, .5f + .5f * seen.energy);
+                                }
+                            }
                         }
                         // The webs the other two Spider-Men swing on.
                         if (!bare) {

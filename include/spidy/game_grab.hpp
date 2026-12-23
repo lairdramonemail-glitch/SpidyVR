@@ -117,6 +117,16 @@ bool training();
 void knocked(uint32_t phase, float impact, bool recovered);
 // He is head down on a web or a ceiling: whom he looks at below, unseen, he
 // can pull up to it. Each input sample.
+// Miles's lightning and the symbiote (powers.hpp): each input sample, with the
+// hands whose triggers are nobody else's. True: the triggers are a power's now,
+// and shoot no web balls.
+bool powers(float dt, const Input&, const bool (&free)[2], const WorldQueries&);
+// What that makes of a fist's blow as it lands.
+struct Boost {
+    float times = 1;
+    bool fly{}, electric{};
+};
+Boost landing(int hand, uint64_t target, Vec3 point, float strength);
 void overhead(bool hangs, Vec3 look, Vec3 anchor);
 // A line for the session's log.
 void note(const char* text);

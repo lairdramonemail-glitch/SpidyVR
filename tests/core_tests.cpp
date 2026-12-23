@@ -18,6 +18,7 @@
 #include "spidy/gadget_wheel.hpp"
 #include "spidy/allies.hpp"
 #include "spidy/rival.hpp"
+#include "spidy/powers.hpp"
 #include "spidy/home_decor.hpp"
 #include "spidy/auto_dodge.hpp"
 #include "spidy/home_spots.hpp"
@@ -15367,6 +15368,29 @@ int main() {
         FlipMotion flip;FlipMotion::Sample s;s.seconds=1.f/72;s.airborne=s.stickTracked=true;flip.update(s);s.stickY=-1;
         for(int i=0;i<40;++i)flip.update(s);check(!flip.level()&&flip.turned()>.8f,"no turn");
         s.airborne=false;s.stickY=0;for(int i=0;i<200;++i)flip.update(s);check(flip.level(),"not level on the ground");
+    });
+    test("Miles and the symbiote: the wheel's places, four buttons held, and what the triggers let go", [] {
+        using namespace powers;
+        const float dt=1.f/72;
+        for(const Form f:{Form::miles,Form::symbiote})for(int i=0;i<placesOf(f);++i){const int at=placeOf(f,i);const Power p=chosen(f,at);
+            check(at>=0&&at<gadgetPlaces&&placeOf(f,p)==at&&*gadgetName(pictured(p)),"a place of the wheel leads elsewhere");}
+        check(chosen(Form::miles,0)==Power::webs&&chosen(Form::miles,1)==Power::webs&&placesOf(Form::spider)==0,"the webs are not at the top");
+        check(milesSuit("spiderman_spiderverse")&&milesSuit("spiderman_Miles Morales Animations")&&!milesSuit("spiderman_mcu")&&!milesSuit(nullptr),"whose suit it is");
+        {FourButtons b;check(!b.update(dt,2)&&!b.taken(),"X and A is its own");check(!b.update(dt,3)&&b.taken(),"the third is another move");int n=0;for(int i=0;i<200;++i)n+=b.update(dt,4);check(n==1,"not once a press");
+         b.update(dt,2);check(b.taken(),"let go of one by one they are pressed again");b.update(dt,0);check(!b.taken(),"for ever");for(int i=0;i<10;++i)check(!b.update(dt,4),"at once");}
+        {Source s;float trigger[2]{};bool free[2]{true,true};const auto run=[&](Power p,float a,float b){trigger[0]=a;trigger[1]=b;return s.update(dt,p,trigger,free);};
+         run(Power::blast,1,0);check(run(Power::blast,1,0).hand<0,"a trigger held through the change went off");run(Power::blast,0,0);
+         const auto f=run(Power::blast,0,1);check(f.hand==1&&f.power==Power::blast&&s.left()<.75f,"no blast");check(run(Power::blast,0,1).hand<0,"for as long as it is held");
+         int n=0;for(int i=0;i<40;++i){run(Power::blast,0,0);n+=run(Power::blast,1,0).hand==0;}check(n>=2&&n<=4,"without end");
+         for(int i=0;i<600;++i)run(Power::blast,0,0);check(s.left()>.99f,"it never comes back");
+         free[0]=false;check(run(Power::chain,0,0).hand<0&&run(Power::chain,1,0).hand<0,"from a hand on a web");free[0]=true;
+         run(Power::fist,0,0);run(Power::fist,0,0);for(int i=0;i<10;++i)run(Power::fist,1,0);check(s.charge(0)>0&&s.charge(0)<1&&!s.spend(0),"charged at once");for(int i=0;i<40;++i)run(Power::fist,1,0);
+         check(s.charge(0)>=1&&s.charge(1)==0,"never charged");run(Power::fist,0,0);check(s.spend(0)&&!s.spend(0),"not one blow");
+         run(Power::cloak,0,0);run(Power::cloak,0,0);run(Power::cloak,0,1);check(s.cloaked(),"no camouflage");for(int i=0;i<72*30;++i)run(Power::cloak,0,0);check(!s.cloaked(),"for ever");}
+        const Mark m[]{{1,{0,1,-6}},{2,{.5f,1,-3}},{3,{0,1,4}},{4,{3,1,-3}}};unsigned hit[4]{};
+        check(reached({0,1,0},{0,0,-1},9,.85f,m,4,hit,4)==2&&hit[0]==1&&hit[1]==0,"not those before him, the nearest first");
+        check(reached({0,1,0},{0,0,-1},9,-1,m,4,hit,3)==3&&hit[0]==1,"not all round");check(reached({0,1,0},{0,0,-1},2,.85f,m,4,hit,4)==0,"too far");
+        check(length(jagged({0,0,0},{0,0,-4},0,3))<1e-4f&&length(jagged({0,0,0},{0,0,-4},1,3)-Vec3{0,0,-4})<1e-3f&&length(jagged({0,0,0},{0,0,-4},.5f,3)-jagged({0,0,0},{0,0,-4},.5f,4))>1e-3f,"the bolt");
     });
     test("the penthouse's places: one at a time, each within reach, and a Y at one is only that place's", [] {
         using namespace home_spots;

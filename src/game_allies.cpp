@@ -206,6 +206,26 @@ std::atomic<bool> preyWatched{};
 SRWLOCK boutLock = SRWLOCK_INIT;
 game_allies::Bout boutNow;
 Vec3 preySpot{};
+std::atomic<uint32_t> formNow{}, powerNow{};
+game_allies::Seen seenNow;
+// The game's own electric blast, where Miles's goes off (its projectile's
+// effect; the player, December 22: "is it possible to just shocker blast for
+// miles"). An effect made for a villain, on trial: a file says one is out, and
+// a session that ended with it out has none in the next.
+constexpr const char* blastPath = "visualeffect/characters/enemy/enm_shockerfistblast/enm_electroblast_chase.actor";
+struct Burst {
+    uint32_t handle{};
+    uint64_t untilMs{};
+};
+Burst bursts[3];
+uint32_t burstsSeen{};
+uint64_t blastAskedMs{}, trialMs{};
+int blastTrial = -1; // -1 not looked yet, 0 off, 1 on trial, 2 proven
+void trialPath(char (&path)[MAX_PATH + 40]) {
+    char folder[MAX_PATH]{};
+    const DWORD n = GetEnvironmentVariableA("APPDATA", folder, MAX_PATH);
+    std::snprintf(path, sizeof(path), "%s\\Spidy\\blast_trial.txt", n && n < MAX_PATH ? folder : ".");
+}
 uint32_t wanted{};
 bool leaving{}, tried[static_cast<size_t>(Clip::count)]{};
 int chosen[static_cast<size_t>(Clip::count)]{};
@@ -599,6 +619,63 @@ void endTraining(const char* why) {
     std::snprintf(line, sizeof(line), "training: over, %s", why);
     game_fp::note(line);
 }
+void stepBlast(const allies::Exchange& e, uint64_t now) {
+    for (auto& b : bursts)
+        if (b.handle && now > b.untilMs) {
+            if (actorOf(b.handle))
+                at<void(__fastcall*)(uint32_t)>(removeRva)(b.handle);
+            b = {};
+        }
+    char path[MAX_PATH + 40];
+    if (trialMs && now - trialMs > 6000) {
+        trialMs = 0;
+        blastTrial = 2;
+        trialPath(path);
+        DeleteFileA(path);
+        game_fp::note("miles: the game's own blast is well");
+    }
+    if (formNow.load() != static_cast<uint32_t>(powers::Form::miles) || !blastTrial) {
+        burstsSeen = e.bursts;
+        return;
+    }
+    if (blastTrial < 0) {
+        trialPath(path);
+        blastTrial = GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES ? 1 : 0;
+        if (!blastTrial) {
+            DeleteFileA(path);
+            game_fp::note("miles: the last session ended in the game's own blast; without it");
+            return;
+        }
+    }
+    if (now - blastAskedMs > 3000) {
+        blastAskedMs = now;
+        ask(blastPath);
+    }
+    if (e.bursts == burstsSeen)
+        return;
+    burstsSeen = e.bursts;
+    const auto asset = assetOf(blastPath);
+    if (!asset)
+        return;
+    for (auto& b : bursts) {
+        if (b.handle)
+            continue;
+        if (blastTrial == 1 && !trialMs) {
+            trialPath(path);
+            const HANDLE file = CreateFileA(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (file != INVALID_HANDLE_VALUE)
+                CloseHandle(file);
+            trialMs = now;
+        }
+        allies::Pose pose;
+        pose.position = e.burstAt;
+        pose.forward = e.burstWay;
+        alignas(16) float m[16];
+        matrixOf(pose, 0, m);
+        b = {create(asset, m), now + 1200};
+        break;
+    }
+}
 void stepTraining(const allies::Exchange& e, uint64_t now) {
     for (unsigned i = 0; i < rival::most; ++i) {
         auto& t = trainees[i];
@@ -717,6 +794,8 @@ bool step(bool inGame, bool street) {
             training = 0;
             for (auto& t : trainees)
                 t = {};
+            for (auto& b : bursts)
+                b = {};
             backMs = now + 900;
             std::fill(std::begin(thingHandles), std::end(thingHandles), 0u);
             return true;
@@ -744,6 +823,8 @@ bool step(bool inGame, bool street) {
         e.delay = static_cast<float>(mirrorMs.load()) * .001f;
         e.fenced = home;
         e.pulls = pullPresses.load();
+        e.form = formNow.load();
+        e.power = powerNow.load();
         e.calls = calls.load();
         e.callAt = callAt.load();
         e.heading = {wayX.load(), 0, wayZ.load()};
@@ -769,10 +850,18 @@ bool step(bool inGame, bool street) {
         talk(e, now);
         stepFoes(e, street, now);
         stepTraining(e, now);
+        stepBlast(e, now);
         preyNow = e.prey;
         preyWatched = e.watched != 0;
         AcquireSRWLockExclusive(&boutLock);
         preySpot = e.preyAt;
+        seenNow.energy = e.energy;
+        seenNow.charge[0] = e.charge[0];
+        seenNow.charge[1] = e.charge[1];
+        seenNow.cloaked = e.cloaked != 0;
+        seenNow.blows = e.powerBlows;
+        seenNow.count = std::min<uint32_t>(e.strandCount, powers::mostStrands);
+        std::copy(std::begin(e.strands), std::end(e.strands), std::begin(seenNow.strands));
         boutNow = {training != 0, e.knocked, e.launches, e.impacts, e.struck, e.blocked, e.recovered, e.impact};
         ReleaseSRWLockExclusive(&boutLock);
         if (e.step != stepSeen) {
@@ -1033,6 +1122,16 @@ uint64_t game_allies::prey(Vec3& at, bool& watched) {
     ReleaseSRWLockShared(&boutLock);
     watched = preyWatched.load();
     return ready ? preyNow.load() : 0;
+}
+void game_allies::powers(spidy::powers::Form form, spidy::powers::Power power) {
+    formNow = static_cast<uint32_t>(form);
+    powerNow = static_cast<uint32_t>(power);
+}
+game_allies::Seen game_allies::powersSeen() {
+    AcquireSRWLockShared(&boutLock);
+    const auto out = seenNow;
+    ReleaseSRWLockShared(&boutLock);
+    return out;
 }
 void game_allies::pullUp() {
     pullPresses.fetch_add(1);

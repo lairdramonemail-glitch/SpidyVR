@@ -654,6 +654,18 @@ void land(PunchEvent e, bool byStrike) {
     if (fighter.combatVisuals)
         tally.calls += cues.call(flow.count(), flow.finisher(flow.count() + 1), called,
                                  static_cast<uint32_t>((tally.blows + 1) * 2654435761u >> 13));
+    // Miles's charged fist, or the black suit's strength (powers.hpp).
+    const auto more = game_grab::landing(e.hand, e.target, e.point, e.strength);
+    d.damage *= more.times;
+    if (more.fly && !d.fly) {
+        Vec3 along = e.direction;
+        along.y = std::max(along.y, 0.f);
+        along = length(along) > 1e-3f ? normalized(along) : Vec3{0, 0, -1};
+        d.kind = d.kind == BlowKind::Hit ? BlowKind::Heavy : d.kind;
+        d.kinetic = d.fly = true;
+        d.knockback = Knockback::FlyBack;
+        d.velocity = along * counterSpeed + Vec3{0, counterLift, 0};
+    }
     native_bodies::Damage request;
     request.victim = e.target;
     request.damager = fighter.record;
@@ -670,6 +682,12 @@ void land(PunchEvent e, bool byStrike) {
         request.type = 1; // kMelee
         request.knockback = static_cast<int32_t>(d.knockback);
         request.knockbackAmount = 2 + 6 * e.strength;
+    }
+    if (more.electric) {
+        request.type = 11; // kElectric
+        request.statusType = 11;
+        request.statusAmount = 100;
+        request.statusDuration = 3;
     }
     // The Focus the game's own blow earns, in the air its air blow's: the
     // request alone earns none (game_focus.hpp). And the game's own melee

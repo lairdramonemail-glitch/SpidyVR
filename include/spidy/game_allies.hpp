@@ -1,6 +1,7 @@
 #pragma once
 #include "foes.hpp"
 #include "math.hpp"
+#include "powers.hpp"
 #include <cstdint>
 
 // The body of the other two Spider-Men (allies.hpp has their minds): the
@@ -56,6 +57,16 @@ Bout bout();
 // another would see it; and the press that does it. Any thread.
 uint64_t prey(Vec3& at, bool& watched);
 void pullUp();
+// Miles and the symbiote (powers.hpp): who he is and what the wheel has chosen,
+// and what of it is to be seen. Any thread.
+void powers(spidy::powers::Form form, spidy::powers::Power power);
+struct Seen {
+    float energy = 1, charge[2]{};
+    bool cloaked{};
+    uint32_t blows{}, count{};
+    spidy::powers::Strand strands[spidy::powers::mostStrands];
+};
+Seen powersSeen();
 // The game plays a scene of its own now (a cutscene, a load): they are gone for
 // as long, and beside him again after. Each frame; any thread.
 void scene(bool on);

@@ -30,7 +30,33 @@ enum class Gadget : uint8_t {
     spiderDrone,
     suspensionMatrix,
     gameWebShooter,
+    // Not the game's: Miles's powers and the symbiote's (powers.hpp).
+    shockFist,
+    shockBlast,
+    shockWeb,
+    camouflage,
+    tendrils,
+    symbioteSlam,
 };
+// The picture one of those is drawn with.
+constexpr Gadget pictureOf(Gadget g) {
+    switch (g) {
+    case Gadget::shockFist:
+        return Gadget::impactWeb;
+    case Gadget::shockBlast:
+        return Gadget::concussionBlast;
+    case Gadget::shockWeb:
+        return Gadget::electricWeb;
+    case Gadget::camouflage:
+        return Gadget::suspensionMatrix;
+    case Gadget::tendrils:
+        return Gadget::spiderDrone;
+    case Gadget::symbioteSlam:
+        return Gadget::webBomb;
+    default:
+        return g;
+    }
+}
 // The name the wheel shows, in capitals ("" for none).
 const char* gadgetName(Gadget);
 // The game's wheel has eight places, the first at the top, the rest round

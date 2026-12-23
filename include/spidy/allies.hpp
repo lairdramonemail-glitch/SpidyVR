@@ -1,4 +1,5 @@
 #pragma once
+#include "powers.hpp"
 #include "swing.hpp"
 #include <algorithm>
 #include <cmath>
@@ -140,6 +141,13 @@ struct Exchange {
     std::uint64_t prey{};
     Vec3 preyAt{};
     std::uint32_t watched{}, pulls{};
+    // Miles and the symbiote (powers.hpp): in, who he is and what the wheel has
+    // chosen; out, what is left of it, and what is to be seen.
+    std::uint32_t form{}, power{};
+    float energy = 1, charge[2]{};
+    std::uint32_t cloaked{}, strandCount{}, bursts{}, powerBlows{};
+    powers::Strand strands[powers::mostStrands]{};
+    Vec3 burstAt{}, burstWay{};
 };
 struct Enemy {
     std::uint64_t id{};

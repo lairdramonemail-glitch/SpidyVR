@@ -66,6 +66,11 @@ const char* const suits[] = {
     "spiderman_suit_nwh", "spiderman_suit_nwhblack", "spiderman_uk", "spiderman_vintage", "spiderman_webbed",
     "spiderman_wrestler", "spidermanblack",
 };
+// Suits of mods the player has (asset_archive/Suits): what he wears may be one
+// of them, and is what he goes back to. In small letters, as the game's ids are.
+constexpr const char* modSuits[] = {"spiderman_reza_definitive_symbiote", "spiderman_tangotedstasmtwo",
+                                    "spiderman_wendnarb", "spiderman_miles morales animations - access deniied"};
+constexpr const char* blackSuits[] = {"spiderman_reza_definitive_symbiote", "spidermanblack"};
 constexpr const char* civilianSuit = "spiderman_casual";
 constexpr size_t pathSize = 120;
 using ConfigOf = uintptr_t(__fastcall*)(uintptr_t system, uint64_t id);
@@ -81,6 +86,10 @@ uintptr_t base{};
 std::atomic<bool> outfits{}, weapons{};
 bool wornKnown{};
 std::atomic<bool> people{}, peterNow{};
+std::atomic<uint32_t> formIs{};
+std::atomic<int> blackAsked{};
+std::atomic<bool> blackOn{}, unseenNow{};
+std::atomic<uint64_t> provokedMs{};
 std::atomic<uint64_t> hero{};
 std::atomic<uint32_t> weaponsOut{}, outfitsOn{};
 // What is asked: an outfit (1 civilian, 2 the suit), and weapons to drop.
@@ -249,7 +258,9 @@ void stepPeople() {
     seen = seen || shirt.value_or(false);
     const bool plain = seen && shirt ? *shirt : shirtGiven;
     peterNow = plain;
-    if (plain == nobody && !plain)
+    // Nor do they come up to Miles, or to the black suit.
+    const bool alone = plain || formIs.load() == static_cast<uint32_t>(powers::Form::miles) || blackOn.load();
+    if (alone == nobody && !alone)
         return;
     __try {
         const auto character = componentOf(record, characterType);
@@ -257,20 +268,20 @@ void stepPeople() {
             return;
         auto* reaction = reinterpret_cast<int32_t*>(character + 0x70);
         // A mission's own setting is left alone.
-        if (plain && *reaction == -1)
+        if (alone && *reaction == -1)
             *reaction = 1;
-        else if (!plain && nobody && *reaction == 1)
+        else if (!alone && nobody && *reaction == 1)
             *reaction = -1;
-        if (plain != nobody || !told)
-            game_fp::note(plain ? "people: he is nobody to them" : "people: he is Spider-Man again");
+        if (alone != nobody || !told)
+            game_fp::note(alone ? "people: he is nobody to them" : "people: he is Spider-Man again");
         told = true;
-        nobody = plain;
+        nobody = alone;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         people = false;
     }
 }
 // The loadout he wears, by its fit; null when he wears nothing of any.
-const char* wearing(uintptr_t system, uint64_t record) {
+const char* wearing(uintptr_t system, uint64_t record, bool quiet = false) {
     if (!wornKnown)
         return nullptr;
     const auto worn = wornInventory(record);
@@ -289,7 +300,11 @@ const char* wearing(uintptr_t system, uint64_t record) {
     };
     for (const char* name : suits)
         look(name);
+    for (const char* name : modSuits)
+        look(name);
     look(civilianSuit); // last: a tie is a suit's
+    if (quiet)
+        return best;
     char line[160];
     std::snprintf(line, sizeof(line), "outfit: he wears %s (fit %d; %d loadouts there, worn items %s)",
                   best ? best : "none known", most, loaded, worn ? "found" : "not found");
@@ -319,8 +334,74 @@ void keepSuit(bool save) {
         for (const char* name : suits)
             if (!std::strcmp(name, text))
                 std::snprintf(suitBefore, sizeof(suitBefore), "%s", name);
+        for (const char* name : modSuits)
+            if (!std::strcmp(name, text))
+                std::snprintf(suitBefore, sizeof(suitBefore), "%s", name);
     }
     CloseHandle(file);
+}
+// Who he is by his suit, looked at every two seconds; and the black suit
+// (powers.hpp), asked for from the headset.
+char blackBefore[64]{};
+unsigned blackTry{};
+void put(uintptr_t system, const char* name) {
+    change = {};
+    std::snprintf(change.name, sizeof(change.name), "%s", name);
+    pathOf(change.name, change.path);
+    change.id = idOf(change.path);
+    change.since = GetTickCount64();
+    change.on = preload(system, change.path);
+}
+void stepForm() {
+    static uint64_t next{};
+    static bool wasMiles{};
+    const auto now = GetTickCount64();
+    const auto system = loadoutSystem();
+    const auto record = hero.load(std::memory_order_relaxed);
+    if (!system || !record)
+        return;
+    if (const int ask = blackAsked.load(); ask && !change.on) {
+        blackAsked = 0;
+        const char* worn = wearing(system, record);
+        if (ask == 1) {
+            std::snprintf(blackBefore, sizeof(blackBefore), "%s", worn ? worn : suits[0]);
+            blackTry = 0;
+            put(system, blackSuits[0]);
+        } else {
+            put(system, blackBefore[0] ? blackBefore : suits[0]);
+        }
+        next = now + 3000;
+    }
+    // The player's own black suit is not there: the game's.
+    if (blackOn.load() && suitMissed && blackTry + 1 < std::size(blackSuits) && !change.on) {
+        suitMissed = false;
+        put(system, blackSuits[++blackTry]);
+        game_fp::note("symbiote: that suit is not installed, the game's own black one");
+    }
+    if (now < next)
+        return;
+    next = now + 2000;
+    const bool miles = powers::milesSuit(wearing(system, record, true));
+    if (miles != wasMiles) {
+        wasMiles = miles;
+        game_fp::note(miles ? "miles: he wears Miles's suit" : "miles: another suit");
+    }
+    formIs = static_cast<uint32_t>(miles ? powers::Form::miles : powers::Form::spider);
+}
+// Peter says nothing of his own while Miles wears the suit: each of his remarks
+// goes through 1e50c40 (EmergentVOManager: its line, or none), the story's lines
+// do not.
+constexpr uintptr_t remarkRva = 0x1e50c40, heroRemarks = 0x387ebd8;
+using Remark = bool(__fastcall*)(uintptr_t, uintptr_t, uint8_t, uintptr_t);
+Remark originalRemark{};
+bool remarkHooked{};
+bool __fastcall remark(uintptr_t manager, uintptr_t what, uint8_t asks, uintptr_t more) {
+    if (formIs.load(std::memory_order_relaxed) == static_cast<uint32_t>(powers::Form::miles)) {
+        uintptr_t table{};
+        if (read(manager, &table, sizeof(table)) && table == base + heroRemarks)
+            return false;
+    }
+    return originalRemark(manager, what, asks, more);
 }
 void stepOutfit() {
     char line[160];
@@ -487,8 +568,15 @@ Notices originalNotices[2]{};
 bool noticeHooked{};
 std::atomic<uint64_t> overlooked{};
 bool overlooks(uintptr_t awareness, uint64_t actor) {
-    if (!peterNow.load(std::memory_order_relaxed) || !actor || actor != hero.load(std::memory_order_relaxed) ||
-        value<int32_t>(awareness + 0x124) != sableAllegiance)
+    if (!actor || actor != hero.load(std::memory_order_relaxed))
+        return false;
+    if (unseenNow.load(std::memory_order_relaxed))
+        return true;
+    const bool stranger =
+        peterNow.load(std::memory_order_relaxed) ||
+        (formIs.load(std::memory_order_relaxed) == static_cast<uint32_t>(powers::Form::miles) && !blackOn.load() &&
+         GetTickCount64() - provokedMs.load(std::memory_order_relaxed) > 45000);
+    if (!stranger || value<int32_t>(awareness + 0x124) != sableAllegiance)
         return false;
     overlooked.fetch_add(1, std::memory_order_relaxed);
     return true;
@@ -729,8 +817,10 @@ void onUpdate() {
         stepHome();
         stepVisit();
     }
-    if (outfits.load(std::memory_order_relaxed))
+    if (outfits.load(std::memory_order_relaxed)) {
+        stepForm();
         stepOutfit();
+    }
     if (weapons.load(std::memory_order_relaxed))
         stepWeapons();
     if (people.load(std::memory_order_relaxed))
@@ -767,6 +857,16 @@ void game_extras::install(uintptr_t gameBase) {
                                                          reinterpret_cast<void**>(&originalFade));
         fadeHooked = made == MH_OK && MH_EnableHook(at) == MH_OK;
     }
+    if (!remarkHooked && same({remarkRva, {0x40, 0x53, 0x57, 0x41, 0x56, 0x48, 0x81, 0xec, 0xf0, 0x02, 0x00, 0x00, 0x45, 0x0f, 0xb6, 0xf0}})) {
+        const auto s = MH_Initialize();
+        const auto at = reinterpret_cast<void*>(base + remarkRva);
+        const auto made = s != MH_OK && s != MH_ERROR_ALREADY_INITIALIZED ? s
+                          : originalRemark ? MH_OK
+                                           : MH_CreateHook(at, reinterpret_cast<void*>(remark),
+                                                           reinterpret_cast<void**>(&originalRemark));
+        remarkHooked = made == MH_OK && MH_EnableHook(at) == MH_OK;
+        game_fp::note(remarkHooked ? "miles: Peter's remarks can be kept back" : "miles: Peter's remarks stay");
+    }
     if (!noticeHooked) {
         constexpr std::array<uint8_t, 16> starts{0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x6c,
                                                  0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57};
@@ -797,6 +897,10 @@ void game_extras::uninstall() {
         if (originalNotices[i])
             MH_DisableHook(reinterpret_cast<void*>(base + noticeRvas[i]));
     noticeHooked = false;
+    if (remarkHooked) {
+        MH_DisableHook(reinterpret_cast<void*>(base + remarkRva));
+        remarkHooked = false;
+    }
     if (fadeHooked) {
         MH_DisableHook(reinterpret_cast<void*>(base + fadeRva));
         fadeHooked = false;
@@ -819,6 +923,22 @@ void game_extras::visit(int venue) {
         visitWanted = std::clamp(venue, 0, home_spots::venueCount - 1);
     else
         visitDone = static_cast<uint8_t>(Visit::unavailable);
+}
+spidy::powers::Form game_extras::form() {
+    return blackOn.load() ? spidy::powers::Form::symbiote : static_cast<spidy::powers::Form>(formIs.load());
+}
+bool game_extras::symbiote(bool on) {
+    if (!outfits.load() || !hero.load())
+        return false;
+    if (blackOn.exchange(on) != on)
+        blackAsked = on ? 1 : 2;
+    return true;
+}
+void game_extras::unseen(bool on) {
+    unseenNow = on;
+}
+void game_extras::provoked() {
+    provokedMs = GetTickCount64();
 }
 bool game_extras::peter() {
     return peterNow.load(std::memory_order_relaxed);

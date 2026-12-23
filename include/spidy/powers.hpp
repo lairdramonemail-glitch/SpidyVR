@@ -1,0 +1,263 @@
+#pragma once
+#include "gadget_wheel.hpp"
+#include "math.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+
+// Miles and the symbiote (the player, December 22: Miles "only has web shooter
+// and the lightning"; "give him a gadget wheel to make switch easier"; "a
+// symbiote feature for peter pressing all buttons b,x,y,a"). Who he is comes
+// from the suit he wears; what the wheel has chosen goes off by the trigger of
+// a hand with no web of its own, so that he swings and shoots webs as ever.
+//
+// Engine independent (tests/core_tests.cpp); game_grab.cpp strikes with them.
+namespace spidy::powers {
+enum class Form : std::uint32_t { spider, miles, symbiote };
+enum class Power : std::uint32_t { webs, fist, blast, chain, cloak, tendrils, slam, count };
+// The wheel's places, the webs at the top.
+constexpr Power milesWheel[] = {Power::webs, Power::fist, Power::blast, Power::chain, Power::cloak};
+constexpr Power symbioteWheel[] = {Power::webs, Power::tendrils, Power::slam};
+constexpr int placesOf(Form form) {
+    return form == Form::miles ? 5 : form == Form::symbiote ? 3 : 0;
+}
+// Spread round the wheel, so that each is a way of its own.
+constexpr int milesPlaces[] = {0, 2, 3, 5, 6}, symbiotePlaces[] = {0, 3, 5};
+constexpr int placeOf(Form form, int i) {
+    return form == Form::miles ? milesPlaces[i] : symbiotePlaces[i];
+}
+constexpr Power chosen(Form form, int place) {
+    for (int i = 0; i < placesOf(form); ++i)
+        if (placeOf(form, i) == place)
+            return form == Form::miles ? milesWheel[i] : symbioteWheel[i];
+    return Power::webs;
+}
+constexpr int placeOf(Form form, Power power) {
+    for (int i = 0; i < placesOf(form); ++i)
+        if ((form == Form::miles ? milesWheel[i] : symbioteWheel[i]) == power)
+            return placeOf(form, i);
+    return 0;
+}
+constexpr Gadget pictured(Power p) {
+    switch (p) {
+    case Power::fist:
+        return Gadget::shockFist;
+    case Power::blast:
+        return Gadget::shockBlast;
+    case Power::chain:
+        return Gadget::shockWeb;
+    case Power::cloak:
+        return Gadget::camouflage;
+    case Power::tendrils:
+        return Gadget::tendrils;
+    case Power::slam:
+        return Gadget::symbioteSlam;
+    default:
+        return Gadget::webShooter;
+    }
+}
+// Miles by the suit: the Spider-Verse one (which the Leap of Faith mod dresses)
+// or one with his name.
+inline bool milesSuit(const char* loadout) {
+    if (!loadout)
+        return false;
+    char low[96]{};
+    for (unsigned i = 0; loadout[i] && i + 1 < sizeof(low); ++i)
+        low[i] = loadout[i] >= 'A' && loadout[i] <= 'Z' ? static_cast<char>(loadout[i] + 32) : loadout[i];
+    return std::strstr(low, "spiderverse") || std::strstr(low, "miles");
+}
+
+// The four buttons held together. Two thumbs never come down in one frame: from
+// the third on, none of them is anything else until all are let go of.
+class FourButtons {
+  public:
+    static constexpr float held = .45f;
+    // buttons: how many of the four are down. True: change, once a press.
+    bool update(float dt, int buttons) {
+        if (buttons == 0)
+            taken_ = done_ = false;
+        taken_ = taken_ || buttons >= 3;
+        for_ = buttons == 4 ? for_ + std::max(dt, 0.f) : 0;
+        if (done_ || for_ < held)
+            return false;
+        return done_ = true;
+    }
+    bool taken() const {
+        return taken_;
+    }
+    float share() const {
+        return done_ ? 0 : std::min(1.f, for_ / held);
+    }
+
+  private:
+    float for_{};
+    bool taken_{}, done_{};
+};
+
+// Miles's lightning and the black suit's strength, and what each trigger does.
+struct Fire {
+    Power power{}; // webs: nothing
+    int hand = -1;
+};
+class Source {
+  public:
+    static constexpr float back = .16f; // of it a second
+    static constexpr float costs(Power p) {
+        switch (p) {
+        case Power::fist:
+            return .16f;
+        case Power::blast:
+            return .3f;
+        case Power::chain:
+            return .24f;
+        case Power::tendrils:
+            return .4f;
+        case Power::slam:
+            return .45f;
+        default:
+            return 0;
+        }
+    }
+    static constexpr float cloakDrain = .055f, charging = .45f;
+    float left() const {
+        return left_;
+    }
+    bool cloaked() const {
+        return cloaked_;
+    }
+    // How far each fist is charged, 0..1; at 1 its next blow has the lightning.
+    float charge(int hand) const {
+        return charge_[hand];
+    }
+    // The blow a charged fist lands: its lightning is spent.
+    bool spend(int hand) {
+        if (hand < 0 || hand > 1 || charge_[hand] < 1)
+            return false;
+        charge_[hand] = 0;
+        return true;
+    }
+    void uncover() {
+        cloaked_ = false;
+    }
+    void reset() {
+        const float left = left_;
+        *this = {};
+        left_ = left;
+    }
+    // free: that hand's trigger is not a web's, a grab's or a wall's.
+    Fire update(float dt, Power power, const float (&trigger)[2], const bool (&free)[2]) {
+        Fire out;
+        dt = std::isfinite(dt) ? std::clamp(dt, 0.f, .1f) : 0.f;
+        if (power != power_) {
+            power_ = power;
+            charge_[0] = charge_[1] = 0;
+            down_[0] = down_[1] = true; // a trigger held through the change is no press
+        }
+        left_ = std::clamp(left_ + (cloaked_ ? -cloakDrain : back) * dt, 0.f, 1.f);
+        if (left_ <= 0)
+            cloaked_ = false;
+        for (int i = 0; i < 2; ++i) {
+            const bool now = free[i] && std::isfinite(trigger[i]) && trigger[i] > (down_[i] ? .35f : .6f);
+            const bool pressed = now && !down_[i];
+            down_[i] = now;
+            if (power == Power::fist) {
+                if (now && charge_[i] < 1) {
+                    const float before = charge_[i];
+                    if (before > 0 || left_ >= costs(power)) {
+                        if (before <= 0)
+                            left_ -= costs(power);
+                        charge_[i] = std::min(1.f, charge_[i] + dt / charging);
+                    }
+                } else if (!now && charge_[i] < 1) {
+                    charge_[i] = 0;
+                }
+                continue;
+            }
+            if (!pressed || out.hand >= 0)
+                continue;
+            if (power == Power::cloak) {
+                if (cloaked_ || left_ > .15f)
+                    cloaked_ = !cloaked_;
+                out = {power, i};
+            } else if (power != Power::webs && left_ >= costs(power)) {
+                left_ -= costs(power);
+                out = {power, i};
+            }
+        }
+        return out;
+    }
+
+  private:
+    float left_ = 1, charge_[2]{};
+    bool cloaked_{}, down_[2]{true, true};
+    Power power_{};
+};
+
+// Whom one of them reaches, the nearest first.
+struct Mark {
+    std::uint64_t id{};
+    Vec3 chest{};
+};
+// Within `reach` and `narrow` (a cosine) of the way it points; for the slam
+// (narrow -1) all round. How many, up to `most`.
+inline unsigned reached(Vec3 from, Vec3 way, float reach, float narrow, const Mark* marks, unsigned count, unsigned* out,
+                        unsigned most) {
+    unsigned n{};
+    float far[16]{};
+    most = std::min(most, 16u);
+    if (!finite(from) || !finite(way) || length(way) < .1f)
+        return 0;
+    way = normalized(way);
+    for (unsigned i = 0; i < count; ++i) {
+        const Vec3 to = marks[i].chest - from;
+        const float d = length(to);
+        if (!finite(to) || d > reach)
+            continue;
+        // Close by, whichever way he is roughly pointed at.
+        if (d > .6f && dot(to / d, way) < (d < 2.5f ? std::min(narrow, .5f) : narrow))
+            continue;
+        unsigned at = n;
+        while (at > 0 && far[at - 1] > d)
+            --at;
+        if (at >= most)
+            continue;
+        for (unsigned k = std::min(n, most - 1); k > at; --k) {
+            far[k] = far[k - 1];
+            out[k] = out[k - 1];
+        }
+        far[at] = d;
+        out[at] = i;
+        n = std::min(n + 1, most);
+    }
+    return n;
+}
+// What is drawn: a bolt or a tendril from one place to another for a moment.
+struct Strand {
+    Vec3 from{}, to{};
+    std::uint32_t kind{}; // 1 lightning, 2 a tendril
+    float left{};         // seconds
+};
+constexpr unsigned mostStrands = 12;
+// Lightning is never the same two moments running: the point `u` (0..1) along
+// it, off the straight line by its own dice.
+inline Vec3 jagged(Vec3 from, Vec3 to, float u, std::uint32_t seed) {
+    const Vec3 line = to - from;
+    const float far = length(line);
+    if (!(far > .01f))
+        return from;
+    const Vec3 way = line / far;
+    Vec3 side = cross(way, std::abs(way.y) < .9f ? Vec3{0, 1, 0} : Vec3{1, 0, 0});
+    side = normalized(side);
+    const Vec3 up = cross(side, way);
+    const auto dice = [&](std::uint32_t k) {
+        std::uint32_t x = seed * 747796405u + k * 2891336453u + static_cast<std::uint32_t>(u * 997) * 277803737u;
+        x ^= x >> 15;
+        x *= 2246822519u;
+        x ^= x >> 13;
+        return static_cast<float>(x % 2001) * .001f - 1;
+    };
+    const float off = std::min(.12f * std::sqrt(far), .45f) * std::sin(3.14159265f * u);
+    return from + line * u + (side * dice(1) + up * dice(2)) * off;
+}
+} // namespace spidy::powers

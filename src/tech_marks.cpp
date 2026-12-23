@@ -1016,7 +1016,7 @@ namespace {
 void gadgetPicture(Hud& hud, Gadget g, Flat at, float s, Vec3 color, float alpha) {
     const auto p = [&](float x, float y) { return Flat{at.x + x * s, at.y + y * s}; };
     const float h = .06f * s; // a stroke's half width
-    switch (g) {
+    switch (pictureOf(g)) {
     case Gadget::webShooter:
         // A web: six spokes and two rounds strung between them.
         for (int k = 0; k < 6; ++k) {

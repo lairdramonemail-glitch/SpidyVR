@@ -61,6 +61,9 @@ struct NativeEyeFrame {
     bool padLayer{};
     // The gadget wheel, open while X is held (gadget_wheel.hpp).
     GadgetWheelView gadgetWheel{};
+    // The black suit is on; and the power the wheel has chosen (powers.hpp).
+    bool black{};
+    uint32_t power{};
     // The phone, open from a pocket draw until B: whether the image has it,
     // and the image's way into its world (phone.hpp).
     PhoneImage phone{};

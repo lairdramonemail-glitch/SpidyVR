@@ -1011,7 +1011,7 @@ void gadgetPicture(Print& print, Gadget g, Flat at, float s, Vec3 color) {
     const auto p = [&](float x, float y) { return Flat{at.x + x * s, at.y + y * s}; };
     const auto round = [&](float r, float a) { return p(r * std::cos(a), r * std::sin(a)); };
     const float h = .085f * s; // a stroke's half width
-    switch (g) {
+    switch (pictureOf(g)) {
     case Gadget::webShooter:
         // A web: six spokes and two rounds strung between them.
         for (int k = 0; k < 6; ++k) {

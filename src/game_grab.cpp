@@ -197,6 +197,7 @@ struct Rival {
     rival::Mirror::Out does;
 };
 Rival rivals[rival::most];
+std::atomic<bool> symbioteOn{}; // powers.hpp
 bool isRival(uint64_t record) {
     return record && (record == rivals[0].record || record == rivals[1].record);
 }
@@ -659,7 +660,7 @@ void knock(Tracked& t, Vec3 pull, float amount = knockDamage) {
 // a yank's flight.
 PullConfig pulling() {
     PullConfig p;
-    p.launchSpeed = core.config().reelSpeed;
+    p.launchSpeed = core.config().reelSpeed * (symbioteOn.load() ? 1.5f : 1.f);
     p.maxLaunchTime = core.config().maxYankTime;
     return p;
 }
@@ -2091,6 +2092,293 @@ void stepOverhead(float dt, const WorldQueries& world) {
     ReleaseSRWLockExclusive(&allyLock);
 }
 } // namespace
+// Miles's lightning and the symbiote (powers.hpp).
+namespace {
+powers::Source source;
+powers::Strand strands[powers::mostStrands];
+struct Pulled { // by a tendril: up, and down again
+    uint64_t record{}, machine{};
+    float left{};
+    unsigned strand{};
+};
+Pulled pulled[3];
+uint64_t strongHealth{}, strongHealthOf{};
+float strongLeft = -1;
+unsigned strandNext{};
+unsigned strandOf(Vec3 from, Vec3 to, uint32_t kind, float seconds) {
+    const unsigned at = strandNext++ % powers::mostStrands;
+    strands[at] = {from, to, kind, seconds};
+    return at;
+}
+// Lightning through him: the game's own electric damage, which stuns him.
+void shock(uint64_t victim, Vec3 at, Vec3 way, float amount, bool fly) {
+    native_bodies::Damage d;
+    d.victim = victim;
+    d.damager = hero;
+    d.point = at;
+    d.direction = length(way) > .1f ? normalized(way) : Vec3{0, 0, 1};
+    d.normal = d.direction * -1.f;
+    d.amount = amount;
+    d.type = 11; // kElectric
+    d.knockback = fly ? 5 : 2;
+    d.knockbackAmount = fly ? knockAmount : 2.f;
+    if (fly)
+        d.impulse = knockImpulse;
+    d.statusType = 11;
+    d.statusAmount = 100;
+    d.statusDuration = 3;
+    native_bodies::damage(d);
+}
+unsigned marksOf(powers::Mark (&marks)[32], const Candidate* (&who)[32]) {
+    unsigned n{};
+    for (const auto& c : candidates) {
+        Vec3 at{};
+        if (n < 32 && game_targets::enemy(c) && game_targets::live(base, c) && game_targets::fighting(base, c) &&
+            game_targets::position(c, at) && length(at - heroBody.position) < 40) {
+            who[n] = &c;
+            marks[n++] = {c.record, at + Vec3{0, c.size.height(1.2f), 0}};
+        }
+    }
+    return n;
+}
+} // namespace
+bool game_grab::powers(float dt, const Input& in, const bool (&free)[2], const WorldQueries& world) {
+    using namespace spidy::powers;
+    if (!offered || !(dt > 0) || !finite(heroBody.position))
+        return false;
+    AcquireSRWLockShared(&allyLock);
+    const auto form = static_cast<Form>(allyData.form);
+    const auto power = form == Form::spider ? Power::webs : static_cast<Power>(allyData.power);
+    ReleaseSRWLockShared(&allyLock);
+    symbioteOn = form == Form::symbiote;
+    for (auto& s : strands)
+        s.left = std::max(0.f, s.left - dt);
+    // The black suit: a blow at him takes half of what it would.
+    if (form == Form::symbiote && hero) {
+        if (strongHealthOf != hero) {
+            strongHealthOf = hero;
+            strongHealth = game_targets::healthOf(base, hero);
+            strongLeft = -1;
+        }
+        float now{}, most{};
+        if (strongHealth && read(strongHealth + 0x88, &now, 4) && read(strongHealth + 0x80, &most, 4) &&
+            std::isfinite(now) && most > 0) {
+            if (strongLeft > now + .01f && now > 0 &&
+                game_targets::setHealth(strongHealth, now + (strongLeft - now) * .5f, most))
+                now += (strongLeft - now) * .5f;
+            strongLeft = now;
+        }
+    } else {
+        strongHealthOf = 0;
+    }
+    float trigger[2]{};
+    for (int i = 0; i < 2; ++i)
+        trigger[i] = in.hands[i].tracked ? in.hands[i].trigger : 0.f;
+    const auto fire = source.update(dt, power, trigger, free);
+    // The tendrils: those they have go up, and are slammed down.
+    for (auto& p : pulled) {
+        if (!p.record)
+            continue;
+        const float before = p.left;
+        p.left -= dt;
+        Vec3 at{};
+        const Candidate* c{};
+        for (const auto& each : candidates)
+            if (each.record == p.record)
+                c = &each;
+        if (!c || !game_targets::position(*c, at)) {
+            p = {};
+            continue;
+        }
+        strands[p.strand].from = heroBody.position + Vec3{0, .35f, 0};
+        strands[p.strand].to = at + Vec3{0, shape(*c).lift, 0};
+        if (p.left > .28f) {
+            native_bodies::fling(p.machine, p.record, {0, 9, 0}, false);
+        } else if (before > .28f) {
+            native_bodies::Damage d;
+            d.victim = p.record;
+            d.damager = hero;
+            d.point = at + Vec3{0, 1.5f, 0};
+            d.direction = {0, -1, 0};
+            d.normal = {0, 1, 0};
+            d.amount = 38;
+            d.type = 7;
+            d.knockback = 5;
+            d.knockbackAmount = knockAmount;
+            native_bodies::damage(d);
+        } else {
+            native_bodies::fling(p.machine, p.record, {0, -20, 0}, false);
+        }
+        if (p.left <= 0)
+            p = {};
+    }
+    uint32_t burst{}, struckNow{};
+    Vec3 burstAt{}, burstWay{};
+    if (fire.hand >= 0) {
+        const auto& hand = in.hands[fire.hand];
+        const Vec3 from = hand.aim.position, way = hand.aim.orientation.rotate({0, 0, -1});
+        Mark marks[32];
+        const Candidate* who[32]{};
+        const unsigned n = marksOf(marks, who);
+        unsigned hit[8]{};
+        const auto seen = [&](unsigned k) {
+            const Vec3 to = marks[k].chest - from;
+            const float far_ = length(to);
+            return far_ < .8f || !world.cityRaycast(from, to / far_, far_ - .5f);
+        };
+        if (fire.power == Power::blast) {
+            const unsigned most = reached(from, way, 10, .82f, marks, n, hit, 6);
+            for (unsigned k = 0; k < most; ++k) {
+                if (!seen(hit[k]))
+                    continue;
+                shock(marks[hit[k]].id, marks[hit[k]].chest, way + Vec3{0, .25f, 0}, 24, !brute(*who[hit[k]]));
+                strandOf(from, marks[hit[k]].chest, 1, .35f);
+                ++struckNow;
+            }
+            for (int k = 0; k < 2; ++k)
+                strandOf(from, from + way * (4.f + 2 * k) + Vec3{0, k * .4f - .2f, 0}, 1, .25f);
+            burst = 1;
+            burstAt = from + way * .4f;
+            burstWay = way;
+            note("miles: lightning blast");
+        } else if (fire.power == Power::chain) {
+            unsigned first[1]{};
+            if (reached(from, way, 28, .93f, marks, n, first, 1) && seen(first[0])) {
+                // To him, webbed as well, and on from him to those near.
+                Vec3 last = from;
+                const Vec3 centre = marks[first[0]].chest;
+                const unsigned most = reached(centre, {0, 1, 0}, 7, -1, marks, n, hit, 4);
+                for (unsigned k = 0; k < most; ++k) {
+                    const auto& m = marks[hit[k]];
+                    shock(m.id, m.chest, m.chest - last, 12, false);
+                    native_bodies::Damage d;
+                    d.victim = m.id;
+                    d.damager = hero;
+                    d.point = m.chest;
+                    d.direction = normalized(m.chest - last);
+                    d.normal = d.direction * -1.f;
+                    d.amount = 2;
+                    d.type = 20;
+                    d.knockback = 1;
+                    d.knockbackAmount = 1;
+                    d.statusType = 19;
+                    d.statusAmount = 18;
+                    native_bodies::damage(d);
+                    strandOf(last, m.chest, 1, .5f);
+                    last = m.chest;
+                    ++struckNow;
+                }
+            } else {
+                strandOf(from, from + way * 14, 1, .25f);
+            }
+            note("miles: lightning web");
+        } else if (fire.power == Power::tendrils) {
+            const Vec3 back = heroBody.position + Vec3{0, .35f, 0};
+            const unsigned most = reached(heroBody.position, way, 11, .2f, marks, n, hit, 6);
+            unsigned taken{};
+            for (unsigned k = 0; k < most && taken < 3; ++k) {
+                const auto* c = who[hit[k]];
+                if (!c->machine || brute(*c) || (c->traits & game_targets::boss) || !seen(hit[k]))
+                    continue;
+                native_bodies::Damage d;
+                d.victim = c->record;
+                d.damager = hero;
+                d.point = marks[hit[k]].chest;
+                d.direction = {0, 1, 0};
+                d.normal = {0, -1, 0};
+                d.amount = 6;
+                d.type = 7;
+                d.knockback = 5;
+                d.knockbackAmount = knockAmount;
+                d.impulse = knockImpulse;
+                native_bodies::damage(d);
+                pulled[taken++] = {c->record, c->machine, .8f, strandOf(back, marks[hit[k]].chest, 2, .85f)};
+                ++struckNow;
+            }
+            if (!taken)
+                for (int k = -1; k <= 1; ++k)
+                    strandOf(back, back + way * 5 + Vec3{0, .3f * k, 0} + cross(way, {0, 1, 0}) * static_cast<float>(k), 2, .35f);
+            note("symbiote: tendrils");
+        } else if (fire.power == Power::slam) {
+            const unsigned most = reached(heroBody.position, way, 8, -1, marks, n, hit, 8);
+            for (unsigned k = 0; k < most; ++k) {
+                const Vec3 out = marks[hit[k]].chest - heroBody.position;
+                const Vec3 across{out.x, 0, out.z};
+                native_bodies::Damage d;
+                d.victim = marks[hit[k]].id;
+                d.damager = hero;
+                d.point = marks[hit[k]].chest;
+                d.direction = normalized((length(across) > .1f ? normalized(across) : Vec3{0, 0, 1}) + Vec3{0, .5f, 0});
+                d.normal = d.direction * -1.f;
+                d.amount = 30;
+                d.type = 7;
+                d.knockback = brute(*who[hit[k]]) ? 4 : 5;
+                d.knockbackAmount = knockAmount;
+                d.impulse = knockImpulse;
+                native_bodies::damage(d);
+                ++struckNow;
+            }
+            const Vec3 feet = heroBody.position - Vec3{0, .9f, 0};
+            for (int k = 0; k < 8; ++k) {
+                const float a = k * .785398f;
+                strandOf(feet, feet + Vec3{std::sin(a), .05f, std::cos(a)} * 5, 2, .4f);
+            }
+            note("symbiote: slam");
+        } else if (fire.power == Power::cloak) {
+            note(source.cloaked() ? "miles: camouflage on" : "miles: camouflage off");
+        }
+        if (fire.power != Power::cloak)
+            source.uncover();
+    }
+    AcquireSRWLockExclusive(&allyLock);
+    allyData.energy = source.left();
+    allyData.charge[0] = source.charge(0);
+    allyData.charge[1] = source.charge(1);
+    allyData.cloaked = source.cloaked();
+    allyData.strandCount = 0;
+    for (const auto& s : strands)
+        if (s.left > 0)
+            allyData.strands[allyData.strandCount++] = s;
+    allyData.powerBlows += struckNow;
+    if (burst) {
+        ++allyData.bursts;
+        allyData.burstAt = burstAt;
+        allyData.burstWay = burstWay;
+    }
+    ReleaseSRWLockExclusive(&allyLock);
+    return power != Power::webs;
+}
+game_grab::Boost game_grab::landing(int hand, uint64_t target, Vec3 point, float strength) {
+    Boost out;
+    source.uncover();
+    if (symbioteOn.load()) {
+        // The black suit: all but the lightest sends him flying, and feeds it.
+        out.times = 1.9f;
+        out.fly = strength > .2f;
+        float now{}, most{};
+        if (strongHealth && read(strongHealth + 0x88, &now, 4) && read(strongHealth + 0x80, &most, 4) && now > 0 && most > 0) {
+            now = std::min(most, now + most * .02f);
+            game_targets::setHealth(strongHealth, now, most);
+            strongLeft = now;
+        }
+    } else if (source.spend(hand)) {
+        out.times = 1.5f;
+        out.fly = out.electric = true;
+        // Through him to whoever stands near.
+        spidy::powers::Mark marks[32];
+        const Candidate* who[32]{};
+        const unsigned n = marksOf(marks, who);
+        unsigned hit[3]{};
+        const unsigned most = spidy::powers::reached(point, {0, 1, 0}, 4.5f, -1, marks, n, hit, 3);
+        for (unsigned k = 0; k < most; ++k) {
+            if (marks[hit[k]].id != target)
+                shock(marks[hit[k]].id, marks[hit[k]].chest, marks[hit[k]].chest - point, 14, false);
+            strandOf(point, marks[hit[k]].chest, 1, .4f);
+        }
+        note("miles: lightning fist");
+    }
+    return out;
+}
 bool game_grab::takeKnock(Vec3& velocity) {
     AcquireSRWLockExclusive(&knockLock);
     const bool set = knockSet;
@@ -2154,6 +2442,8 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyAllies(void* inout) {
     allyData.fenced = e->fenced;
     allyData.delay = e->delay;
     allyData.pulls = e->pulls;
+    allyData.form = e->form;
+    allyData.power = e->power;
     paceAt = GetTickCount64();
     *e = allyData;
     ReleaseSRWLockExclusive(&allyLock);

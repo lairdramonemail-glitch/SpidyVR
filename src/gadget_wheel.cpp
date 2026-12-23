@@ -31,6 +31,18 @@ const char* gadgetName(Gadget g) {
         return "SUSPENSION MATRIX";
     case Gadget::gameWebShooter:
         return "WEB SHOOTER";
+    case Gadget::shockFist:
+        return "LIGHTNING FIST";
+    case Gadget::shockBlast:
+        return "LIGHTNING BLAST";
+    case Gadget::shockWeb:
+        return "LIGHTNING WEB";
+    case Gadget::camouflage:
+        return "CAMOUFLAGE";
+    case Gadget::tendrils:
+        return "TENDRILS";
+    case Gadget::symbioteSlam:
+        return "SLAM";
     default:
         return "";
     }

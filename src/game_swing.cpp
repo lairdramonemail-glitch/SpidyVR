@@ -1019,6 +1019,9 @@ void visit(const native_rays::QueryContext& world) {
                     if (grab.hands[i].phase || solver.webs()[i].attached || solver.climbingHands() ||
                         crawlHands.hands())
                         busy |= 1u << i;
+                const bool free[2]{!(busy & 1u) && !knock.on(), !(busy & 2u) && !knock.on()};
+                if (game_grab::powers(seconds, in, free, world))
+                    busy = 3; // the triggers are a power's
                 game_shooter::update(seconds, in, busy, config.record, feet, world);
             }
             if (enabled && !world.error())

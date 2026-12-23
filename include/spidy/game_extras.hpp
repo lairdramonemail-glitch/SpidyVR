@@ -1,6 +1,7 @@
 #pragma once
 #include "home_spots.hpp"
 #include "math.hpp"
+#include "powers.hpp"
 #include <cstdint>
 
 // Two things the game does itself, asked of it on its own main thread
@@ -35,6 +36,15 @@ void player(uint64_t heroRecord);
 // Whether he is in the shirt now: Peter, who neither swings nor uses gadgets,
 // and whom Sable's soldiers do not notice.
 bool peter();
+// Who the suit he wears makes him (powers.hpp): Miles in his, the symbiote
+// while its suit is on by symbiote(). Any thread.
+spidy::powers::Form form();
+// Into the black suit, or back in what he wore. False: it cannot be.
+bool symbiote(bool on);
+// Camouflaged, nobody notices him; and he struck somebody: Sable's soldiers
+// have cause to look at Miles for a while.
+void unseen(bool on);
+void provoked();
 // The weapon out of this enemy's hands, flying at `velocity`. Any thread.
 void disarm(uint64_t record, Vec3 velocity);
 // Whether he has one the game drops. Any thread.
