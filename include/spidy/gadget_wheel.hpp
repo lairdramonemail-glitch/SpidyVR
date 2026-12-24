@@ -37,6 +37,9 @@ enum class Gadget : uint8_t {
     camouflage,
     tendrils,
     symbioteSlam,
+    // The Iron Spider's arms, out or in.
+    armsOut,
+    armsIn,
 };
 // The picture one of those is drawn with.
 constexpr Gadget pictureOf(Gadget g) {
@@ -53,6 +56,9 @@ constexpr Gadget pictureOf(Gadget g) {
         return Gadget::spiderDrone;
     case Gadget::symbioteSlam:
         return Gadget::webBomb;
+    case Gadget::armsOut:
+    case Gadget::armsIn:
+        return Gadget::spiderDrone;
     default:
         return g;
     }
@@ -143,6 +149,25 @@ struct GadgetWheelView {
     // middle while nothing is lit.
     bool bare{};
 };
+// The Iron Spider's own wheel (the player, December 24: "webs, electric, blast,
+// matrix and turn mechanical arms on/off"): which gadget has which place, what he
+// does not own yet left out.
+constexpr Gadget ironWheel(int place) {
+    switch (place) {
+    case 0:
+        return Gadget::webShooter;
+    case 2:
+        return Gadget::electricWeb;
+    case 3:
+        return Gadget::concussionBlast;
+    case 5:
+        return Gadget::suspensionMatrix;
+    case 6:
+        return Gadget::armsOut;
+    default:
+        return Gadget::none;
+    }
+}
 // What the wheel's middle says while it is bare and nothing is lit.
 constexpr const char* bareWheelText = "NO GADGETS YET";
 // The wheel printed as the combat marks are (web_visual.hpp): each gadget a

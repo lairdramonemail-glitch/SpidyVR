@@ -43,6 +43,10 @@ const char* gadgetName(Gadget g) {
         return "TENDRILS";
     case Gadget::symbioteSlam:
         return "SLAM";
+    case Gadget::armsOut:
+        return "ARMS OUT";
+    case Gadget::armsIn:
+        return "ARMS IN";
     default:
         return "";
     }

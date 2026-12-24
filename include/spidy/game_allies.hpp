@@ -145,6 +145,8 @@ Seen powersSeen();
 // The suit the player wears is the first's (1) or the second's (2) of the other
 // two: that one is not called, nor at home. Any thread.
 void himself(uint32_t mask);
+// The Iron Spider's arms, out (their actor's handle; 0: in): they fight for him.
+void ironArms(uint32_t actor);
 // The second's better suit is there (the "Enhanced TASM 2" mod).
 bool enhancedAndrew();
 // The black suit's own words, from the player's clips (voices/symbiote: fight_1.wav,

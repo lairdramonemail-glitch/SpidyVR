@@ -328,6 +328,55 @@ class TPose {
     float for_{};
     bool done_{};
 };
+// The Iron Spider's arms (the player, December 24: "the arms attack enemies when
+// close"): out, they go at whoever fights him within their reach by themselves,
+// one of the game's own moves for them after another, the third a heavy one.
+class ArmsFight {
+  public:
+    static constexpr float reach = 2.9f, every = 1.15f, lands = .3f;
+    static constexpr std::uint32_t heavy = 2, air = 3; // the moves: two light, the heavy, one off the ground
+    struct Does {
+        bool swing{}, land{};
+        std::uint32_t move{};
+    };
+    // near_: how many are within reach now.
+    Does update(float dt, bool out, unsigned near_, bool grounded) {
+        dt = std::isfinite(dt) ? std::clamp(dt, 0.f, .1f) : 0.f;
+        Does does;
+        rest_ = std::max(0.f, rest_ - dt);
+        quiet_ += dt;
+        if (!out) {
+            due_ = -1;
+            rest_ = std::max(rest_, .8f); // they unfold first
+            next_ = 0;
+            return does;
+        }
+        if (due_ >= 0 && (due_ -= dt) < 0) {
+            does.land = true;
+            does.move = move_;
+        }
+        if (due_ < 0 && rest_ <= 0 && near_) {
+            if (quiet_ > 3)
+                next_ = 0;
+            move_ = grounded ? next_ : air;
+            next_ = grounded ? (next_ + 1) % air : next_;
+            due_ = lands;
+            rest_ = every;
+            quiet_ = 0;
+            does.swing = true;
+            if (!does.land)
+                does.move = move_;
+        }
+        return does;
+    }
+    std::uint32_t move() const {
+        return move_;
+    }
+
+  private:
+    float rest_{}, due_ = -1, quiet_ = 9;
+    std::uint32_t move_{}, next_{};
+};
 // The slam: both fists up at his head, then both down hard together.
 // Hands from the head, metres, in his own space.
 class FistSlam {

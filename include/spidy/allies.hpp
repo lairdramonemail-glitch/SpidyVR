@@ -186,6 +186,9 @@ struct Exchange {
     // Out: what the symbiote does with Spider-Man's body, while he is attacked.
     Pose alone{};
     std::uint32_t aloneOn{};
+    // The Iron Spider's arms (powers::ArmsFight): in, they are out; out, how many
+    // times they went at somebody, and with which of their moves the last.
+    std::uint32_t arms{}, armSwings{}, armMove{};
 };
 struct Enemy {
     std::uint64_t id{};

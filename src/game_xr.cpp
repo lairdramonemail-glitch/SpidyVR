@@ -960,6 +960,27 @@ DWORD WINAPI run(void*) {
         // The gadgets in the wheel's places, the web shooter's at the top, and
         // the place equipped (the web shooter's while the free hand's trigger
         // fires web balls): the wheel's, and the phone's GEAR in its order.
+        // The Iron Spider's own wheel (ironWheel): by the gadgets' kinds.
+        const auto ironPlaces = [&](GadgetWheelView& view) {
+            view.places[0] = Gadget::webShooter;
+            view.equipped = 0;
+            view.bare = false;
+            for (int p = 1; p < gadgetPlaces; ++p) {
+                const auto kind = ironWheel(p);
+                if (kind == Gadget::armsOut)
+                    view.places[p] = game_extras::ironArms() ? Gadget::armsIn : Gadget::armsOut;
+                for (uint32_t g = 0; kind != Gadget::none && g < std::min(listed.gadgetCount, 8u); ++g) {
+                    const auto& o = listed.gadgets[g];
+                    if (static_cast<Gadget>(o.kind) != kind)
+                        continue;
+                    view.places[p] = kind;
+                    view.ammo[p] = o.ammo;
+                    view.most[p] = o.most;
+                    if (gadgetFire && o.weapon == listed.equipped)
+                        view.equipped = p;
+                }
+            }
+        };
         const auto wheelPlaces = [&](GadgetWheelView& view) {
             view.places[0] = Gadget::webShooter;
             view.equipped = 0;
@@ -985,6 +1006,7 @@ DWORD WINAPI run(void*) {
         PocketDraw pocketDraw;
         web_shooters::Wrists webWrists; // Peter's
         bool dryWas[2]{};
+        bool suitWebsShown{};
         PhoneMusic phoneMusic;
         // PC MEDIA's: what the PC plays (phone_pc_media.hpp), from the first
         // draw with it on.
@@ -1263,6 +1285,16 @@ DWORD WINAPI run(void*) {
         game_allies::Bout boutSeen;
         // Miles and the symbiote (powers.hpp).
         powers::FourButtons fourButtons;
+        // The black suit's webs are its tendrils (tendril_rig::web): how far each
+        // hand's is out, where it holds, and the one Y throws at somebody.
+        struct SuitWeb {
+            float go{};
+            Vec3 path[2 + native_webs::maxRopeBends]{};
+            unsigned count{};
+            float slack{};
+        } suitWebs[2];
+        float suitLash{}, suitSeconds{};
+        Vec3 suitLashAt{};
         // Sounds of the player's own, and the lock's tones, made here.
         const std::vector<uint8_t> grabSounds[2]{game_allies::ownSound("grab_1.wav"), game_allies::ownSound("grab_2.wav")};
         const auto lockOnTone = guns::wave(guns::Sound::lockOn, 44100), lockOffTone = guns::wave(guns::Sound::lockOff, 44100);
@@ -2556,7 +2588,7 @@ DWORD WINAPI run(void*) {
                                 ++covers;
                                 both(1.f, .2f);
                             } else if (game_extras::stark()) {
-                                // The Stark suit's is the Iron Spider's arms, out and in.
+                                // The Stark suit's is the Iron Spider, and back.
                                 const bool out = !game_extras::iron();
                                 const bool asked = game_extras::ironSpider(out);
                                 static const auto ironComes = game_allies::ownSound("iron_on.wav"), ironGoes = game_allies::ownSound("iron_off.wav");
@@ -2564,7 +2596,7 @@ DWORD WINAPI run(void*) {
                                     voice_pool::play(wave.data(), wave.size());
                                 darkFlash = asked ? .6f : darkFlash;
                                 both(asked ? 1.f : .2f, .35f);
-                                message(3, 0, !asked ? "Iron Spider: not now" : out ? "Iron Spider: on" : "Iron Spider: off");
+                                message(3, 0, !asked ? "Iron Spider: not now" : out ? "Iron Spider: on" : "Stark suit: back on");
                             } else if (suitTakeover.start(on)) {
                                 // The player's own sound for it, else the one made here.
                                 static const auto sound = [](const char* name, bool coming) {
@@ -4812,6 +4844,49 @@ DWORD WINAPI run(void*) {
                             }
                             countersBefore = counters;
                         }
+                        // The black suit's own webs: for the swing, the pull, and as he
+                        // goes to somebody (Y). The web shots stay what they are.
+                        {
+                            const float dt = std::isfinite(frame.seconds) ? std::clamp(frame.seconds, 0.f, .1f) : 0.f;
+                            suitSeconds = std::fmod(suitSeconds + dt, 1000.f);
+                            const bool flying = fighting && strikes.phase == static_cast<uint32_t>(WebStrike::Phase::Flying);
+                            suitLash = std::max(0.f, suitLash - dt);
+                            if (flying || pullAsk > 0) {
+                                suitLash = std::max(suitLash, .12f);
+                                if (finite(strikes.cuePoint) && strikes.cueTarget)
+                                    suitLashAt = strikes.cuePoint;
+                                else if (flying && finite(strikes.destination))
+                                    suitLashAt = strikes.destination;
+                            }
+                            for (unsigned i = 0; i < 2; ++i) {
+                                auto& w = suitWebs[i];
+                                const auto& web = swingState.webs[i];
+                                const Vec3 wrist = webShooter(motion.grips[i], i).position;
+                                const bool lash = suitLash > 0 && !web.attached && finite(suitLashAt) && length(suitLashAt - wrist) < 60;
+                                if (web.attached && finite(web.anchor)) {
+                                    const auto& edges = swingBends.hands[i];
+                                    const bool bent = !grabPhases[i] && edges.count && finite(edges.end);
+                                    w.count = 0;
+                                    w.path[w.count++] = wrist;
+                                    for (uint32_t k = 0; bent && k < std::min<uint32_t>(edges.count, native_webs::maxRopeBends); ++k)
+                                        w.path[w.count++] = edges.points[k];
+                                    w.path[w.count++] = flightVisual[i].flying() ? flightVisual[i].tip() : bent ? edges.end : web.anchor;
+                                    w.slack = web.tension > 0 || bent ? 0.f
+                                                                     : std::clamp((web.length - length(web.anchor - wrist)) * .5f, 0.f, 1.5f);
+                                    w.go = std::min(1.f, flightVisual[i].flying() ? 1.f : w.go + dt / .1f);
+                                } else if (lash) {
+                                    w.path[0] = wrist;
+                                    w.path[1] = suitLashAt;
+                                    w.count = 2;
+                                    w.slack = 0;
+                                    w.go = std::min(1.f, w.go + dt / .09f);
+                                } else {
+                                    w.go = std::max(0.f, w.go - dt / .16f); // back into the hand
+                                    w.path[0] = wrist;
+                                    w.slack = 0;
+                                }
+                            }
+                        }
                         // A dodge on a web the game took and that answered a warning
                         // (game_dodge): the whoosh across the body as a dodge's, from
                         // the side the web carries the player away from, and a breath
@@ -5862,18 +5937,22 @@ DWORD WINAPI run(void*) {
                                     blows[count++] = {m.head, m.left,
                                                       static_cast<float>(static_cast<double>(frame.predictedDisplayTime - m.since) * 1e-9),
                                                       m.timed};
+                            const bool suit = game_extras::form() == powers::Form::symbiote && !rider.in();
                             const auto before = autoDodge.dodges();
                             if (autoDodge.update(frame.seconds, playing && !calibrationInput && !peter && !walk.dodge,
-                                                 heroHealth.fraction(), motion.headPose.position, {blows.data(), count})) {
+                                                 heroHealth.fraction(), motion.headPose.position, {blows.data(), count}, suit)) {
                                 walk.dodge = true;
                                 walk.right = dot(autoDodge.way(), motion.walkRightAxis);
                                 walk.forward = dot(autoDodge.way(), motion.walkForwardAxis);
                             }
-                            if (autoDodge.dodges() != before)
+                            if (autoDodge.dodges() != before) {
                                 game_fp::note("auto dodge: out of a blow's way");
+                                if (suit)
+                                    darkFlash = std::max(darkFlash, .25f);
+                            }
                             if (autoDodge.on() != autoDodgeSaid) {
                                 autoDodgeSaid = autoDodge.on();
-                                game_fp::note(autoDodgeSaid ? "auto dodge: on, he is almost dead" : "auto dodge: off");
+                                game_fp::note(autoDodgeSaid ? suit ? "auto dodge: on, the black suit" : "auto dodge: on, he is almost dead" : "auto dodge: off");
                             }
                         }
                         // A perfect dodge: the game slows its own time within a
@@ -5932,6 +6011,15 @@ DWORD WINAPI run(void*) {
                             for (uint32_t g = 0; g < owned; ++g)
                                 if (listed.gadgets[g].place < gadgetPlaces)
                                     places |= static_cast<uint8_t>(1u << listed.gadgets[g].place);
+                            const bool ironWheel_ = game_extras::ironWheel();
+                            if (ironWheel_) {
+                                GadgetWheelView iron;
+                                ironPlaces(iron);
+                                places = 0;
+                                for (int p = 0; p < gadgetPlaces; ++p)
+                                    if (iron.places[p] != Gadget::none)
+                                        places |= static_cast<uint8_t>(1u << p);
+                            }
                             const auto form = game_extras::form();
                             const bool offered = wheelShooter && shooterStarted && !listed.gadgetError &&
                                                  mapping == game_pad::Mapping::gameplay && spiderMan;
@@ -5991,12 +6079,20 @@ DWORD WINAPI run(void*) {
                                 runtime.haptic(hand, .5f);
                                 feel(body_haptics::Kind::gadget, static_cast<int>(hand), .5f);
                                 game_shooter::GadgetCommand command;
+                                const bool armsPlace = ironWheel_ && ironWheel(chosen.chosen) == Gadget::armsOut;
                                 for (uint32_t g = 0; g < owned; ++g)
-                                    if (listed.gadgets[g].place == chosen.chosen)
+                                    if (ironWheel_ ? static_cast<Gadget>(listed.gadgets[g].kind) == ironWheel(chosen.chosen)
+                                                   : listed.gadgets[g].place == chosen.chosen)
                                         command.equip = listed.gadgets[g].weapon;
-                                gadgetFire = command.equip != 0;
-                                command.fire = gadgetFire ? 1u : 0u;
-                                wheelShooter(&command);
+                                if (armsPlace) {
+                                    // Whatever the trigger fires, it goes on firing.
+                                    message(3, 0, game_extras::ironArms() ? "Iron Spider: arms in" : "Iron Spider: arms out");
+                                    game_extras::turnArms();
+                                } else {
+                                    gadgetFire = command.equip != 0;
+                                    command.fire = gadgetFire ? 1u : 0u;
+                                    wheelShooter(&command);
+                                }
                             }
                         }
                         // A dodge on a web line is the line's dash (game_swing's LineZip::dash):
@@ -6942,7 +7038,31 @@ DWORD WINAPI run(void*) {
                         // and none otherwise (the player, December 23).
                         const auto& coming = suitTakeover.view();
                         const bool show = !flatScreen && validTrackedPose(motion.headPose);
-                        game_allies::tendrils(show && coming.on ? tendril_rig::most : 0);
+                        // And one of them for as long as he wears it: his webs.
+                        const bool black = game_extras::form() == powers::Form::symbiote && !rider.in();
+                        game_allies::tendrils(show && coming.on ? tendril_rig::most : show && black ? 1 : 0);
+                        if (show && black && !coming.on) {
+                            tendril_rig::Sets sets;
+                            for (auto& set : sets)
+                                for (auto& line : set) {
+                                    line.thick = .001f;
+                                    for (unsigned k = 0; k < tendril_rig::points; ++k)
+                                        line.at[k] = motion.headPose.position + Vec3{0, -.5f - .002f * k, 0} - motion.anchor;
+                                }
+                            bool any{};
+                            for (unsigned i = 0; i < 2; ++i)
+                                if (const auto& w = suitWebs[i]; w.go > .01f && w.count >= 2) {
+                                    tendril_rig::web(sets[0], i, w.path, w.count, w.slack, w.go, suitSeconds, motion.anchor);
+                                    any = true;
+                                }
+                            native_body::tendrilLines(sets);
+                            // Only once they are really there.
+                            suitWebsShown = any && native_body::tendrilsLaid();
+                            if (suitWebsShown)
+                                native_webs::hideHands();
+                        } else {
+                            suitWebsShown = false;
+                        }
                         if (show && coming.on) {
                             const Vec3 look = motion.headPose.orientation.rotate({0, 0, -1});
                             const Vec3 level = length(Vec3{look.x, 0, look.z}) > .2f ? normalized(Vec3{look.x, 0, look.z})
@@ -7082,6 +7202,7 @@ DWORD WINAPI run(void*) {
                     saved.vignette = std::max(saved.vignette, saved.takeover.on && !saved.takeover.leaving
                                                                   ? .7f * saved.takeover.grown * (1 - saved.takeover.sunk) : 0.f);
                     saved.black = formWas == powers::Form::symbiote;
+                    saved.suitWebs = suitWebsShown;
                     saved.power = static_cast<uint32_t>(powerIs);
                     if (gadgetWheel.open()) {
                         // The gadget wheel, from tracking space into this frame's
@@ -7095,7 +7216,10 @@ DWORD WINAPI run(void*) {
                         view.lit = gadgetWheel.lit();
                         view.frame = {compose(toWorld, Pose{f.centre, {}}).position, toWorld.orientation.rotate(f.right),
                                       toWorld.orientation.rotate(f.up), toWorld.orientation.rotate(f.out)};
-                        wheelPlaces(view);
+                        if (game_extras::ironWheel())
+                            ironPlaces(view);
+                        else
+                            wheelPlaces(view);
                     }
                     if (phone.live()) {
                         // The phone: this image's way from tracking space into its
@@ -7386,7 +7510,7 @@ DWORD WINAPI run(void*) {
                         Vec3 shooters[2]{}, ropeStarts[2]{};
                         uint32_t shooterHands{}, ropeHands{};
                         float webGap = -1;
-                        for (unsigned hand = 0; !bare && hand < 2; ++hand) {
+                        for (unsigned hand = 0; !bare && !saved->suitWebs && hand < 2; ++hand) {
                             const auto& web = saved->webs[hand];
                             const auto& timing = saved->webTimes[hand];
                             // The game's rope is part of the scene image already: the

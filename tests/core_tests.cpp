@@ -15881,6 +15881,23 @@ Defence d;bool fights=false;for(int i=0;i<900;++i)fights|=d.update(dt,true,100,t
             check((c.correction(0,g[0]).z>.1f)==(matches==5),"a loose thing did not stop it, or anything did");
         }
     });
+    test("the black suit's webs: two strands from the hand to where it holds, round an edge, the far end still as he goes; the Iron Spider's arms and wheel; the suit's own dodge", [] {
+        namespace tr=tendril_rig;const Vec3 anchor{100,20,-50};
+        {tr::Lines l;const Vec3 path[3]={{100,21,-50},{110,40,-50},{110,40,-90}};tr::web(l,1,path,3,0,1,.7f,anchor);
+         for(unsigned n:{1u,3u}){check(length(l[n].seen(0,anchor)-path[0])<.02f&&length(l[n].seen(7,anchor)-path[2])<.02f,"not from hand to hold");
+          const Vec3 on=anchor+Vec3{2,0,0};check(length(l[n].seen(7,on)-path[2])<.02f&&length(l[n].seen(0,on)-path[0]-Vec3{2,0,0})<.02f,"the hold goes with him, or the hand does not");
+          float off=9;for(unsigned k=0;k<tr::points;++k)off=std::min(off,length(l[n].seen(k,anchor)-path[1]));check(off<5,"through the edge");}
+         check(l[0].held==0&&l[2].held==0,"the other hand's");
+         tr::web(l,0,path,2,0,.5f,0,anchor);check(length(l[0].seen(7,anchor)-(path[0]+path[1])*.5f)<.02f,"it does not grow");
+         tr::web(l,0,path,2,1.5f,1,0,anchor);check(l[0].at[3].y+20<30.5f,"it does not hang");
+         const Vec3 same[2]={{1,1,1},{1,1,1}};tr::web(l,0,same,2,0,1,0,{});for(const auto& p:l[0].at)check(finite(p),"no length");}
+        {powers::ArmsFight a;const float dt=1.f/60;int swings=0,lands=0,heavy=0;const auto run=[&](bool out,unsigned near_,bool ground,float s){swings=lands=heavy=0;for(float t=0;t<s;t+=dt){const auto d=a.update(dt,out,near_,ground);swings+=d.swing;lands+=d.land;heavy+=d.land&&d.move==powers::ArmsFight::heavy;}};
+         run(false,3,true,2);check(!swings&&!lands,"while they are in");run(true,0,true,3);check(!swings,"at nobody");run(true,2,true,3.6f);check(swings>=3&&swings<=4&&lands>=3&&heavy==1,"not one after another");
+         run(true,1,false,.5f);run(true,1,false,1.2f);check(a.move()==powers::ArmsFight::air,"off the ground");run(false,1,true,1);check(!lands,"after they are in");}
+        check(ironWheel(0)==Gadget::webShooter&&ironWheel(2)==Gadget::electricWeb&&ironWheel(3)==Gadget::concussionBlast&&ironWheel(5)==Gadget::suspensionMatrix&&ironWheel(6)==Gadget::armsOut&&ironWheel(1)==Gadget::none&&*gadgetName(Gadget::armsIn),"its wheel");
+        {AutoDodge d;NearBlow b{{0,1.6f,30},.3f,.1f,true};const float dt=1.f/90;const auto run=[&](bool suit,int n){for(int i=0;i<n;++i)d.update(dt,true,1,{0,1.6f,0},{&b,1},suit);return d.dodges();};
+         check(run(false,90)==0,"whole, and no suit");const auto n=run(true,90);check(n>=2&&n<=3&&d.on(),"a shot from behind him");check(run(false,30)==n&&!d.on(),"with the suit off");}
+    });
     test("the tendrils' joints lie along their lines, each bone the way it goes, whole again when laid twice", [] {
         namespace tr=tendril_rig;tr::Rig rig;rig.rest.assign(28*16,0.f);
         for(unsigned l=0;l<tr::legs;++l)for(unsigned k=0;k<tr::joints;++k){const int j=static_cast<int>(l*7+k);rig.joint[l][k]=j;

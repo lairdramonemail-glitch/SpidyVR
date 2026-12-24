@@ -41,11 +41,16 @@ bool peter();
 spidy::powers::Form form();
 // Into the black suit, or back in what he wore. False: it cannot be.
 bool symbiote(bool on);
-// The Stark suit on, or the Peter whose suit it is; and its arms out, the Iron
-// Spider, until they are asked back. False: it cannot be.
+// The Stark suit on, or the Peter whose suit it is; and the Iron Spider either
+// turned into, until he is asked back. False: it cannot be.
 bool stark();
 bool iron();
 bool ironSpider(bool on);
+// In that suit, whose gadget wheel has the arms on it; whether they are out; and
+// out with them, or in (the suit stays what it is).
+bool ironWheel();
+bool ironArms();
+void turnArms();
 // The mask's "system loading" is on the HUD, which has to be there for it.
 bool booting();
 // Miles without his suit on.

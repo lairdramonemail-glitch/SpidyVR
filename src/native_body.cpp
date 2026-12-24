@@ -980,8 +980,8 @@ void tendrilJob(float* out, uintptr_t rigAt, uintptr_t heroInstance) {
         return;
     const Vec3 hero{his[12], his[13], his[14]};
     for (auto& line : lines)
-        for (auto& p : line.at)
-            p = place.toModel(hero + p);
+        for (unsigned k = 0; k < tendril_rig::points; ++k)
+            line.at[k] = place.toModel(line.seen(k, hero));
     if (layTendrils(out, rig.get(), &lines))
         tendrilPosedAt[which] = GetTickCount64();
 }
@@ -1176,8 +1176,8 @@ bool native_body::tendrilByHand(unsigned which) {
     if (!fresh || !place.ok())
         return false;
     for (auto& line : lines)
-        for (auto& p : line.at)
-            p = place.toModel(Vec3{h[12], h[13], h[14]} + p);
+        for (unsigned k = 0; k < tendril_rig::points; ++k)
+            line.at[k] = place.toModel(line.seen(k, {h[12], h[13], h[14]}));
     return layTendrils(reinterpret_cast<float*>(out), rest.get(), &lines);
 }
 namespace {

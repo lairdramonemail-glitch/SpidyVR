@@ -22,12 +22,59 @@ constexpr const char* names[legs][joints] = {
 struct Line {
     std::array<Vec3, points> at{};
     float thick = 1;
+    // Given from where the player stood, `from`: his end goes with him to the
+    // image drawn, and the far end stays where it holds, as much as `held` says.
+    Vec3 from{};
+    float held{};
+    Vec3 seen(unsigned k, Vec3 hero) const {
+        const float stays = held * static_cast<float>(k) / (points - 1);
+        return at[k] + hero * (1 - stays) + from * stays;
+    }
 };
 using Lines = std::array<Line, legs>;
 // As many of the mod's as are ever out at once: one for the hands, all of them
 // for the slam and while the suit takes him over.
 constexpr unsigned most = 3;
 using Sets = std::array<Lines, most>;
+// Two of them wound about each other for the web of one hand (the player,
+// December 24: the black suit's webs, for the swing and the pull): from `path`'s
+// first point through the edges it bends round to its last. `slack`: how far it
+// hangs, m; `go`: how far out of the hand it is by now, 0 to 1.
+inline void web(Lines& out, unsigned hand, const Vec3* path, unsigned count, float slack, float go, float seconds, Vec3 anchor,
+                float thick = 1) {
+    if (hand > 1 || !path || count < 2)
+        return;
+    float whole{};
+    for (unsigned i = 1; i < count; ++i)
+        whole += length(path[i] - path[i - 1]);
+    const auto on = [&](float u) {
+        float left = std::clamp(u, 0.f, 1.f) * whole;
+        for (unsigned i = 1; i < count; ++i) {
+            const float part = length(path[i] - path[i - 1]);
+            if (left <= part || i + 1 == count)
+                return path[i - 1] + (path[i] - path[i - 1]) * (part > 1e-4f ? std::min(left / part, 1.f) : 0.f);
+            left -= part;
+        }
+        return path[count - 1];
+    };
+    const Vec3 way = whole > 1e-3f && length(path[count - 1] - path[0]) > 1e-3f ? normalized(path[count - 1] - path[0]) : Vec3{0, 1, 0};
+    const Vec3 a = normalized(cross(way, std::abs(way.y) < .9f ? Vec3{0, 1, 0} : Vec3{1, 0, 0})), b = cross(way, a);
+    go = std::clamp(go, 0.f, 1.f);
+    for (unsigned n = 0; n < 2; ++n) {
+        auto& line = out[hand + 2 * n];
+        const float side = n ? -1.f : 1.f;
+        for (unsigned k = 0; k < points; ++k) {
+            const float u = go * static_cast<float>(k) / (points - 1);
+            const float bow = std::sin(3.14159265f * static_cast<float>(k) / (points - 1));
+            const float angle = 3.4f * u * side + n * 3.14159265f + .25f * std::sin(seconds * 4 + k);
+            const float round = bow * std::min(.14f, .012f + .012f * whole) * (1 + .25f * std::sin(seconds * 6 + k * 1.7f + n));
+            line.at[k] = on(u) + (a * std::cos(angle) + b * std::sin(angle)) * round - Vec3{0, slack * bow, 0} - anchor;
+        }
+        line.thick = std::max(.001f, thick * (n ? .75f : 1.f) * std::min(1.f, go * 5));
+        line.from = anchor;
+        line.held = go;
+    }
+}
 struct Rig {
     std::array<std::array<int, joints>, legs> joint{};
     std::vector<float> rest;

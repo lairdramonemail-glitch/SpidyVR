@@ -67,6 +67,8 @@ native_webs::Bent requestBends[2]{};
 uint64_t requestDeadline{};
 native_webs::Status current{};
 std::array<std::atomic<uintptr_t>, 48> webParts{};
+std::array<std::atomic<uintptr_t>, 48> handParts{}; // of those, the hands' own
+std::atomic<uint64_t> handsHiddenAt{};
 // The black suit's web material (its id, 0 none), and whether the ropes have it.
 constexpr uintptr_t ropeMaterials = 0x7dd0;
 std::atomic<uint64_t> blackWeb{};
@@ -203,7 +205,14 @@ uintptr_t instance(uint32_t handle) {
     return pointer(table + index * 16);
 }
 void publishParts(uintptr_t manager) {
-    size_t next{};
+    size_t next{}, nextHand{};
+    const auto get = reinterpret_cast<Get>(base + 0x67b7b0);
+    uintptr_t others[native_webs::maxTieRopes + native_webs::maxLineRopes]{};
+    unsigned other{};
+    for (const auto& t : tieOwned)
+        others[other++] = t.handle ? get(reinterpret_cast<void*>(manager), t.handle) : 0;
+    for (const auto& l : lineOwned)
+        others[other++] = l.handle ? get(reinterpret_cast<void*>(manager), l.handle) : 0;
     for (unsigned slot = 0; slot < 16; ++slot) {
         uint8_t active{};
         const auto rope = manager + 0x50 + slot * 0x7c8;
@@ -212,10 +221,16 @@ void publishParts(uintptr_t manager) {
         uint32_t handles[3]{};
         read(rope, handles, 8);          // tube, camera-facing effect
         read(rope + 0x71c, handles + 2, 4); // end cone
+        const bool hands = std::find(others, others + other, rope) == others + other;
         for (auto h : handles)
-            if (const auto p = h ? instance(h) : 0; p && next < webParts.size())
+            if (const auto p = h ? instance(h) : 0; p && next < webParts.size()) {
                 webParts[next++].store(p, std::memory_order_relaxed);
+                if (hands && nextHand < handParts.size())
+                    handParts[nextHand++].store(p, std::memory_order_relaxed);
+            }
     }
+    while (nextHand < handParts.size())
+        handParts[nextHand++].store(0, std::memory_order_relaxed);
     while (next < webParts.size())
         webParts[next++].store(0, std::memory_order_relaxed);
 }
@@ -901,6 +916,18 @@ uint32_t native_webs::ropeStarts(uint64_t sample, Vec3 starts[2]) {
     starts[1] = builtStarts[1];
     ReleaseSRWLockShared(&heroLock);
     return hands;
+}
+void native_webs::hideHands() {
+    handsHiddenAt.store(GetTickCount64(), std::memory_order_relaxed);
+}
+bool native_webs::handInstance(uintptr_t candidate) {
+    const auto asked = handsHiddenAt.load(std::memory_order_relaxed);
+    if (!candidate || !asked || GetTickCount64() - asked > 250)
+        return false;
+    for (const auto& part : handParts)
+        if (part.load(std::memory_order_relaxed) == candidate)
+            return true;
+    return false;
 }
 bool native_webs::webInstance(uintptr_t candidate) {
     if (!candidate)

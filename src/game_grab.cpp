@@ -3434,6 +3434,56 @@ unsigned marksOf(powers::Mark (&marks)[32], const Candidate* (&who)[32]) {
     }
     return n;
 }
+// The Iron Spider's arms at whoever fights him close by (powers::ArmsFight).
+void stepArms(float dt, bool out, const WorldQueries& world) {
+    static powers::ArmsFight fight;
+    if (!out) {
+        fight.update(dt, false, 0, true);
+        return;
+    }
+    powers::Mark marks[32];
+    const Candidate* who[32]{};
+    const unsigned n = marksOf(marks, who);
+    // The nearest first, those a wall is before left out.
+    unsigned near_[32]{}, count{};
+    for (unsigned k = 0; k < n; ++k) {
+        const Vec3 to = marks[k].chest - heroBody.position;
+        const float away = length(to);
+        if (away < powers::ArmsFight::reach && (away < .8f || !world.cityRaycast(heroBody.position, to / away, away - .5f)))
+            near_[count++] = k;
+    }
+    std::sort(near_, near_ + count, [&](unsigned a, unsigned b) {
+        return length(marks[a].chest - heroBody.position) < length(marks[b].chest - heroBody.position);
+    });
+    const auto does = fight.update(dt, true, count, heroBody.grounded);
+    if (does.land) {
+        const bool heavy = does.move >= powers::ArmsFight::heavy;
+        for (unsigned k = 0; k < std::min(count, heavy ? 4u : 2u); ++k) {
+            const auto& m = marks[near_[k]];
+            const Vec3 away = m.chest - heroBody.position, across{away.x, 0, away.z};
+            const bool big = brute(*who[near_[k]]);
+            native_bodies::Damage d;
+            d.victim = m.id;
+            d.damager = hero;
+            d.point = m.chest;
+            d.direction = normalized((length(across) > .1f ? normalized(across) : Vec3{0, 0, 1}) + Vec3{0, heavy ? .4f : .1f, 0});
+            d.normal = d.direction * -1.f;
+            d.amount = heavy ? 24.f : 12.f;
+            d.type = 7;
+            d.knockback = heavy ? (big ? 4 : 5) : 2;
+            d.knockbackAmount = heavy ? knockAmount : 2.f;
+            if (heavy && !big)
+                d.impulse = knockImpulse;
+            native_bodies::damage(d);
+        }
+    }
+    if (does.swing) {
+        AcquireSRWLockExclusive(&allyLock);
+        ++allyData.armSwings;
+        allyData.armMove = fight.move();
+        ReleaseSRWLockExclusive(&allyLock);
+    }
+}
 } // namespace
 bool game_grab::powers(float dt, const Input& in, const bool (&free)[2], const WorldQueries& world) {
     using namespace spidy::powers;
@@ -3443,7 +3493,9 @@ bool game_grab::powers(float dt, const Input& in, const bool (&free)[2], const W
     const auto form = static_cast<Form>(allyData.form);
     const auto chosen = form == Form::spider ? Power::webs : static_cast<Power>(allyData.power);
     const auto covers = allyData.covers;
+    const bool arms = allyData.arms != 0;
     ReleaseSRWLockShared(&allyLock);
+    stepArms(dt, arms, world);
     // Miles's camouflage, by the four buttons.
     static uint32_t covered{};
     if (covers != covered) {
@@ -3760,6 +3812,8 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyAllies(void* inout) {
     allyData.askNumber = e->askNumber;
     allyData.form = e->form;
     allyData.power = e->power;
+    allyData.covers = e->covers;
+    allyData.arms = e->arms;
     paceAt = GetTickCount64();
     *e = allyData;
     ReleaseSRWLockExclusive(&allyLock);

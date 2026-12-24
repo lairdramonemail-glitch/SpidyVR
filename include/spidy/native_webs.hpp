@@ -194,6 +194,11 @@ bool heroSample(uint64_t& samples, Vec3& position);
 uint32_t ropeStarts(uint64_t sample, Vec3 starts[2]);
 // Tube and end-cone instances of the hero's ropes. They are never avatar.
 bool webInstance(uintptr_t instance);
+// The hands' webs are not to be seen (the black suit's are its tendrils): asked
+// for anew at least every quarter of a second. handInstance: this one is such a
+// web's, and hidden now. The web ties' and the web lines' stay.
+void hideHands();
+bool handInstance(uintptr_t instance);
 uint32_t stop();
 // Wire formats of the SpidyWebsStart and SpidyWebsSubmit exports, which let a
 // headless probe drive the game's web lines without the OpenXR worker.

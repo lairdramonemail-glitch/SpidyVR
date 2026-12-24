@@ -66,6 +66,7 @@ struct NativeEyeFrame {
     takeover::View takeover{};
     // The black suit is on; and the power the wheel has chosen (powers.hpp).
     bool black{};
+    bool suitWebs{}; // the hands' webs are the black suit's tendrils: none is drawn here
     uint32_t power{};
     // The phone, open from a pocket draw until B: whether the image has it,
     // and the image's way into its world (phone.hpp).

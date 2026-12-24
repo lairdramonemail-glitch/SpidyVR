@@ -1474,7 +1474,7 @@ void blacken(bool black, uint64_t now) {
 uint32_t tendrilHandle[tendril_rig::most]{};
 uint64_t tendrilTryMs{};
 unsigned tendrilMade{};
-std::atomic<uint32_t> tendrilsWanted{}, slamPresses{};
+std::atomic<uint32_t> tendrilsWanted{}, slamPresses{}, armsActor{};
 // The player's black webs (his "Venom Webs"), under a name of their own.
 constexpr const char* blackWebPath = "spidy/venom_web.material";
 void stepTendrils(uint64_t now) {
@@ -2026,6 +2026,49 @@ void stepFlight(uint64_t who, uint64_t now) {
 }
 // The symbiote with Spider-Man's body, while the player is out of it and he is
 // attacked: the other two's moves, on his own body, turned the way it fights.
+// The Iron Spider's arms (an actor of the game's, on his back): the move they go
+// at somebody with, of their own set (prop_iw_arms.animset), and after it at rest.
+void stepArms(const allies::Exchange& e, uint64_t now) {
+    static uint32_t swings{}, whose{};
+    static uint64_t since{};
+    static int faulty{};
+    static unsigned told{};
+    __try {
+        const uint32_t handle = armsActor.load();
+        if (handle != whose) {
+            whose = handle;
+            swings = e.armSwings;
+            since = 0;
+        }
+        const auto actor = handle && faulty < 2 ? actorOf(handle) : 0;
+        const auto anim = actor ? animOf(actor) : 0;
+        if (!anim)
+            return;
+        const auto go = [&](const char* move, float blend) {
+            uint32_t made{};
+            at<void*(__fastcall*)(uintptr_t, uint32_t*, uint32_t, uint32_t, float, void*)>(playRva)(anim, &made, nameHash(move), 0,
+                                                                                                   blend, nullptr);
+            if (told < 8) {
+                ++told;
+                char line[96];
+                std::snprintf(line, sizeof(line), "iron spider: the arms' %s %s", move, made && !(made & 0x80000000u) ? "plays" : "is not theirs");
+                game_fp::note(line);
+            }
+        };
+        if (e.armSwings != swings) {
+            swings = e.armSwings;
+            constexpr const char* moves[] = {"WAM_IW1", "WAM_IW2", "WAM_IW3", "WAM_IW_Air_1"};
+            go(moves[std::min<uint32_t>(e.armMove, 3)], .08f);
+            since = now;
+        } else if (since && now - since > 1000) {
+            since = 0;
+            go("Idle_for_Traversal", .2f);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        if (++faulty > 1)
+            game_fp::note("iron spider: the arms cannot be moved; they stay at rest");
+    }
+}
 void stepAlone(const allies::Exchange& e, uint64_t) {
     static uint32_t was{};
     static bool on{}, noted[static_cast<size_t>(Clip::count)]{};
@@ -2910,6 +2953,7 @@ bool step(bool inGame) {
         e.form = formNow.load();
         e.power = powerNow.load();
         e.covers = coversNow.load();
+        e.arms = armsActor.load() != 0;
         e.calls = calls.load();
         e.callAt = callAt.load();
         e.heading = {wayX.load(), 0, wayZ.load()};
@@ -2967,6 +3011,7 @@ bool step(bool inGame) {
         // Till he strikes one of them he is one of them.
         stepTurn(e.ridden.hostile ? e.ridden.who : 0, now);
         stepAlone(e, now);
+        stepArms(e, now);
         stepFlight(e.ridden.flees, now);
         preyNow = e.prey;
         preyWatched = e.watched != 0;
@@ -3346,6 +3391,9 @@ uint64_t game_allies::prey(Vec3& at, bool& watched) {
 }
 bool game_allies::enhancedAndrew() {
     return enhancedSuit() > 0;
+}
+void game_allies::ironArms(uint32_t actor) {
+    armsActor = actor;
 }
 void game_allies::himself(uint32_t mask) {
     mineNow = mask;

@@ -76,10 +76,10 @@ constexpr const char* modSuits[] = {"spiderman_reza_definitive_symbiote", "spide
 // The game gives only the suits of its own list, so Reza's symbiote suit never
 // came ("wrong suit", December 23): it is installed in the black suit's place.
 constexpr const char* blackSuits[] = {"spidermanblack", "spiderman_blackhedge", "spiderman_reza_definitive_symbiote"};
-// With the Stark suit on, the four buttons are no symbiote but the Iron Spider:
-// that suit itself, the arms out until the next time (the player, December 24:
-// "iron spider is gonna be the stark suit not the no way home one").
-constexpr const char* starkSuit = "spiderman_mcu";
+// With the Stark suit on, or the Peter whose suit it is, the four buttons are no
+// symbiote but the Iron Spider, until the next time (the player, December 24:
+// "stark suit or new Peter turns into iron spider").
+constexpr const char *starkSuit = "spiderman_mcu", *ironSuit = "spiderman_iw";
 constexpr const char* civilianSuit = "spiderman_casual";
 // The other Peter, whose suit that one is: other clothes, no symbiote. He is
 // installed in the electrically insulated suit's place.
@@ -120,7 +120,7 @@ bool wornKnown{};
 std::atomic<bool> people{}, peterNow{}, bareNow{}; // bareNow: Miles, his mask off
 std::atomic<uint32_t> formIs{};
 std::atomic<int> blackAsked{};
-std::atomic<bool> blackOn{}, unseenNow{}, starkNow{}, ironOn{}, secondNow{};
+std::atomic<bool> blackOn{}, unseenNow{}, starkNow{}, ironOn{}, ironNow{}, secondNow{}, armsWanted{};
 std::atomic<int> ironAsked{};
 std::atomic<uint64_t> provokedMs{};
 std::atomic<uint64_t> hero{};
@@ -590,6 +590,102 @@ bool withPower(uintptr_t items, uint64_t id, uintptr_t rva) {
     *equipped = his;
     return true;
 }
+// A second power beside the one the game's object runs (the player, December 24:
+// "iron spider suit is bullet proof bullets bounce right off"; "if it does
+// conflict he's not bulletproof he's stun proof"): the game's own that sends
+// bullets back (skill_vibranium_alloy), else its defense against electricity
+// (skill_electric_defense). Each power is a part of the hero's of its own; only
+// the object's note of which one runs is single. So that note is put aside for the
+// start and the end, and this one's kept here; one it refuses, or that is not on
+// a moment later, gives way to the other.
+constexpr uint64_t reflectSkill = 0x8d15cb9128e6cca1ull, stunSkill = 0xb3f2053d20ab8121ull;
+constexpr uintptr_t perkOfRva = 0x16798f0, armsPartType = 0x6dcd7c0;
+const Check perkCheck{perkOfRva, {0x8b, 0x11, 0x8b, 0xca, 0xc1, 0xe9, 0x14, 0x85, 0xc9, 0x74, 0x24, 0x81, 0xe2, 0xff, 0xff, 0x0f}};
+struct Beside {
+    uint32_t handle{}, id[2]{};
+};
+Beside beside;
+int besideStage{}; // 0 the bullets, 1 the stun, 2 neither here
+unsigned besideTries{};
+uint64_t besideMs{};
+constexpr uintptr_t runs = 0xd0f4;
+constexpr size_t runsSize = 0xd11c - 0xd0f4;
+bool besideOn() {
+    if (!beside.handle)
+        return false;
+    const auto perk = reinterpret_cast<uintptr_t(__fastcall*)(const uint32_t*)>(base + perkOfRva)(&beside.handle);
+    return perk && *reinterpret_cast<const uint8_t*>(perk + 0x1cd) != 0;
+}
+// Starts the power (its id), or ends the one kept. False: it faulted.
+bool besideDo(uintptr_t items, uint64_t id, bool start) {
+    uint8_t kept[runsSize];
+    auto* at = reinterpret_cast<uint8_t*>(items + runs);
+    auto* equipped = reinterpret_cast<uint64_t*>(items + 0xd070);
+    const uint64_t his = *equipped;
+    std::memcpy(kept, at, sizeof(kept));
+    bool fine = true;
+    __try {
+        *equipped = id;
+        auto* running = reinterpret_cast<uint32_t*>(items + 0xd110);
+        if (start)
+            running[0] = running[1] = running[2] = 0;
+        else
+            std::memcpy(running, &beside, sizeof(beside));
+        reinterpret_cast<void(__fastcall*)(uintptr_t)>(base + (start ? startPowerRva : endPowerRva))(items);
+        if (start)
+            std::memcpy(&beside, running, sizeof(beside));
+        else
+            beside = {};
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        fine = false;
+        beside = {};
+    }
+    std::memcpy(at, kept, sizeof(kept));
+    *equipped = his;
+    return fine;
+}
+void stepBeside(uintptr_t items, bool wanted, uint64_t now) {
+    if (now < besideMs || besideStage > 1)
+        return;
+    besideMs = now + 500;
+    const uint64_t id = besideStage ? stunSkill : reflectSkill;
+    const bool on = besideOn();
+    if (!wanted) {
+        if (on && !besideDo(items, id, false))
+            besideStage = 2;
+        beside = {};
+        besideTries = 0;
+        return;
+    }
+    if (on) {
+        if (besideTries < 100) {
+            besideTries = 100;
+            game_fp::note(besideStage ? "iron spider: stun proof" : "iron spider: bulletproof");
+        }
+        return;
+    }
+    if (besideTries >= 100)
+        besideTries = 1; // a new actor of his, a load: once more
+    if (besideTries >= 3) {
+        game_fp::note(besideStage ? "iron spider: not stun proof either, he may not have it yet"
+                                  : "iron spider: the bullets' power did not stay on; stun proof instead");
+        ++besideStage;
+        besideTries = 0;
+        return;
+    }
+    ++besideTries;
+    if (!besideDo(items, id, true)) {
+        game_fp::note(besideStage ? "iron spider: stun proof failed; off for this session"
+                                  : "iron spider: bulletproof failed; stun proof instead");
+        ++besideStage;
+        besideTries = 0;
+    }
+}
+// The arms' actor, for what they do in a fight; 0 while they are in.
+uint32_t armsHandle(uint64_t record) {
+    const auto part = record ? componentOf(record, armsPartType) : 0;
+    return part ? *reinterpret_cast<const uint32_t*>(part + 0xc0) : 0;
+}
 void stepIron(uint64_t now) {
     __try {
         if (ironPower < 0)
@@ -609,8 +705,14 @@ void stepIron(uint64_t now) {
         const auto running = [&] {
             return *reinterpret_cast<const uint32_t*>(items + 0xd110) != 0;
         };
-        const bool worn = ironOn.load() && starkNow.load() && !ironAsked.load() && !change.on;
-        if (!ironOn.load()) {
+        const bool worn = ironOn.load() && ironNow.load() && !ironAsked.load() && !change.on;
+        static int perks{};
+        if (!perks)
+            perks = same(perkCheck) ? 1 : -1;
+        if (perks > 0 && (worn || !ironOn.load() || !ironNow.load()))
+            stepBeside(items, worn, now);
+        game_allies::ironArms(ironRuns && armsWanted.load() ? armsHandle(hero.load(std::memory_order_relaxed)) : 0);
+        if (!ironOn.load() || !armsWanted.load()) {
             if (ironRuns) {
                 ironRuns = false;
                 ironTries = 0;
@@ -764,9 +866,8 @@ void stepForm() {
         if (change.on) {
             ironAsked = ask; // once the other suit is on him
         } else {
-            // The arms alone; the other Peter gets into the suit first.
-            if (ask == 1 && !starkNow.load()) {
-                put(system, starkSuit);
+            if (ask == 2 || !ironNow.load()) {
+                put(system, ask == 1 ? ironSuit : starkSuit);
                 next = now + 1500;
             }
         }
@@ -783,12 +884,13 @@ void stepForm() {
     inTorn = worn && !change.on && !std::strcmp(worn, tornSuit);
     // The Iron Spider is over with any other suit put on.
     static int notIron{};
-    notIron = ironOn.load() && worn && !change.on && std::strcmp(worn, starkSuit) ? notIron + 1 : 0;
+    notIron = ironOn.load() && worn && !change.on && std::strcmp(worn, ironSuit) ? notIron + 1 : 0;
     if (notIron >= 3) {
         ironOn = false;
         game_fp::note("iron spider: another suit was put on");
     }
     starkNow = worn && !std::strcmp(worn, starkSuit);
+    ironNow = worn && !std::strcmp(worn, ironSuit);
     secondNow = isSecond(worn);
     // Whose suit it is: that one of the other two does not come besides.
     if (const char* his = blackOn.load() && blackBefore[0] ? blackBefore : worn)
@@ -921,7 +1023,7 @@ void stepOutfit() {
         const char* now = system && record ? wearing(system, record) : nullptr;
         // Miles has a face of his own to show, if that mod is there.
         const bool miles = !blackOn.load() && (powers::milesSuit(now) || bareNow.load());
-        const bool second = !miles && !blackOn.load() && secondThere() && now && (isSecond(now) || !std::strcmp(now, starkSuit));
+        const bool second = !miles && !blackOn.load() && secondThere() && now && (isSecond(now) || !std::strcmp(now, starkSuit) || !std::strcmp(now, ironSuit));
         const char* const without = miles ? bareMiles : second ? secondPeter : civilianSuit;
         const bool inShirt = now && !std::strcmp(now, without);
         const bool can = !miles || bareMilesThere();
@@ -936,7 +1038,7 @@ void stepOutfit() {
             }
             if (!civilian && !suitBefore[0])
                 keepSuit(false);
-            if (!civilian && secondThere() && !std::strcmp(suitBefore, starkSuit))
+            if (!civilian && secondThere() && (!std::strcmp(suitBefore, starkSuit) || !std::strcmp(suitBefore, ironSuit)))
                 suitBefore[0] = 0;
             change = {};
             std::snprintf(change.name, sizeof(change.name), "%s",
@@ -1570,7 +1672,7 @@ bool game_extras::symbiote(bool on) {
     return true;
 }
 bool game_extras::stark() {
-    return !blackOn.load() && (starkNow.load() || ironOn.load() || secondNow.load());
+    return !blackOn.load() && (starkNow.load() || ironNow.load() || ironOn.load() || secondNow.load());
 }
 bool game_extras::iron() {
     return ironOn.load();
@@ -1578,11 +1680,26 @@ bool game_extras::iron() {
 bool game_extras::ironSpider(bool on) {
     if (!outfits.load() || !hero.load() || blackOn.load())
         return false;
+    // His arms are in until the wheel has them out (the player, December 24: "arms
+    // come out through gadget wheel").
+    armsWanted = false;
     if (ironOn.exchange(on) != on) {
         ironAsked = on ? 1 : 2;
         bootAsked = on ? 1 : 2;
     }
     return true;
+}
+bool game_extras::ironWheel() {
+    return ironNow.load() && !blackOn.load();
+}
+bool game_extras::ironArms() {
+    return ironOn.load() && armsWanted.load();
+}
+void game_extras::turnArms() {
+    const bool out = !(ironOn.load() && armsWanted.load());
+    if (!ironOn.load() && !ironSpider(true))
+        return;
+    armsWanted = out;
 }
 bool game_extras::booting() {
     return bootOn.load(std::memory_order_relaxed);
