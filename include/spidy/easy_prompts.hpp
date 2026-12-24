@@ -22,8 +22,10 @@ constexpr std::uint32_t mashByHold = 1;
 struct Span {
     std::uintptr_t from, to;
 };
-// CineQTEShotControllerButtonMashAction and ...StickMotionAction.
-constexpr Span scenes[] = {{0x62d450, 0x62e720}, {0x632770, 0x633d00}};
+// CineQTEShotControllerAimAtPointsAction (the stick dragged to a circle, then a
+// web: "drag the left stick to the circle still appears", December 24),
+// ...ButtonMashAction and ...StickMotionAction.
+constexpr Span scenes[] = {{0x62a740, 0x62d1b0}, {0x62d450, 0x62e720}, {0x632770, 0x633d00}};
 // HeroStruggleButtonMash's states, and the car's (HeroStateVehicleTakedownLocal).
 constexpr Span struggles[] = {{0xa60480, 0xa606c0}, {0xa79430, 0xa7955b}, {0xad7c40, 0xad8000}, {0xad8020, 0xad8140}, {0x9f9101, 0x9f91c3}};
 template <std::size_t N> constexpr bool within(const Span (&spans)[N], std::uintptr_t at) {

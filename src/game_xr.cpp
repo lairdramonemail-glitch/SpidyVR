@@ -1544,6 +1544,7 @@ DWORD WINAPI run(void*) {
         TouchFeel touchFeel[2];
         game_pad::LinearPace linearPace;
         Crouch crouch;
+        StickTap rightTap;
         seated::FloorLift floorLift;
         float floorTold{};
         bool lowNow{}, ceilingHeld{}, ceilingKey{}, ceilingTook{}, aHeldBefore{};
@@ -2182,8 +2183,9 @@ DWORD WINAPI run(void*) {
                                 wish.points[i] = rideBarrel[i];
                                 wish.longs[i] = guns::of(rideGun[i].kind()).length;
                             }
-                            // X by itself: locks on the one before him, or lets him go.
-                            const bool x = can && (rideButtons & buttonX), others = frame.jump || (rideButtons & (buttonA | buttonB | buttonY));
+                            // The right stick's click by itself: locks on the one before him, or lets him go.
+                            const bool x = can && frame.hands[1].stickClick,
+                                       others = frame.hands[0].stickClick;
                             if (x && !rideLockKey)
                                 rideLockFor = 0;
                             rideLockFor += others ? 9.f : frame.seconds;
@@ -2815,10 +2817,16 @@ DWORD WINAPI run(void*) {
                         frame.seconds, values.heightCm != 0 && !values.seated && !calibrationInput, standsHere,
                         frame.head.position.y, seated::eyeHeight(values.heightCm), frame.recentered);
                     // CROUCH (hand_feel.hpp): a click of the right stick alone.
-                    const bool crouchClick = frame.hands[1].stickClick && !frame.hands[0].stickClick &&
-                                             !values.webTie && !values.webLines && !padLayer.latched() &&
-                                             !phone.open() && !calibrationInput &&
-                                             !(namedPress.claimed() & game_pad::NamedPress::rightClick);
+                    // And a tap of it the lock on whom he looks at, or its end.
+                    const bool clickFree = !frame.hands[0].stickClick && !values.webTie && !values.webLines &&
+                                           !padLayer.latched() && !phone.open() && !calibrationInput &&
+                                           !(namedPress.claimed() & game_pad::NamedPress::rightClick);
+                    const auto clicked = rightTap.update(frame.seconds, frame.hands[1].stickClick, clickFree);
+                    const bool crouchClick = clicked.hold;
+                    if (clicked.tap && !flatScreen && !peter && !rider.in()) {
+                        pinAsk = .07f;
+                        runtime.haptic(1, .25f, .03f);
+                    }
                     const int crouchWas = crouch.stage();
                     const float crouchDrop = crouch.update(
                         frame.seconds, crouchClick, standsHere && !frame.jump && !wasOnSurface,
@@ -6061,15 +6069,9 @@ DWORD WINAPI run(void*) {
                                     sprintf_s(line, "Power: %s", powerIs == powers::Power::webs ? "WEBS" : gadgetName(powers::pictured(powerIs)));
                                     message(3, 0, line);
                                 }
-                                if (does.lock)
-                                    pinAsk = .07f;
                             }
                             if (callOver)
                                 callTaken = callOver = false;
-                            if (chosen.tap && !peter && !called && !xNamed) {
-                                pinAsk = .07f;
-                                runtime.haptic(hand, .2f);
-                            }
                             if (chosen.opened) {
                                 runtime.haptic(hand, .3f);
                                 feel(body_haptics::Kind::gadget, static_cast<int>(hand), .3f);

@@ -9331,6 +9331,13 @@ int main() {
         ticks=0;for(int i=0;i<200;++i)ticks+=t.update(dt,false,0,i>60).strength>0;check(ticks==1,"in reach was not felt once");
         const Vec3 off=handsApart({.02f,1,0},{-.02f,1,0});near(length(Vec3{.02f,1,0}+off-(Vec3{-.02f,1,0}-off)),.085f,1e-4f);check(length(handsApart({.1f,1,0},{-.1f,1,0}))==0,"hands far apart were moved");
     });
+    test("the right stick's click: a tap locks, held it crouches, with the left one it is neither", [] {
+        const float dt=1.f/90;StickTap t;int taps=0,holds=0;
+        const auto run=[&](float s,bool down,bool may=true){for(float x=0;x<s;x+=dt){const auto d=t.update(dt,down,may);taps+=d.tap;holds+=d.hold;}};
+        run(.1f,true);check(!taps&&!holds,"before it is let go");run(.1f,false);check(taps==1&&!holds,"a tap");
+        run(.8f,true);run(.2f,false);check(taps==1&&holds==1,"held");
+        run(.05f,true);run(.05f,true,false);run(.2f,false);check(taps==1&&holds==1,"both sticks");
+    });
     test("crouch: a click down, another to hands and knees, a third up; a jump or a fall ends it; a floor set too high is put right", [] {
         const float dt=1.f/90;Crouch c;float d=0;const auto run=[&](bool ground=true,bool play=true){for(int i=0;i<90;++i)d=c.update(dt,false,play,ground,1.62f,1.62f);};
         const auto click=[&]{c.update(dt,true,true,true,1.62f,1.62f);run();};
@@ -15536,7 +15543,7 @@ int main() {
         check(meets({0,8,0},normalized(Vec3{0,-6.8f,-6}),{0,0,-6},1.8f)>0,"from above");check(comesBack(.3f,.62f)>.31f&&comesBack(2,.62f)==0&&comesBack(-1,.62f)==0,"how far back");
     });
     test("the mashed prompts and the stick's pass by themselves, and one for a press does not", [] {
-        using namespace easy_prompts;for(const auto at:{0x62de15,0x62e17f,0x633434,0x633708})check(passes(at),"a mash or a stick in a scene");for(const auto at:{0x62f335,0x62fc59,0x631a54,0x631f2f,0x7f015b,0x62c8d4,0x62cb3a})check(!passes(at),"a press, an aim or the menu passes too");
+        using namespace easy_prompts;for(const auto at:{0x62de15,0x62e17f,0x633434,0x633708,0x62c8d4,0x62cb3a})check(passes(at),"a mash, a stick or an aim in a scene");for(const auto at:{0x62f335,0x62fc59,0x631a54,0x631f2f,0x7f015b})check(!passes(at),"a press or the menu passes too");
         for(const auto at:{0xa605fa,0xa794bb,0x9f9199,0xad7cf0,0xad80ab})check(holds(at),"a struggle's button is not held");for(const auto at:{0x9f9044,0x62e17f,0x1000})check(!holds(at),"held elsewhere");
     });
     test("a thing is pulled to the hand: whom a hand points at, and when it comes; the way a gun's barrel goes", [] {

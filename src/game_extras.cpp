@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <intrin.h>
 #include <iterator>
 #include <optional>

@@ -118,7 +118,37 @@ inline Vec3 handsApart(Vec3 left, Vec3 right, float thick = .085f) {
         return {};
     return (far > 1e-3f ? d / far : Vec3{0, 1, 0}) * ((thick - far) * .5f);
 }
-// CROUCH: a click of the right stick takes the eyes down to a crouch, another to
+// The right stick's click: a tap is the lock, held it is the crouch (the player,
+// December 24: "x to pull objects keeps conflicting with lock on, make lock right
+// stick click"). Spoilt by whatever else has the click meanwhile, the left one's
+// with it first (the pause).
+class StickTap {
+  public:
+    static constexpr float held = .4f;
+    struct Does {
+        bool tap{}, hold{};
+    };
+    Does update(float seconds, bool down, bool may) {
+        const float dt = std::isfinite(seconds) ? std::clamp(seconds, 0.f, .1f) : 0.f;
+        Does out;
+        if (down) {
+            for_ = down_ ? for_ + dt : 0.f;
+            spent_ = (down_ && spent_) || !may;
+            if (!spent_ && for_ >= held)
+                out.hold = spent_ = true;
+        } else {
+            out.tap = down_ && !spent_ && may;
+            spent_ = false;
+        }
+        down_ = down;
+        return out;
+    }
+
+  private:
+    bool down_{}, spent_{};
+    float for_{};
+};
+// CROUCH: a click of the right stick, held, takes the eyes down to a crouch, another to
 // hands and knees, a third back up; a jump, a web or a fall ends it. For who
 // plays sitting, or would rather not kneel on the floor.
 class Crouch {
