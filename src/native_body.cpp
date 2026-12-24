@@ -940,7 +940,7 @@ struct TendrilRig {
 };
 std::array<TendrilRig, 8> tendrilRigs{};
 unsigned tendrilRigNext{};
-std::atomic<uint64_t> tendrilsShownAt{};
+std::atomic<uint64_t> tendrilsShownAt{}, tendrilHandAt[tendril_rig::most]{};
 bool layTendrils(float* out, const tendril_rig::Rig* rig, const tendril_rig::Lines* lines) {
     __try {
         return tendril_rig::lay(out, *rig, *lines);
@@ -1161,21 +1161,35 @@ bool native_body::tendrilUnseen(uintptr_t instance) {
 }
 void native_body::tendrilActor(unsigned which, uint64_t who) {
     if (which < tendril_rig::most && tendrilRecord[which].exchange(who) != who)
-        tendrilPosedAt[which] = 0;
+        tendrilPosedAt[which] = tendrilHandAt[which] = 0;
 }
 // No job of the game's poses it (nothing of its own moves it): its joints are
-// laid here, where the job would have left them.
+// laid here, where the job would have left them. Nor when it does so only now and
+// then, as for things it takes to be out of sight: the webs were the tendrils and
+// the game's white ones by turns (the player, December 24).
 bool native_body::tendrilByHand(unsigned which) {
     static std::shared_ptr<const tendril_rig::Rig> rest;
     const auto who = which < tendril_rig::most ? tendrilRecord[which].load() : 0;
     const auto hero = record.load();
-    if (!who || !hero || GetTickCount64() - tendrilPosedAt[which].load() < 200)
+    if (!who || !hero || GetTickCount64() - tendrilPosedAt[which].load() < 45)
         return false;
     const auto entity = pointer(who), his = pointer(hero);
     const auto out = entity ? pointer(entity + 0xd8) : 0;
     float m[16]{}, h[16]{}, joints[30 * 16];
     if (!out || !his || !read(entity, m, sizeof(m)) || !read(his, h, sizeof(h)) || !read(out, joints, sizeof(joints)))
         return false;
+    if (!rest) {
+        // As a job of the game's has shown them already.
+        AcquireSRWLockShared(&tendrilLock);
+        for (const auto& known : tendrilRigs)
+            if (known.rig && known.rig->rest.size() >= 29 * 16) {
+                rest = known.rig;
+                break;
+            }
+        ReleaseSRWLockShared(&tendrilLock);
+        if (rest)
+            game_fp::note("tendrils: laid by hand when the game's job is late");
+    }
     if (!rest) {
         for (const float v : joints)
             if (!std::isfinite(v) || std::abs(v) > 100)
@@ -1197,7 +1211,10 @@ bool native_body::tendrilByHand(unsigned which) {
     for (auto& line : lines)
         for (unsigned k = 0; k < tendril_rig::points; ++k)
             line.at[k] = place.toModel(line.seen(k, {h[12], h[13], h[14]}));
-    return layTendrils(reinterpret_cast<float*>(out), rest.get(), &lines);
+    if (!layTendrils(reinterpret_cast<float*>(out), rest.get(), &lines))
+        return false;
+    tendrilHandAt[which] = GetTickCount64();
+    return true;
 }
 namespace {
 std::atomic<bool> tendrilsThere{};
@@ -1209,7 +1226,8 @@ uint64_t native_body::tendrilLaidAt(unsigned which) {
     return which < tendril_rig::most ? tendrilPosedAt[which].load() : 0;
 }
 bool native_body::tendrilsLaid() {
-    return tendrilRecord[0].load() && GetTickCount64() - tendrilPosedAt[0].load() < 150;
+    return tendrilRecord[0].load() &&
+           GetTickCount64() - std::max(tendrilPosedAt[0].load(), tendrilHandAt[0].load()) < 150;
 }
 void native_body::armless() {
     armlessAt = GetTickCount64();

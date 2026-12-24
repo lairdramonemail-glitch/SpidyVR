@@ -7075,7 +7075,9 @@ DWORD WINAPI run(void*) {
                             tendril_rig::onlyWebs(sets[0], out[0], out[1]);
                             native_body::tendrilLines(sets);
                             // Only once they are really there.
-                            suitWebsShown = any && native_body::tendrilsLaid();
+                            // Once a web is a tendril it stays one to its end, a late
+                            // moment or not: never the white one in between.
+                            suitWebsShown = any && (suitWebsShown || native_body::tendrilsLaid());
                             native_body::tendrilsShown(suitWebsShown);
                             if (suitWebsShown)
                                 native_webs::hideHands();

@@ -1003,6 +1003,40 @@ void stepForm() {
     starkNow = worn && !std::strcmp(worn, starkSuit);
     ironNow = worn && !std::strcmp(worn, ironSuit);
     secondNow = isSecond(worn);
+    // A mission failed, a load: the game has put his saved suit back on, and he was
+    // the symbiote (the player, December 24: "when I fail a mission as symbiote it
+    // puts me back to damaged Spidey"): the black one again. One he picked himself
+    // meanwhile ends it.
+    {
+        static uint64_t recordWas{}, recordMs{};
+        static unsigned offs{}, tries{};
+        if (record != recordWas) {
+            recordWas = record;
+            recordMs = now;
+            tries = 0;
+        }
+        const auto black = [](const char* w) {
+            return std::any_of(std::begin(blackSuits), std::end(blackSuits), [&](const char* s) { return !std::strcmp(s, w); });
+        };
+        const auto kin = [](const char* w) { return std::strncmp(w, wholeSuit, std::strlen(wholeSuit)) == 0; };
+        const bool off = blackOn.load() && !blackAsked.load() && worn && !change.on && !peterNow.load() && !black(worn);
+        offs = off ? offs + 1 : 0;
+        if (blackOn.load() && worn && black(worn))
+            tries = 0;
+        if (offs >= 2 && tries < 5) {
+            const bool his = now - recordMs < 60000 || !std::strcmp(worn, blackBefore) || (kin(worn) && kin(blackBefore));
+            offs = 0;
+            if (his) {
+                ++tries;
+                put(system, blackSuits[blackTry]);
+                next = now + 3000;
+                game_fp::note("symbiote: the game put his other suit back, the black one again");
+                return;
+            }
+            blackOn = false;
+            game_fp::note("symbiote: over, another suit was picked");
+        }
+    }
     // Whose suit it is: that one of the other two does not come besides.
     if (const char* his = blackOn.load() && blackBefore[0] ? blackBefore : worn)
         game_allies::himself(sameAs(his) | (powers::milesSuit(his) || bareNow.load() ? 4u : 0u));
