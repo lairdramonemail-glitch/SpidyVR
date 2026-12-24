@@ -1329,6 +1329,7 @@ DWORD WINAPI run(void*) {
         GameTrackingRig hisRig;
         // And one for the view from inside her as her takedown plays.
         GameTrackingRig herRig;
+        float calmFor{}; // till the wind of a fall is stopped again, on a wall
         float herRise = 1.6f;
         bool inHer{};
         GameMotionFrame hisMotion;
@@ -6380,6 +6381,19 @@ DWORD WINAPI run(void*) {
                                            finite(swingState.velocity);
                         felt.airborne = fresh && game_swing::airborne(swingState, now.QuadPart, frequency.QuadPart);
                         felt.onWall = fresh && swingState.wall != 0;
+                        // Climbing, or still on a wall: no wind of a fall there.
+                        // A fast wall run keeps it.
+                        {
+                            const auto on = static_cast<game_swing::Surface>(swingState.wall);
+                            const bool climbing = fresh && (on == game_swing::Surface::wall || on == game_swing::Surface::game ||
+                                                            on == game_swing::Surface::hang) &&
+                                                  length(swingState.velocity) < 7;
+                            calmFor = climbing ? calmFor - frame.seconds : 0.f;
+                            if (climbing && calmFor <= 0) {
+                                game_allies::sound(game_allies::HeroSound::calm);
+                                calmFor = .3f;
+                            }
+                        }
                         if (fresh)
                             felt.velocity = torso.local(swingState.velocity);
                         for (unsigned i = 0; i < 2; ++i) {

@@ -2517,6 +2517,13 @@ void stepHeroSounds() {
         const auto hers = [&](const char* name) {
             at<Send>(heroEventRva)(base + eventSystem, game_sound::audioId(name), him, &him, 1, 0, 0, 0, 1, 0.f, 0.f, 0, 0);
         };
+        // Climbing, the game takes him for falling and blows its wind (the
+        // player, December 24: "I hear a wind sound when I'm climbing"): the
+        // game's own stops for it.
+        if (what & 16u)
+            for (const char* name : {"Play_Hero_Traversal_Wind_Stop", "Play_Hero_Traversal_Wind_Swinging_Stop",
+                                     "Play_Hero_Foley_Wind_Dive_Stop", "Play_FOL_Player_Swing_Booster_Wind_Stop"})
+                hers(name);
         if (what & 4u)
             hers("Play_ENM_BlackCat_Takedown");
         if (what & 8u) {

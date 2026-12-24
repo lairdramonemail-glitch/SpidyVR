@@ -76,7 +76,7 @@ struct GunsSeen {
 GunsSeen guns(const GunsWish& wish);
 // One of the game's own sounds of Spider-Man, by the event it hangs on: he takes
 // hold of a wall, or a blow. Any thread.
-enum class HeroSound : uint32_t { sticks = 1, hurt = 2, catTakedown = 4, catGrapple = 8 };
+enum class HeroSound : uint32_t { sticks = 1, hurt = 2, catTakedown = 4, catGrapple = 8, calm = 16 };
 void sound(HeroSound what);
 // The small animals in a hand (stepCritters).
 constexpr float critterReach = .38f;
