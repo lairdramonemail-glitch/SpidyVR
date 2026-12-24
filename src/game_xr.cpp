@@ -2845,13 +2845,19 @@ DWORD WINAPI run(void*) {
                     const float floorRaise = floorLift.update(
                         frame.seconds, values.heightCm != 0 && !values.seated && !calibrationInput, standsHere,
                         frame.head.position.y, seated::eyeHeight(values.heightCm), frame.recentered);
-                    // CROUCH (hand_feel.hpp): a click of the right stick alone.
-                    // And a tap of it the lock on whom he looks at, or its end.
-                    const bool clickFree = !frame.hands[0].stickClick && !values.webTie && !values.webLines &&
-                                           !padLayer.latched() && !phone.open() && !calibrationInput &&
+                    // A tap of the right stick's click is the lock on whom he looks
+                    // at, or its end. WEB TIE and WEB LINES make theirs with webs
+                    // out, so it is theirs only then: taken whenever they were on,
+                    // it never locked (the player, December 24: "right stick
+                    // doesn't work"). Holding it does nothing of the mod's but
+                    // their aim ("disable hold to crouch").
+                    const bool websWant = (values.webTie || values.webLines) &&
+                                          (swingState.webs[0].attached || swingState.webs[1].attached);
+                    const bool clickFree = !frame.hands[0].stickClick && !websWant && !padLayer.latched() &&
+                                           !phone.open() && !calibrationInput &&
                                            !(namedPress.claimed() & game_pad::NamedPress::rightClick);
                     const auto clicked = rightTap.update(frame.seconds, frame.hands[1].stickClick, clickFree);
-                    const bool crouchClick = clicked.hold;
+                    const bool crouchClick = false;
                     // Peter's too: a punch then takes him there on his feet's leap alone.
                     if (clicked.tap && !flatScreen && !rider.in()) {
                         pinAsk = .07f;
