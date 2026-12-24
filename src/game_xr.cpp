@@ -1302,6 +1302,7 @@ DWORD WINAPI run(void*) {
         uint32_t rideShots{}, rideShotKind{}, rideLocks{}, rideShotSeen{};
         int rideOwnRounds = -1;
         float rideCue{};
+        ride::Freed rideFreed;
         bool chargedWas[2]{};
         bool knockKey{}, knockAsk{}, preyBefore{};
         float knockDrop{};
@@ -2192,6 +2193,7 @@ DWORD WINAPI run(void*) {
                                 // Out of a dying body: Spider-Man dodges as he wakes, with the
                                 // game's own sound for it (the player's cue).
                                 rideCue = pressed ? 0.f : .12f;
+                                rideFreed.begin();
                                 message(3, 0, pressed ? "Takeover: back in Spider-Man" : "Takeover: he is done for, back in Spider-Man");
                             }
                         } else if (pressed && black && plays) {
@@ -2222,6 +2224,11 @@ DWORD WINAPI run(void*) {
                             frame.buttons &= ~static_cast<uint32_t>(buttonX | buttonY);
                         // His hands and buttons are the other one's: Spider-Man gets
                         // none, and stands. The menu button stays the menu's.
+                        if (!rider.in() && can && frame.hands[0].valid &&
+                            rideFreed.update(frame.seconds, std::hypot(frame.hands[0].stickX, frame.hands[0].stickY), {body[12], body[13], body[14]})) {
+                            rideCue = .12f;
+                            message(3, 0, "Takeover: Spider-Man does not move, a dodge frees him");
+                        }
                         if (rideCue > 0 && can) {
                             rideCue -= frame.seconds;
                             frame.buttons |= buttonB;

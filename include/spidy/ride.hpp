@@ -167,6 +167,58 @@ class Defence {
     float last_ = -1, anger_{};
 };
 // Whether the player is in somebody, and out again when that one is no more.
+// Down and out while the player is in him: no health left, or down so long that
+// he will not get up. Then he is done for, though the game keeps him about (the
+// player, December 23: "at some point I get stuck and I can't move").
+class Down {
+  public:
+    static constexpr float out = .35f, most = 4.f;
+    bool update(float dt, bool up, bool known, float health) {
+        dt = std::isfinite(dt) ? std::clamp(dt, 0.f, .1f) : 0.f;
+        for_ = up ? 0 : for_ + dt;
+        return for_ > (known && health <= 0 ? out : most);
+    }
+    void reset() {
+        for_ = 0;
+    }
+
+  private:
+    float for_{};
+};
+// Spider-Man, back from another's body, who does not go where the stick says:
+// a dodge gets him out of whatever move he was left in. True: dodge now.
+class Freed {
+  public:
+    static constexpr float lasts = 25.f, stuck = .6f, again = 1.4f;
+    void begin() {
+        left_ = lasts;
+        for_ = 0;
+        tries_ = 0;
+    }
+    bool update(float dt, float stick, Vec3 at) {
+        dt = std::isfinite(dt) ? std::clamp(dt, 0.f, .1f) : 0.f;
+        if (left_ <= 0 || dt <= 0)
+            return false;
+        left_ -= dt;
+        const Vec3 off = at - from_;
+        if (!(stick > .6f) || !finite(at) || std::hypot(off.x, off.z) > .25f || std::abs(off.y) > .5f) {
+            from_ = at;
+            for_ = 0;
+            return false;
+        }
+        for_ += dt;
+        if (tries_ >= 4 || for_ < (tries_ ? again : stuck))
+            return false;
+        ++tries_;
+        for_ = 0;
+        return true;
+    }
+
+  private:
+    float left_{}, for_{};
+    unsigned tries_{};
+    Vec3 from_{};
+};
 class Rider {
   public:
     static constexpr float lost = .5f;

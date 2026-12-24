@@ -1996,7 +1996,9 @@ void stepAlone(const allies::Exchange& e, uint64_t) {
             on = false;
             return;
         }
-        const auto clip = e.aloneOn ? e.alone.clip : Clip::idle;
+        // As it leaves him: a landing, which ends by itself and gives him back to
+        // the game's own walk. An idle goes round and round, and held him.
+        const auto clip = e.aloneOn ? e.alone.clip : Clip::land;
         if (!on || !e.aloneOn || e.alone.play != was) {
             if (allies::strides(clip))
                 choose(anim, "kSpeed", gaits[static_cast<unsigned>(clip) - static_cast<unsigned>(Clip::walk)]);

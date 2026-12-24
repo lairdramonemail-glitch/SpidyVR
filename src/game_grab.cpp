@@ -2818,6 +2818,8 @@ Vec3 shotTo{};
 float kickFor{};
 uint64_t riddenAim{};
 Vec3 kickAt{};
+ride::Down riddenDown;
+uint64_t riddenOut{}; // he is done for: the player is not let stay in him
 // Spider-Man left alone: the same mind as the other two, in his own body, and
 // only once he is attacked (the player, December 23: "Same combat for Spidey like
 // Tobey and Andrew same finisher button", "This is only when attacked").
@@ -2968,6 +2970,20 @@ void stepRide(float dt, const WorldQueries& world) {
     for (const auto& c : candidates)
         if (wish.who && c.record == wish.who && fit(c))
             his = &c;
+    if (!wish.who)
+        riddenOut = 0;
+    if (his) {
+        float left{};
+        const bool known = game_targets::health(*his, left);
+        if (ridden.who.record != wish.who)
+            riddenDown.reset();
+        if (riddenDown.update(dt, game_targets::up(base, *his), known, left) && riddenOut != wish.who) {
+            riddenOut = wish.who;
+            note(known && left <= 0 ? "takeover: he is beaten, the player is let go" : "takeover: he does not get up, the player is let go");
+        }
+        if (riddenOut == wish.who)
+            his = nullptr;
+    }
     Vec3 feet{};
     static Tracked runner;
     static float fleeing{};
@@ -3044,6 +3060,12 @@ void stepRide(float dt, const WorldQueries& world) {
             note("takeover: the player is in him");
         }
         ridden.who = *his;
+        // Another one after a fall, it may be.
+        if (const auto mover = game_targets::botMover(base, *his); mover && mover != ridden.mover) {
+            if (ridden.steering)
+                steer(ridden, false, {});
+            ridden.mover = mover;
+        }
         // Knocked over he does what the game has him do; up again he is the player's.
         const bool up = game_targets::up(base, *his);
         const auto s = shape(*his);

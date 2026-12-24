@@ -15470,6 +15470,15 @@ int main() {
         const Vec3 from{0,1.4f,0},ahead{0,0,-1};check(std::abs(meets(from,ahead,{0,0,-10},1.8f)-9.85f)<.2f,"straight at him");check(meets(from,ahead,{.6f,0,-10},1.8f)<0&&meets(from,ahead,{0,0,10},1.8f)<0&&meets({0,2.6f,0},ahead,{0,0,-10},1.8f)<0,"past him");
         check(meets({0,8,0},normalized(Vec3{0,-6.8f,-6}),{0,0,-6},1.8f)>0,"from above");check(comesBack(.3f,.62f)>.31f&&comesBack(2,.62f)==0&&comesBack(-1,.62f)==0,"how far back");
     });
+    test("nobody is stuck: one who is beaten or stays down lets the player go; back in Spider-Man a dodge frees him", [] {
+        using namespace ride;const float dt=1.f/90;Down d;int n=0;
+        for(int i=0;i<900;++i)n+=d.update(dt,true,true,50);check(n==0,"let go of one who stands");
+        for(int i=0;i<300;++i)n+=d.update(dt,false,true,50);check(n==0,"let go too soon");for(int i=0;i<90;++i)n+=d.update(dt,false,true,50);check(n>0,"never let go of one who stays down");
+        d.reset();n=0;for(int i=0;i<45;++i)n+=d.update(dt,false,true,0);check(n>0,"stuck in one who is beaten");
+        Freed f;n=0;for(int i=0;i<90;++i)n+=f.update(dt,1,{});check(n==0,"a dodge that nobody needs");
+        f.begin();Vec3 at{};for(int i=0;i<450;++i){at.x+=2*dt;n+=f.update(dt,1,at);}check(n==0,"dodges as he walks");for(int i=0;i<90;++i)n+=f.update(dt,0,at);check(n==0,"dodges as he stands");
+        for(int i=0;i<90;++i)n+=f.update(dt,1,at);check(n==1,"not freed");for(int i=0;i<900;++i)n+=f.update(dt,1,at);check(n==4,"dodges on and on");
+    });
     test("his feet step as he goes and do not slide; his lunge gets there, and one in three is a kick", [] {
         using namespace guns;const float dt=1.f/90;
         for(const float speed:{1.2f,4.6f}){Gait g;Vec3 at{};int steps=0,both=0;float slid=0,far_=0;Vec3 was[2]{};bool swung[2]{};
