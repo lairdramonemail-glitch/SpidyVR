@@ -14,12 +14,20 @@
 //
 // Engine independent (tests/core_tests.cpp); game_grab.cpp strikes with them.
 namespace spidy::powers {
-enum class Form : std::uint32_t { spider, miles, symbiote };
+enum class Form : std::uint32_t { spider, miles, symbiote, cat };
 enum class Power : std::uint32_t { webs, fist, blast, chain, cloak, tendrils, slam, count };
 // Miles has two and no wheel (the player, December 23: "remove lightning fist
 // since he only has 2 abilities no wheel needed just tap x to alternate"); his
 // camouflage is the four buttons, as the black suit is Peter's. His plain webs
 // come first and between (the player, December 24: "lightning on all the time").
+// His wheel (the player, December 24: "give a gear wheel to miles , which consists
+// of webs , Spiderman ally that's named Pete ,and electric webs which has a 10
+// second cooldown"): by its places, clockwise from the top.
+constexpr float chainRest = 10;
+constexpr int milesPete = 3, milesChain = 5;
+constexpr Gadget milesWheel(int place) {
+    return place == 0 ? Gadget::webShooter : place == milesPete ? Gadget::pete : place == milesChain ? Gadget::shockWeb : Gadget::none;
+}
 constexpr Power other(Power p) {
     return p == Power::webs ? Power::chain : p == Power::chain ? Power::blast : Power::webs;
 }

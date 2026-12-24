@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 #include <intrin.h>
 #include <iterator>
 #include <optional>
@@ -145,6 +146,15 @@ bool bareMilesThere() {
         known = game_allies::archived("spidy/story_miles.config", "the story's Miles");
     return known.load() > 0;
 }
+// Black Cat (the player, December 24: "a playable black cat"): the Bag-Man
+// suit's place, holding her, with an entry of our own that says so.
+constexpr const char* catSuit = "spiderman_bagman";
+bool catThere() {
+    static std::atomic<int> known{};
+    if (!known.load())
+        known = game_allies::archived("spidy/black_cat.config", "Black Cat");
+    return known.load() > 0;
+}
 constexpr size_t pathSize = 120;
 using ConfigOf = uintptr_t(__fastcall*)(uintptr_t system, uint64_t id);
 using Preload = void(__fastcall*)(uintptr_t system, const char* path);
@@ -159,6 +169,7 @@ uintptr_t base{};
 std::atomic<bool> outfits{}, weapons{};
 bool wornKnown{};
 std::atomic<bool> people{}, peterNow{}, bareNow{}; // bareNow: Miles, his mask off
+std::atomic<bool> catNow{};
 std::atomic<uint32_t> formIs{};
 std::atomic<int> blackAsked{};
 std::atomic<bool> blackOn{}, unseenNow{}, starkNow{}, ironOn{}, ironNow{}, secondNow{}, armsWanted{};
@@ -355,7 +366,8 @@ void stepPeople() {
     suited = suited || (shirt && !*shirt);
     peterNow = plain;
     // Nor do they come up to Miles, or to the black suit.
-    const bool alone = plain || formIs.load() == static_cast<uint32_t>(powers::Form::miles) || blackOn.load();
+    const bool alone = plain || formIs.load() == static_cast<uint32_t>(powers::Form::miles) ||
+                       formIs.load() == static_cast<uint32_t>(powers::Form::cat) || blackOn.load();
     if (alone == nobody && !alone)
         return;
     __try {
@@ -1083,9 +1095,10 @@ void stepForm() {
             game_fp::note("symbiote: over, another suit was picked");
         }
     }
+    catNow = worn && !std::strcmp(worn, catSuit) && catThere();
     // Whose suit it is: that one of the other two does not come besides.
     if (const char* his = blackOn.load() && blackBefore[0] ? blackBefore : worn)
-        game_allies::himself(sameAs(his) | (powers::milesSuit(his) || bareNow.load() ? 4u : 0u));
+        game_allies::himself(sameAs(his) | (powers::milesSuit(his) || bareNow.load() ? 4u : 0u) | (catNow.load() ? 8u : 0u));
     // Between two suits he wears nothing it knows: a moment more, then.
     static int unknown{};
     unknown = worn ? 0 : unknown + 1;
@@ -1097,7 +1110,7 @@ void stepForm() {
         wasMiles = miles;
         game_fp::note(miles ? "miles: he wears Miles's suit" : "miles: another suit");
     }
-    formIs = static_cast<uint32_t>(miles ? powers::Form::miles : powers::Form::spider);
+    formIs = static_cast<uint32_t>(catNow.load() ? powers::Form::cat : miles ? powers::Form::miles : powers::Form::spider);
 }
 // Peter says nothing of his own while Miles wears the suit: each of his remarks
 // goes through 1e50c40 (EmergentVOManager: its line, or none), the story's lines
@@ -1130,14 +1143,122 @@ struct Said {
 SRWLOCK saidLock = SRWLOCK_INIT;
 Said said[8]{};
 unsigned saidCount{}, hushed{};
+// Black Cat speaks her own lines, the game's own audio of them: a line of
+// Spider-Man's is asked for by its name and that name's number, and both are
+// hers instead before the game looks them up (16ca7c0). What others say of him
+// ("block all Spidey lines, NPC acknowledgement and enemy speech mentioning he
+// or SpiderMan") is kept back by a list made of the game's own texts, which
+// stays on the player's PC with hers (%APPDATA%\Spidy\pack).
+constexpr uintptr_t sayRva = 0x16ca7c0;
+constexpr size_t askedName = 0x158, askedEvent = 0x178;
+enum CatLine : unsigned { catFight, catFinish, catFlash, catHurt, catSmoke, catTalk, catOver, catOn, catLaugh, catKinds };
+constexpr const char* catKind[catKinds] = {"fight", "finish", "flash", "hurt", "smoke", "talk", "over", "on", "laugh"};
+std::vector<std::string> catLines[catKinds];
+std::vector<uint32_t> catHush; // sorted
+uint32_t eventOf(const char* name) {
+    uint32_t h = 2166136261u;
+    for (; *name; ++name) {
+        h *= 16777619u;
+        h ^= static_cast<uint8_t>(*name >= 'A' && *name <= 'Z' ? *name + 32 : *name);
+    }
+    return h;
+}
+void readCat() {
+    char folder[MAX_PATH]{};
+    const DWORD n = GetEnvironmentVariableA("APPDATA", folder, MAX_PATH);
+    if (!n || n >= MAX_PATH)
+        return;
+    const std::string pack = std::string(folder) + "\\Spidy\\pack\\";
+    if (FILE* file = std::fopen((pack + "cat_hush.bin").c_str(), "rb")) {
+        uint32_t head[2]{};
+        if (std::fread(head, 4, 2, file) == 2 && !std::memcmp(head, "HUSH", 4) && head[1] < 100000) {
+            catHush.resize(head[1]);
+            catHush.resize(std::fread(catHush.data(), 4, head[1], file));
+        }
+        std::fclose(file);
+    }
+    unsigned count{};
+    if (FILE* file = std::fopen((pack + "cat_voice.txt").c_str(), "r")) {
+        char kind[16]{}, name[64]{};
+        while (std::fscanf(file, "%15s %63s", kind, name) == 2)
+            for (unsigned k = 0; k < catKinds; ++k)
+                if (!std::strcmp(kind, catKind[k]) && ++count)
+                    catLines[k].push_back(name);
+        std::fclose(file);
+    }
+    char line[96];
+    std::snprintf(line, sizeof(line), "cat: %u lines of hers, %u of others kept back", count, static_cast<unsigned>(catHush.size()));
+    game_fp::note(line);
+}
+// A line's name where the game keeps it, without what it adds for captions.
+bool nameAt(uintptr_t at, char (&name)[65]) {
+    name[64] = 0;
+    if (!at || !read(at, name, 64))
+        return false;
+    if (const size_t n = std::strlen(name); n > 3 && !std::strcmp(name + n - 3, "_CL"))
+        name[n - 3] = 0;
+    return name[0] != 0;
+}
+bool catKeepsBack(uintptr_t dialog, uint32_t which, bool own) {
+    char name[65]{};
+    if (!nameAt(dialog + which * lineBytes + lineNameAt, name))
+        return own;
+    if (own)
+        return std::strncmp(name, "BCAT_", 5) != 0;
+    return std::binary_search(catHush.begin(), catHush.end(), eventOf(name));
+}
+const char* catNext(unsigned kind) {
+    static unsigned turn[catKinds]{};
+    if (catLines[kind].empty())
+        kind = catTalk;
+    if (catLines[kind].empty())
+        return nullptr;
+    // Round them by a step that visits each.
+    turn[kind] += 7;
+    return catLines[kind][turn[kind] % catLines[kind].size()].c_str();
+}
+using Say = uint64_t(__fastcall*)(uintptr_t, uintptr_t, uintptr_t, uintptr_t);
+Say originalSay{};
+bool sayHooked{};
+uint64_t __fastcall sayLine(uintptr_t dialog, uintptr_t request, uintptr_t c, uintptr_t d) {
+    uintptr_t actor{}, was{};
+    uint32_t event{};
+    char name[65]{};
+    if (formIs.load(std::memory_order_relaxed) != static_cast<uint32_t>(powers::Form::cat) ||
+        !read(dialog + 8, &actor, sizeof(actor)) || !actor || actor != hero.load(std::memory_order_relaxed) ||
+        !read(request + askedName, &was, sizeof(was)) || !read(request + askedEvent, &event, sizeof(event)) ||
+        !nameAt(was, name) || !std::strncmp(name, "BCAT_", 5))
+        return originalSay(dialog, request, c, d);
+    const char* hers = event == eventOf(name) ? catNext(game_allies::enemiesClose() ? catFight : catTalk) : nullptr;
+    static unsigned told{};
+    if (told < 16) {
+        ++told;
+        char line[192];
+        std::snprintf(line, sizeof(line), "cat: for %s (%08x, its name's %08x) %s", name, event, eventOf(name),
+                      hers ? hers : "nothing");
+        game_fp::note(line);
+    }
+    if (!hers)
+        return originalSay(dialog, request, c, d); // (kept back as it starts)
+    const uint32_t its = eventOf(hers);
+    *reinterpret_cast<const char**>(request + askedName) = hers;
+    *reinterpret_cast<uint32_t*>(request + askedEvent) = its;
+    const auto out = originalSay(dialog, request, c, d);
+    *reinterpret_cast<uintptr_t*>(request + askedName) = was;
+    *reinterpret_cast<uint32_t*>(request + askedEvent) = event;
+    return out;
+}
 using Speak = uint64_t(__fastcall*)(uintptr_t, uint32_t);
 Speak originalSpeak{};
 bool speakHooked{};
 uint64_t __fastcall speak(uintptr_t dialog, uint32_t which) {
     const auto out = originalSpeak(dialog, which);
     uintptr_t actor{};
-    if (which < 4 && formIs.load(std::memory_order_relaxed) == static_cast<uint32_t>(powers::Form::miles) &&
-        read(dialog + 8, &actor, sizeof(actor)) && actor && actor == hero.load(std::memory_order_relaxed)) {
+    const auto form = formIs.load(std::memory_order_relaxed);
+    const bool miles = form == static_cast<uint32_t>(powers::Form::miles), cat = form == static_cast<uint32_t>(powers::Form::cat);
+    if (which < 4 && (miles || cat) && read(dialog + 8, &actor, sizeof(actor)) && actor &&
+        (cat ? catKeepsBack(dialog, which, actor == hero.load(std::memory_order_relaxed))
+             : actor == hero.load(std::memory_order_relaxed))) {
         Said one{dialog, 0, 0, which};
         uint16_t word{};
         if (read(dialog + which * lineBytes + lineAt, &word, 2) && read(dialog + which * lineBytes + lineAt + 2, &one.line, 4)) {
@@ -1228,7 +1349,7 @@ void stepHush() {
 }
 void stepOutfit() {
     char line[160];
-    if (const uint32_t ask = wanted.exchange(0); ask && !change.on) {
+    if (const uint32_t ask = wanted.exchange(0); ask && !change.on && !catNow.load()) {
         const auto system = loadoutSystem();
         const auto record = hero.load(std::memory_order_relaxed);
         const bool civilian = ask == 1;
@@ -1720,6 +1841,8 @@ void stepHome() {
     } else if (what == home_spots::Spot::mask) {
         const bool shirt = !peterNow.load(std::memory_order_relaxed) && !bareNow.load();
         const bool miles = formIs.load() == static_cast<uint32_t>(powers::Form::miles);
+        if (catNow.load())
+            return tell("NO MASK FOR HER");
         if (!shirt && peterNow.load() && !maskAllowed.load())
             return tell("WEB SHOOTERS FIRST");
         byMask = shirt;
@@ -1875,6 +1998,16 @@ void game_extras::install(uintptr_t gameBase) {
         speakHooked = made == MH_OK && MH_EnableHook(at) == MH_OK;
         game_fp::note(speakHooked ? "miles: Peter's spoken lines can be kept back" : "miles: Peter's spoken lines stay");
     }
+    if (!sayHooked && same({sayRva, {0x48, 0x89, 0x5c, 0x24, 0x10, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57}})) {
+        readCat();
+        const auto init = MH_Initialize();
+        const auto at = reinterpret_cast<void*>(base + sayRva);
+        const auto made = init != MH_OK && init != MH_ERROR_ALREADY_INITIALIZED ? init
+                          : originalSay ? MH_OK
+                                        : MH_CreateHook(at, reinterpret_cast<void*>(sayLine), reinterpret_cast<void**>(&originalSay));
+        sayHooked = made == MH_OK && MH_EnableHook(at) == MH_OK;
+        game_fp::note(sayHooked ? "cat: her lines can stand for his" : "cat: his lines are only kept back");
+    }
     const auto hook = [](uintptr_t rva, void* detour, void** original) {
         const auto s = MH_Initialize();
         if (s != MH_OK && s != MH_ERROR_ALREADY_INITIALIZED)
@@ -1939,6 +2072,10 @@ void game_extras::uninstall() {
         MH_DisableHook(reinterpret_cast<void*>(base + blowRva));
     goneHooked = false;
     boastHooked = eventHooked = false;
+    if (sayHooked) {
+        MH_DisableHook(reinterpret_cast<void*>(base + sayRva));
+        sayHooked = false;
+    }
     if (speakHooked) {
         MH_DisableHook(reinterpret_cast<void*>(base + speakRva));
         speakHooked = false;

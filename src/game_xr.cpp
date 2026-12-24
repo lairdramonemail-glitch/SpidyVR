@@ -981,6 +981,15 @@ DWORD WINAPI run(void*) {
                 }
             }
         };
+        // Miles's own wheel: webs, Pete and the electric web (powers::milesWheel).
+        const auto milesPlaces = [&](GadgetWheelView& view, powers::Power power) {
+            view.bare = false;
+            view.equipped = power == powers::Power::chain ? powers::milesChain : 0;
+            for (int p = 0; p < gadgetPlaces; ++p) {
+                view.places[p] = powers::milesWheel(p);
+                view.ammo[p] = view.most[p] = 0;
+            }
+        };
         const auto wheelPlaces = [&](GadgetWheelView& view) {
             view.places[0] = Gadget::webShooter;
             view.equipped = 0;
@@ -1006,7 +1015,6 @@ DWORD WINAPI run(void*) {
         PocketDraw pocketDraw;
         web_shooters::Wrists webWrists; // Peter's
         bool dryWas[2]{};
-        bool suitWebsShown{};
         PhoneMusic phoneMusic;
         // PC MEDIA's: what the PC plays (phone_pc_media.hpp), from the first
         // draw with it on.
@@ -1018,6 +1026,10 @@ DWORD WINAPI run(void*) {
         // 23, when the menu went onto the phone.
         constexpr float menuTapSeconds = .1f;
         float menuTap{};
+        // The black suit marks who stands close (the player, December 24): the
+        // game's own highlight, its left stick's click, pressed for him as they
+        // come near and again while they stay.
+        float markTap{}, markWait{};
         // The phone's CAMERA: the game's D-pad up, which takes its camera out
         // (and puts it away again), sent this long.
         constexpr float cameraTapSeconds = .2f;
@@ -1285,16 +1297,6 @@ DWORD WINAPI run(void*) {
         game_allies::Bout boutSeen;
         // Miles and the symbiote (powers.hpp).
         powers::FourButtons fourButtons;
-        // The black suit's webs are its tendrils (tendril_rig::web): how far each
-        // hand's is out, where it holds, and the one Y throws at somebody.
-        struct SuitWeb {
-            float go{};
-            Vec3 path[2 + native_webs::maxRopeBends]{};
-            unsigned count{};
-            float slack{};
-        } suitWebs[2];
-        float suitLash{}, suitSeconds{};
-        Vec3 suitLashAt{};
         // Sounds of the player's own, and the lock's tones, made here.
         const std::vector<uint8_t> grabSounds[2]{game_allies::ownSound("grab_1.wav"), game_allies::ownSound("grab_2.wav")};
         const auto lockOnTone = guns::wave(guns::Sound::lockOn, 44100), lockOffTone = guns::wave(guns::Sound::lockOff, 44100);
@@ -1308,7 +1310,6 @@ DWORD WINAPI run(void*) {
                    takeoverIn = game_allies::ownSound("takeover_in.wav"), takeoverOut = game_allies::ownSound("takeover_out.wav");
         unsigned grabbed{};
         bool thingInHand[2]{}, rideMarked{};
-        powers::TapX milesTap;
         uint64_t finishersBefore{};
         uint32_t covers{}, castsSeen{};
         bool cloakWas{};
@@ -2650,7 +2651,7 @@ DWORD WINAPI run(void*) {
                                 game_shooter::GadgetCommand webShots;
                                 wheelShooter(&webShots);
                             }
-                            message(3, 0, form == powers::Form::miles      ? "Miles: X picks webs, lightning web or lightning blast"
+                            message(3, 0, form == powers::Form::miles      ? "Miles: the wheel has webs, Pete and the electric web"
                                           : form == powers::Form::symbiote ? "Symbiote: strong hands, finishers always ready"
                                                                            : "Spider-Man: gadgets on the wheel");
                         }
@@ -4854,49 +4855,6 @@ DWORD WINAPI run(void*) {
                             }
                             countersBefore = counters;
                         }
-                        // The black suit's own webs: for the swing, the pull, and as he
-                        // goes to somebody (Y). The web shots stay what they are.
-                        {
-                            const float dt = std::isfinite(frame.seconds) ? std::clamp(frame.seconds, 0.f, .1f) : 0.f;
-                            suitSeconds = std::fmod(suitSeconds + dt, 1000.f);
-                            const bool flying = fighting && strikes.phase == static_cast<uint32_t>(WebStrike::Phase::Flying);
-                            suitLash = std::max(0.f, suitLash - dt);
-                            if (flying || pullAsk > 0) {
-                                suitLash = std::max(suitLash, .12f);
-                                if (finite(strikes.cuePoint) && strikes.cueTarget)
-                                    suitLashAt = strikes.cuePoint;
-                                else if (flying && finite(strikes.destination))
-                                    suitLashAt = strikes.destination;
-                            }
-                            for (unsigned i = 0; i < 2; ++i) {
-                                auto& w = suitWebs[i];
-                                const auto& web = swingState.webs[i];
-                                const Vec3 wrist = webShooter(motion.grips[i], i).position;
-                                const bool lash = suitLash > 0 && !web.attached && finite(suitLashAt) && length(suitLashAt - wrist) < 60;
-                                if (web.attached && finite(web.anchor)) {
-                                    const auto& edges = swingBends.hands[i];
-                                    const bool bent = !grabPhases[i] && edges.count && finite(edges.end);
-                                    w.count = 0;
-                                    w.path[w.count++] = wrist;
-                                    for (uint32_t k = 0; bent && k < std::min<uint32_t>(edges.count, native_webs::maxRopeBends); ++k)
-                                        w.path[w.count++] = edges.points[k];
-                                    w.path[w.count++] = flightVisual[i].flying() ? flightVisual[i].tip() : bent ? edges.end : web.anchor;
-                                    w.slack = web.tension > 0 || bent ? 0.f
-                                                                     : std::clamp((web.length - length(web.anchor - wrist)) * .5f, 0.f, 1.5f);
-                                    w.go = std::min(1.f, flightVisual[i].flying() ? 1.f : w.go + dt / .1f);
-                                } else if (lash) {
-                                    w.path[0] = wrist;
-                                    w.path[1] = suitLashAt;
-                                    w.count = 2;
-                                    w.slack = 0;
-                                    w.go = std::min(1.f, w.go + dt / .09f);
-                                } else {
-                                    w.go = std::max(0.f, w.go - dt / .16f); // back into the hand
-                                    w.path[0] = wrist;
-                                    w.slack = 0;
-                                }
-                            }
-                        }
                         // A dodge on a web the game took and that answered a warning
                         // (game_dodge): the whoosh across the body as a dodge's, from
                         // the side the web carries the player away from, and a breath
@@ -6050,39 +6008,13 @@ DWORD WINAPI run(void*) {
                                 xNamed = (named & game_pad::NamedPress::controlX) != 0;
                             if (offered)
                                 buttons.buttons &= ~static_cast<uint32_t>(buttonX);
+                            const bool miles = form == powers::Form::miles;
+                            if (miles)
+                                places = static_cast<uint8_t>(1u | 1u << powers::milesPete | 1u << powers::milesChain);
                             const auto chosen =
                                 gadgetWheel.update(frame.seconds, x, offered && steering && !calibrationInput && !peter,
                                                    frame.hands[hand].grip.position, frame.head.position, places);
                             const bool called = callTaken;
-                            // Miles has no wheel: X has his other ability, twice the lock.
-                            if (form == powers::Form::miles) {
-                                gadgetWheel.noSecond();
-                                const auto does = milesTap.update(frame.seconds, x, offered && steering && !calibrationInput && !called && !xNamed &&
-                                                                                        !fourButtons.taken());
-                                if (does.other) {
-                                    powerIs = powers::other(powerIs);
-                                    // With the game's own sound of a gadget chosen: it has one
-                                    // equipped, which no trigger fires (the player, December 23:
-                                    // "Miles switch use gadgets sounds").
-                                    if (powerIs == powers::Power::webs) {
-                                        game_shooter::GadgetCommand webShots;
-                                        wheelShooter(&webShots);
-                                    } else if (owned > 1) {
-                                        const auto like = powerIs == powers::Power::chain ? Gadget::electricWeb : Gadget::concussionBlast;
-                                        uint32_t which = powerIs == powers::Power::chain ? 0u : 1u;
-                                        for (uint32_t g = 0; g < owned; ++g)
-                                            if (listed.gadgets[g].kind == static_cast<uint8_t>(like))
-                                                which = g;
-                                        game_shooter::GadgetCommand command;
-                                        command.equip = listed.gadgets[which].weapon;
-                                        wheelShooter(&command);
-                                    }
-                                    runtime.haptic(hand, .5f, .05f);
-                                    char line[64];
-                                    sprintf_s(line, "Power: %s", powerIs == powers::Power::webs ? "WEBS" : gadgetName(powers::pictured(powerIs)));
-                                    message(3, 0, line);
-                                }
-                            }
                             if (callOver)
                                 callTaken = callOver = false;
                             if (chosen.opened) {
@@ -6093,7 +6025,32 @@ DWORD WINAPI run(void*) {
                                 runtime.haptic(hand, .12f);
                                 feel(body_haptics::Kind::gadget, static_cast<int>(hand), .15f);
                             }
-                            if (chosen.chosen >= 0) {
+                            if (chosen.chosen >= 0 && miles) {
+                                runtime.haptic(hand, .5f);
+                                feel(body_haptics::Kind::gadget, static_cast<int>(hand), .5f);
+                                if (chosen.chosen == powers::milesPete) {
+                                    message(3, 0, game_allies::callPete() ? "Pete: on his way" : "Pete: see you");
+                                } else {
+                                    powerIs = chosen.chosen == powers::milesChain ? powers::Power::chain : powers::Power::webs;
+                                    // With the game's own sound of a gadget chosen: it has one
+                                    // equipped, which no trigger fires.
+                                    game_shooter::GadgetCommand command;
+                                    for (uint32_t g = 0; powerIs == powers::Power::chain && g < owned; ++g)
+                                        if (listed.gadgets[g].kind == static_cast<uint8_t>(Gadget::electricWeb))
+                                            command.equip = listed.gadgets[g].weapon;
+                                    gadgetFire = false;
+                                    wheelShooter(&command);
+                                    const float left = game_allies::powersSeen().chainLeft;
+                                    char line[64];
+                                    if (powerIs == powers::Power::webs)
+                                        sprintf_s(line, "Webs");
+                                    else if (left > 0)
+                                        sprintf_s(line, "Electric web: ready in %.0f s", std::ceil(left));
+                                    else
+                                        sprintf_s(line, "Electric web");
+                                    message(3, 0, line);
+                                }
+                            } else if (chosen.chosen >= 0) {
                                 runtime.haptic(hand, .5f);
                                 feel(body_haptics::Kind::gadget, static_cast<int>(hand), .5f);
                                 game_shooter::GadgetCommand command;
@@ -6180,6 +6137,19 @@ DWORD WINAPI run(void*) {
                         if (cameraTap > 0) {
                             pad.buttons |= game_pad::dpadUp;
                             cameraTap -= std::isfinite(frame.seconds) ? std::clamp(frame.seconds, 0.f, .1f) : .1f;
+                        }
+                        {
+                            const float dt = std::isfinite(frame.seconds) ? std::clamp(frame.seconds, 0.f, .1f) : 0.f;
+                            const bool marks = mapping == game_pad::Mapping::gameplay && !flatScreen && !rider.in() &&
+                                               game_extras::form() == powers::Form::symbiote && game_allies::enemiesClose();
+                            markWait = marks ? std::max(0.f, markWait - dt) : 0.f;
+                            if (marks && markWait <= 0) {
+                                markWait = 7;
+                                markTap = .12f;
+                            }
+                            if (markTap > 0 && marks)
+                                pad.buttons |= game_pad::leftThumb;
+                            markTap = std::max(0.f, markTap - dt);
                         }
                         screenControls.apply(frame.seconds,
                                              flatScreen && motion.active && mapping == game_pad::Mapping::menus,
@@ -7051,67 +7021,11 @@ DWORD WINAPI run(void*) {
                             native_body::showHero();
                         }
                         native_body::submit(pose);
-                        // The black suit's tendrils, the mod's own (tendril_rig.hpp):
-                        // all twelve of them round him as the suit comes and goes,
-                        // and none otherwise (the player, December 23).
-                        const auto& coming = suitTakeover.view();
-                        const bool show = !flatScreen && validTrackedPose(motion.headPose);
-                        // And one of them for as long as he wears it: his webs.
-                        const bool black = game_extras::form() == powers::Form::symbiote && !rider.in();
-                        game_allies::tendrils(show && coming.on ? tendril_rig::most : show && black ? 1 : 0);
-                        if (show && black && !coming.on) {
-                            tendril_rig::Sets sets;
-                            for (auto& set : sets)
-                                for (auto& line : set) {
-                                    line.thick = .001f;
-                                    for (unsigned k = 0; k < tendril_rig::points; ++k)
-                                        line.at[k] = motion.headPose.position + Vec3{0, -.5f - .002f * k, 0} - motion.anchor;
-                                }
-                            bool any{}, out[2]{};
-                            for (unsigned i = 0; i < 2; ++i)
-                                if (const auto& w = suitWebs[i]; w.go > .01f && w.count >= 2) {
-                                    tendril_rig::web(sets[0], i, w.path, w.count, w.slack, w.go, suitSeconds, motion.anchor);
-                                    any = out[i] = true;
-                                }
-                            tendril_rig::onlyWebs(sets[0], out[0], out[1]);
-                            native_body::tendrilLines(sets);
-                            // Only once they are really there.
-                            // Once a web is a tendril it stays one to its end, a late
-                            // moment or not: never the white one in between.
-                            suitWebsShown = any && (suitWebsShown || native_body::tendrilsLaid());
-                            native_body::tendrilsShown(suitWebsShown);
-                            if (suitWebsShown)
-                                native_webs::hideHands();
-                        } else {
-                            suitWebsShown = false;
-                            native_body::tendrilsShown(show && coming.on);
-                        }
-                        if (show && coming.on) {
-                            const Vec3 look = motion.headPose.orientation.rotate({0, 0, -1});
-                            const Vec3 level = length(Vec3{look.x, 0, look.z}) > .2f ? normalized(Vec3{look.x, 0, look.z})
-                                                                                     : Vec3{0, 0, -1};
-                            const Vec3 right = cross(level, {0, 1, 0});
-                            tendril_rig::Sets sets;
-                            // Those not in use wait in his back, of no size.
-                            for (auto& set : sets)
-                                for (auto& line : set) {
-                                    line.thick = .001f;
-                                    for (unsigned k = 0; k < tendril_rig::points; ++k)
-                                        line.at[k] = motion.headPose.position + Vec3{0, -.45f - .002f * k, 0} - level * .15f - motion.anchor;
-                                }
-                            {
-                                takeover::Body his;
-                                his.head = motion.headPose;
-                                his.forward = level;
-                                his.right = right;
-                                for (unsigned hand = 0; hand < 2; ++hand) {
-                                    his.tracked[hand] = motion.swing.hands[hand].tracked;
-                                    his.grip[hand] = motion.grips[hand];
-                                }
-                                takeover::lay(sets, coming, his, motion.anchor);
-                            }
-                            native_body::tendrilLines(sets);
-                        }
+                        // No tendrils (the player, December 24: "let's get rid of the
+                        // tendrils it's too janky"): the black suit's webs are the
+                        // game's own, as anybody's.
+                        game_allies::tendrils(0);
+                        native_body::tendrilsShown(false);
                     }
                     // Keep publishing tracking while the engine renders earlier
                     // commands. The presentation loop no longer waits for this pose.
@@ -7225,7 +7139,6 @@ DWORD WINAPI run(void*) {
                     saved.vignette = std::max(saved.vignette, saved.takeover.on && !saved.takeover.leaving
                                                                   ? .7f * saved.takeover.grown * (1 - saved.takeover.sunk) : 0.f);
                     saved.black = formWas == powers::Form::symbiote;
-                    saved.suitWebs = suitWebsShown;
                     saved.power = static_cast<uint32_t>(powerIs);
                     if (gadgetWheel.open()) {
                         // The gadget wheel, from tracking space into this frame's
@@ -7239,7 +7152,9 @@ DWORD WINAPI run(void*) {
                         view.lit = gadgetWheel.lit();
                         view.frame = {compose(toWorld, Pose{f.centre, {}}).position, toWorld.orientation.rotate(f.right),
                                       toWorld.orientation.rotate(f.up), toWorld.orientation.rotate(f.out)};
-                        if (game_extras::ironWheel())
+                        if (formWas == powers::Form::miles)
+                            milesPlaces(view, powerIs);
+                        else if (game_extras::ironWheel())
                             ironPlaces(view);
                         else
                             wheelPlaces(view);
@@ -7533,7 +7448,7 @@ DWORD WINAPI run(void*) {
                         Vec3 shooters[2]{}, ropeStarts[2]{};
                         uint32_t shooterHands{}, ropeHands{};
                         float webGap = -1;
-                        for (unsigned hand = 0; !bare && !saved->suitWebs && hand < 2; ++hand) {
+                        for (unsigned hand = 0; !bare && hand < 2; ++hand) {
                             const auto& web = saved->webs[hand];
                             const auto& timing = saved->webTimes[hand];
                             // The game's rope is part of the scene image already: the
@@ -7665,100 +7580,6 @@ DWORD WINAPI run(void*) {
                                 if (s.kind == 1) {
                                     bolt(s.from, s.to, moment + k * 7, .008f, 1);
                                     bolt(s.from, s.to, moment + k * 7 + 3, .004f, .8f);
-                                } else if (!native_body::tendrilsSeen()) {
-                                    // Thick, black, and bent up on its way.
-                                    WebLook look;
-                                    look.radius = .028f;
-                                    look.minPixels = 3;
-                                    look.core = {.01f, .01f, .014f};
-                                    look.edge = {.06f, .06f, .09f};
-                                    Vec3 last = s.from;
-                                    for (int p = 1; p <= 10; ++p) {
-                                        const float u = p * .1f;
-                                        const Vec3 next = s.from + (s.to - s.from) * u +
-                                                          Vec3{0, std::sin(3.14159f * u) * .12f * length(s.to - s.from), 0};
-                                        WebLine piece;
-                                        piece.start = last;
-                                        piece.end = next;
-                                        piece.extended = 1;
-                                        piece.splat = false;
-                                        appendWeb(vertices, piece, viewer, pixelAngle, look);
-                                        last = next;
-                                    }
-                                }
-                            }
-                            if (saved->takeover.on && !native_body::tendrilsSeen() && validTrackedPose(rendered.headPose)) {
-                                takeover::Body his;
-                                his.head = rendered.headPose;
-                                his.head.position = viewer;
-                                const Vec3 ahead = rendered.headPose.orientation.rotate({0, 0, -1});
-                                his.forward = length(Vec3{ahead.x, 0, ahead.z}) > .2f ? normalized(Vec3{ahead.x, 0, ahead.z})
-                                                                                       : Vec3{0, 0, -1};
-                                his.right = cross(his.forward, {0, 1, 0});
-                                for (unsigned hand = 0; hand < 2; ++hand) {
-                                    his.tracked[hand] = rendered.swing.hands[hand].tracked;
-                                    his.grip[hand] = rendered.grips[hand];
-                                    his.grip[hand].position += travel;
-                                }
-                                takeover::append(vertices, saved->takeover, his, viewer);
-                            }
-                            // The tendrils that are his hands (powers.hpp): from his back to
-                            // where they take hold, open or closed as his hand is; and two
-                            // more over his shoulders.
-                            static float shownOut{};
-                            static int64_t shownAt{};
-                            const bool tendrilsOn = saved->black && saved->power == static_cast<uint32_t>(powers::Power::tendrils);
-                            shownOut = std::clamp(shownOut + (tendrilsOn ? 4.f : -4.f) *
-                                                                 std::clamp(static_cast<float>(shown - shownAt) * 1e-9f, 0.f, .05f), 0.f, 1.f);
-                            shownAt = shown;
-                            if (shownOut > 0 && !native_body::tendrilsSeen() && validTrackedPose(rendered.headPose)) {
-                                const Vec3 look = rendered.headPose.orientation.rotate({0, 0, -1});
-                                const Vec3 level = length(Vec3{look.x, 0, look.z}) > .2f
-                                                       ? normalized(Vec3{look.x, 0, look.z}) : Vec3{0, 0, -1};
-                                const Vec3 right = cross(level, {0, 1, 0});
-                                const float seconds = static_cast<float>(shown % 1'000'000'000'000) * 1e-9f;
-                                const auto tendril = [&](Vec3 root, Vec3 tip, Vec3 side, float thick, float own) {
-                                    Vec3 last = root;
-                                    constexpr int pieces = 16;
-                                    for (int p = 1; p <= pieces; ++p) {
-                                        const float u = static_cast<float>(p) / pieces;
-                                        const Vec3 next = powers::tendrilAt(root, tip, side, u, seconds, own);
-                                        WebLook look_;
-                                        look_.radius = thick * (1 - .5f * u);
-                                        look_.minPixels = 3;
-                                        look_.core = {.01f, .01f, .014f};
-                                        look_.edge = {.07f, .07f, .1f};
-                                        WebLine piece;
-                                        piece.start = last;
-                                        piece.end = next;
-                                        piece.extended = 1;
-                                        piece.splat = false;
-                                        appendWeb(vertices, piece, viewer, pixelAngle, look_);
-                                        last = next;
-                                    }
-                                };
-                                for (unsigned hand = 0; hand < 2; ++hand) {
-                                    const Vec3 side = right * (hand ? 1.f : -1.f);
-                                    const Vec3 root = viewer + Vec3{0, -.38f, 0} - level * .2f + side * .1f;
-                                    // The idle one, higher up.
-                                    tendril(root + Vec3{0, .1f, 0},
-                                            root + (side * .55f + Vec3{0, .75f, 0} + level * .15f) * shownOut, side, .022f, hand * 3.f + 1);
-                                    if (!rendered.swing.hands[hand].tracked)
-                                        continue;
-                                    const Vec3 at = rendered.grips[hand].position + travel;
-                                    Vec3 more = powers::tendrilBeyond(at - viewer, shownOut);
-                                    if (length(more) > seen.tendril[hand] + .3f && length(more) > .01f)
-                                        more = normalized(more) * (seen.tendril[hand] + .1f); // a wall stops it
-                                    const Vec3 tip = root + (at + more - root) * shownOut;
-                                    tendril(root, tip, side, .042f, hand * 2.f);
-                                    // Its claw: three ends, together when it holds.
-                                    const Quat turn = rendered.grips[hand].orientation;
-                                    const float open = 1 - std::clamp(rendered.swing.hands[hand].grip, 0.f, 1.f);
-                                    for (int k = 0; k < 3; ++k) {
-                                        const float a = k * 2.0944f + .5f;
-                                        const Vec3 off = turn.rotate({std::cos(a) * (.03f + .09f * open), std::sin(a) * (.03f + .09f * open), -.17f});
-                                        tendril(tip, tip + off * shownOut, off * .3f, .02f, a);
-                                    }
                                 }
                             }
                             // The hands say which is on, and what is left of it.

@@ -40,6 +40,7 @@ enum class Gadget : uint8_t {
     // The Iron Spider's arms, out or in.
     armsOut,
     armsIn,
+    pete, // Miles's: the other Spider-Man at his side
 };
 // The picture one of those is drawn with.
 constexpr Gadget pictureOf(Gadget g) {
@@ -58,6 +59,7 @@ constexpr Gadget pictureOf(Gadget g) {
         return Gadget::webBomb;
     case Gadget::armsOut:
     case Gadget::armsIn:
+    case Gadget::pete:
         return Gadget::spiderDrone;
     default:
         return g;

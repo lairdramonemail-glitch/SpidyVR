@@ -67,7 +67,15 @@ constexpr Check archiveCheck{0x16d7990,
 constexpr const char* doublePath = "characters/npc/npc_spiderman_proxy/npc_spiderman_proxy.actor";
 constexpr const char* traversalPath = "characters/hero/hma_master/spiderman_traversal.animset";
 constexpr const char* modelPaths[allies::count] = {"characters/hero/hero_spiderman_raimi/hero_spiderman_raimi.model",
-                                                   "characters/hero/hero_spiderman_tasm/hero_spiderman_tasm.model"};
+                                                   "characters/hero/hero_spiderman_tasm/hero_spiderman_tasm.model",
+                                                   "characters/hero/hero_spiderman/hero_spiderman_body.model"};
+// Pete is the game's own Spider-Man, in his Advanced Suit or the black one: he
+// changes by himself when the fancy takes him, fight or no fight (the player,
+// December 24: "No not when a fight starts it's random"). The black suit is
+// his clothes alone: an ally takes nobody over.
+constexpr unsigned pete = 2;
+constexpr const char* peteBlackPath = "characters/hero/hero_blackhedge/hero_blackhedge.model";
+std::atomic<bool> peteBlack{};
 // The second one's better suit, when the player has that mod (Enhanced TASM 2
 // Suit 3.0): it dresses the Future Foundation suit's model, by its materials.
 // One of those is 756 bytes in the game and 1124 in the mod.
@@ -75,7 +83,7 @@ constexpr const char* enhancedPath =
     "characters/hero/hero_spiderman_futurefoundation/hero_spiderman_futurefoundation.model";
 constexpr uint64_t enhancedMaterial = 0x9CD0DA1818F60691ull;
 constexpr uint32_t enhancedBytes = 1124;
-constexpr const char* names[allies::count] = {"Raimi suit", "Amazing suit"};
+constexpr const char* names[allies::count] = {"Raimi suit", "Amazing suit", "Pete"};
 // The game's names for his moves, the first that he has.
 constexpr const char* moves[static_cast<size_t>(Clip::count)][3] = {
     {"Idle", "Performance_Idle", "LedgePerch_Idle"},
@@ -134,7 +142,7 @@ const char* moveOf(unsigned who, size_t clip, unsigned nth) {
                 return nth ? moves[clip][nth - 1] : o.move;
         return moves[clip][nth];
     };
-    return who == 0 ? look(tobeys) : look(andrews);
+    return who == 0 ? look(tobeys) : who == 1 ? look(andrews) : moves[clip][nth];
 }
 constexpr uint64_t assetId(const char* path) {
     constexpr uint64_t poly = 0xC96C5795D7870F42ull;
@@ -195,6 +203,7 @@ struct Double {
     bool set{};               // his moves on the web are his
     unsigned dressed{};       // times he was put into his suit
     bool face{};              // his mask is off, at home
+    uint64_t his{};           // the suit he is being put into
     uint64_t lookMs{}, bornMs{}, toldMs{};
 };
 Double doubles[allies::count];
@@ -271,7 +280,8 @@ void trialPath(char (&path)[MAX_PATH + 40]) {
     std::snprintf(path, sizeof(path), "%s\\Spidy\\blast_trial.txt", n && n < MAX_PATH ? folder : ".");
 }
 uint32_t wanted{};
-bool leaving{}, tried[allies::count][static_cast<size_t>(Clip::count)]{};
+std::atomic<uint32_t> peteAsks{}, peteOut{}; // from the wheel of Miles
+bool tried[allies::count][static_cast<size_t>(Clip::count)]{};
 int chosen[allies::count][static_cast<size_t>(Clip::count)]{};
 uint64_t askedMs{}, talkMs{};
 uint32_t callsTold{};
@@ -279,6 +289,7 @@ uint64_t backMs{};
 std::atomic<float> wayX{}, wayZ{}, ledgeNow{99.f}, paceNow{1.f};
 std::atomic<uint64_t> ledgeMs{};
 bool awayTold{}, fightersNear{};
+std::atomic<uint32_t> closeNow{};
 std::atomic<bool> sceneOn{};
 std::atomic<uint64_t> sceneMs{};
 uint32_t blowsHeard{}, fightsHeard{}, finishersHeard{}, stepSeen{};
@@ -372,15 +383,18 @@ int enhancedSuit() {
 // takes the masked suit's place, so its copy here has a name of its own; and
 // the "Suit - A" mod.
 constexpr const char* barePaths[allies::count] = {"characters/hero/hero_tobey_face/hero_tobey_face.model",
-                                                  "characters/hero/hero_andrew_g_static/hero_andrew_g_static.model"};
+                                                  "characters/hero/hero_andrew_g_static/hero_andrew_g_static.model",
+                                                  nullptr}; // (Pete keeps his mask on)
 bool bareSuit(unsigned i) {
     static std::atomic<int> known[allies::count]{};
+    if (!barePaths[i])
+        return false;
     if (!known[i].load())
         known[i] = archivedAs(assetId(barePaths[i]), 0, i ? "Andrew without the mask" : "Tobey without the mask");
     return known[i].load() > 0;
 }
 const char* modelPath(unsigned i, bool face = false) {
-    return face && bareSuit(i) ? barePaths[i] : i == 1 && enhancedSuit() > 0 ? enhancedPath : modelPaths[i];
+    return i == pete && peteBlack.load() ? peteBlackPath : face && bareSuit(i) ? barePaths[i] : i == 1 && enhancedSuit() > 0 ? enhancedPath : modelPaths[i];
 }
 // Norman's entries say where Peter's things are, or their own again. In
 // memory alone. False: the table is not as it should be.
@@ -432,13 +446,14 @@ struct Clip_ {
     std::vector<unsigned char> wave;
     uint64_t ms{};
 };
-std::vector<Clip_> takes[allies::count][takeKinds], together;
+constexpr unsigned voiced = 2; // Tobey and Andrew; Pete says nothing
+std::vector<Clip_> takes[voiced][takeKinds], together;
 // The black suit's (game_allies::dark), in voices/symbiote.
 enum DarkTake : unsigned { darkFight, darkOver, darkGoes, darkKinds };
 constexpr const char* darkNames[] = {"fight", "over", "take"};
 std::vector<Clip_> darks[darkKinds];
 std::atomic<uint32_t> darkBlows{}, darkFinishers{}, darkTakes{}, mineNow{}, coversNow{};
-bool ownVoice[allies::count]{};
+bool ownVoice[voiced]{};
 uint64_t clipEndMs{}, blowMs{}, chatMs{};
 bool readClip(const std::string& path, std::vector<Clip_>& to) {
     const HANDLE file = CreateFileA(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
@@ -469,8 +484,8 @@ unsigned readFolder(const std::string& from, const std::string& keep, unsigned w
         CreateDirectoryA(keep.c_str(), nullptr);
     do {
         const std::string name = found.cFileName;
-        auto* to = who < allies::count ? nullptr : &together;
-        for (unsigned k = 0; who < allies::count && k < takeKinds; ++k)
+        auto* to = who < voiced ? nullptr : &together;
+        for (unsigned k = 0; who < voiced && k < takeKinds; ++k)
             if (name.rfind(std::string(takeNames[k]) + "_", 0) == 0)
                 to = &takes[who][k];
         if (who == 3) {
@@ -531,7 +546,7 @@ void readVoices() {
             count[who] = readFolder(own + folders[who], kept.empty() ? "" : kept + folders[who], who);
         if (!count[who] && !kept.empty())
             count[who] = readFolder(kept + folders[who], "", who);
-        if (who < allies::count)
+        if (who < voiced)
             ownVoice[who] = count[who] != 0;
     }
     std::snprintf(clipsFound, sizeof(clipsFound), "allies: the player's own clips: Tobey %u, Andrew %u, together %u, the black suit %u", count[0],
@@ -567,14 +582,16 @@ bool playOne(const std::vector<Clip_>& of, Turn& turn) {
     return true;
 }
 bool sayOwn(unsigned who, Take what) {
-    static Turn turns[allies::count][takeKinds];
+    static Turn turns[voiced][takeKinds];
     // No line of his own for a good blow: one of the fight's.
     if (what == takePraise && takes[who][what].empty())
         what = takeFight;
     return playOne(takes[who][what], turns[who][what]);
 }
 void say(unsigned who, unsigned line) {
-    if (who < allies::count && ownVoice[who]) {
+    if (who >= voiced)
+        return;
+    if (ownVoice[who]) {
         sayOwn(who, line <= join2 ? takeJoin : line <= fight5 ? takeFight : line == praise ? takePraise
                                            : line == over     ? takeOver
                                                               : takeBye);
@@ -743,7 +760,7 @@ void remove(Double& d) {
 // What one press asks for.
 void press() {
     const auto was = wanted;
-    wanted = allies::pressed(wanted, leaving, mineNow.load());
+    wanted = allies::pressed(wanted, mineNow.load() & 3u);
     for (unsigned i = 0; i < allies::count; ++i)
         if (((was ^ wanted) >> i) & 1u) {
             const bool comes = (wanted >> i) & 1u;
@@ -762,6 +779,10 @@ void notTwice() {
     wanted &= ~both;
     game_fp::note(both & 1u ? "allies: he wears Tobey's suit himself, that one goes" : "allies: he wears Andrew's suit himself, that one goes");
 }
+// Which of the two with a voice of their own speaks, of those who are out.
+unsigned speaker(unsigned dice) {
+    return (wanted & 3u) == 3 ? dice & 1u : (wanted & 2u) ? 1u : (wanted & 1u) ? 0u : voiced;
+}
 void talk(const allies::Exchange& e, uint64_t now) {
     if (e.blows != blowsHeard && blowNotes < 60) {
         ++blowNotes;
@@ -774,9 +795,9 @@ void talk(const allies::Exchange& e, uint64_t now) {
     // Nothing going on: the two of them talk, or the one has something to say.
     if (wanted && now - blowMs > 20000 && now > talkMs && now - talkMs > 20000 && now > chatMs) {
         const unsigned dice = static_cast<unsigned>(now * 2654435761u >> 16);
-        const bool both = wanted == 3 && dice % 4 != 0 && playOne(together, togetherTurn);
-        if (!both)
-            sayOwn(wanted == 3 ? dice >> 4 & 1 : wanted - 1, takeIdle);
+        const bool both = (wanted & 3u) == 3 && dice % 4 != 0 && playOne(together, togetherTurn);
+        if (!both && (wanted & 3u))
+            sayOwn(speaker(dice >> 4), takeIdle);
         chatMs = now + 30000 + dice % 30000;
     }
     const bool struck = e.blows != blowsHeard, ended = e.fightsOver != fightsHeard,
@@ -793,7 +814,7 @@ void talk(const allies::Exchange& e, uint64_t now) {
     if (!wanted || !(struck || ended || finisher) || now < talkMs || now - talkMs < (finisher ? 300u : ended ? 2500u : 8000u))
         return;
     const unsigned dice = static_cast<unsigned>(now * 2654435761u >> 16);
-    const unsigned who = wanted == 3 ? dice & 1 : wanted - 1;
+    const unsigned who = speaker(dice);
     // After the last of them, the fight is over: that line, not another.
     const bool done = ended && !finisher;
     finishedMs = 0;
@@ -1748,7 +1769,7 @@ void stepGuests(const allies::Exchange& e, uint64_t now) {
     }
     // Those out with the player, or against him in training, are not in the
     // house besides.
-    const uint32_t busy = wanted | training | mineNow.load();
+    const uint32_t busy = (wanted & 3u) | training | mineNow.load(); // (Pete is not Miles)
     if (!party.on()) {
         if (!there)
             return;
@@ -1779,7 +1800,7 @@ void stepGuests(const allies::Exchange& e, uint64_t now) {
     const auto said = party.update(dt, feet, busy, training != 0);
     // Tobey and Andrew say their own: a welcome, something to each other, and
     // now and then what they say with nothing going on.
-    if (said.greets >= 0 && said.greets < static_cast<int>(allies::count))
+    if (said.greets >= 0 && said.greets < static_cast<int>(voiced))
         sayOwn(static_cast<unsigned>(said.greets), takeJoin);
     if (said.talks >= 0 && said.talks < 2 && said.to >= 0 && said.to < 2)
         playOne(together, togetherTurn);
@@ -1809,7 +1830,7 @@ void stepGuests(const allies::Exchange& e, uint64_t now) {
         if (!actor) {
             if (again) {
                 ask(guestPaths[i]);
-                if (i < allies::count) {
+                if (i < voiced) {
                     ask(modelPath(i));
                     ask(modelPath(i, true));
                 }
@@ -1817,7 +1838,7 @@ void stepGuests(const allies::Exchange& e, uint64_t now) {
                     ask(propPaths[p]);
             }
             const auto asset = assetOf(guestPaths[i]);
-            if (!asset || (i < allies::count && !modelReady(i)))
+            if (!asset || (i < voiced && !modelReady(i)))
                 continue;
             b = {};
             matrixOf(pose, 0, m);
@@ -1839,7 +1860,7 @@ void stepGuests(const allies::Exchange& e, uint64_t now) {
             b.proven = true;
             guestTrialSet(i, '2');
         }
-        if (i < allies::count && now - b.lookMs > 400) {
+        if (i < voiced && now - b.lookMs > 400) {
             b.lookMs = now;
             const bool face = modelReady(i, true);
             if (face != b.dressedFor)
@@ -2939,6 +2960,14 @@ bool step(bool inGame) {
             if (wanted)
                 game_fp::note(away ? "allies: gone for the scene" : "allies: back after the scene");
         }
+        static uint32_t petesSeen{};
+        if (const auto asks = peteAsks.load(); asks != petesSeen) {
+            petesSeen = asks;
+            wanted = (wanted & ~(1u << pete)) | (peteOut.load() << pete);
+            askedMs = 0;
+            game_fp::note(peteOut.load() ? "allies: Pete joins" : "allies: Pete leaves");
+        }
+        peteOut = (wanted >> pete) & 1u;
         // One against one: the two on his side stay out of it.
         e.wanted = away || training ? 0 : wanted;
         for (unsigned i = 0; i < rival::most; ++i)
@@ -2960,7 +2989,7 @@ bool step(bool inGame) {
         e.pace = paceNow.load();
         if (e.calls != callsTold) {
             callsTold = e.calls;
-            say(wanted == 3 ? static_cast<unsigned>(now & 1) : wanted ? wanted - 1 : 0, fight1 + static_cast<unsigned>(now / 16 % 5));
+            say((wanted & 3u) ? speaker(static_cast<unsigned>(now)) : voiced, fight1 + static_cast<unsigned>(now / 16 % 5));
             game_fp::note("allies: called to a takedown");
         }
         stepDark(e, now);
@@ -2988,6 +3017,7 @@ bool step(bool inGame) {
         healthNow = e.health;
         ledgeMs = now;
         fightersNear = e.fighters != 0;
+        closeNow = e.closeBy;
         talk(e, now);
         stepFoes(e, now);
         stepTraining(e, now);
@@ -3024,6 +3054,7 @@ bool step(bool inGame) {
         seenNow.blows = e.powerBlows;
         seenNow.casts = e.casts;
         seenNow.castKind = e.castKind;
+        seenNow.chainLeft = e.chainLeft;
         std::copy(e.tendril, e.tendril + 2, seenNow.tendril);
         seenNow.count = std::min<uint32_t>(e.strandCount, powers::mostStrands);
         std::copy(std::begin(e.strands), std::end(e.strands), std::begin(seenNow.strands));
@@ -3034,12 +3065,25 @@ bool step(bool inGame) {
             stepMs = now;
         }
         const float ahead = std::min(.05f, static_cast<float>(now - stepMs) * .001f);
+        // Pete's other suit, at times of its own.
+        static uint64_t changeMs{};
+        if (!((wanted >> pete) & 1u)) {
+            changeMs = 0;
+            peteBlack = (now * 2654435761u >> 16 & 1u) != 0; // either, as he comes
+        } else if (!changeMs)
+            changeMs = now + 20000 + (now * 2654435761u >> 16) % 40000;
+        else if (now > changeMs) {
+            changeMs = now + 20000 + (now * 2654435761u >> 16) % 40000;
+            peteBlack = !peteBlack.load();
+            game_fp::note(peteBlack.load() ? "allies: Pete changes into the black suit" : "allies: Pete changes back");
+        }
         const bool again = wanted && now - askedMs > 1500;
         if (again) {
             askedMs = now;
             ask(doublePath);
             for (unsigned i = 0; i < allies::count; ++i)
-                ask(modelPath(i)); // both at once: the second is there when he is called
+                ask(modelPath(i)); // all at once: each is there when he is called
+            ask(peteBlack.load() ? modelPaths[pete] : peteBlackPath); // his next one
             for (unsigned i = 0; home && i < allies::count; ++i)
                 ask(modelPath(i, true));
         }
@@ -3081,6 +3125,10 @@ bool step(bool inGame) {
                     d.dressed = 0;
                 d.face = face;
                 const auto his = assetId(modelPath(i, face));
+                if (d.his != his) {
+                    d.his = his;
+                    d.dressed = 0;
+                }
                 if (modelOf(actor) != his && d.dressed < 12 && modelReady(i, face)) {
                     at<bool(__fastcall*)(uintptr_t, uint64_t)>(swapModelRva)(actor, his);
                     ++d.dressed;
@@ -3405,6 +3453,15 @@ bool game_allies::enhancedAndrew() {
 }
 void game_allies::ironArms(uint32_t actor) {
     armsActor = actor;
+}
+unsigned game_allies::enemiesClose() {
+    return closeNow.load();
+}
+bool game_allies::callPete() {
+    const bool comes = !peteOut.load();
+    peteOut = comes ? 1u : 0u;
+    ++peteAsks;
+    return comes;
 }
 void game_allies::himself(uint32_t mask) {
     mineNow = mask;

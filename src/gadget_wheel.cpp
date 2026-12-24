@@ -36,7 +36,7 @@ const char* gadgetName(Gadget g) {
     case Gadget::shockBlast:
         return "LIGHTNING BLAST";
     case Gadget::shockWeb:
-        return "LIGHTNING WEB";
+        return "ELECTRIC WEB";
     case Gadget::camouflage:
         return "CAMOUFLAGE";
     case Gadget::tendrils:
@@ -47,6 +47,8 @@ const char* gadgetName(Gadget g) {
         return "ARMS OUT";
     case Gadget::armsIn:
         return "ARMS IN";
+    case Gadget::pete:
+        return "PETE";
     default:
         return "";
     }

@@ -21,28 +21,28 @@
 //
 // Engine independent (tests/core_tests.cpp).
 namespace spidy::allies {
-constexpr unsigned count = 2;
-// What a press of the gadget does, from who is there: the first joins, the
-// second joins, the first leaves, the second leaves.
+constexpr unsigned count = 3; // Tobey, Andrew, and Pete: the game's own Spider-Man
+// What a press of the gadget does, from who is there: Tobey joins, Andrew joins,
+// Pete joins ("Add spiderman the base game one as a Spidey ally", December 24);
+// then they leave, in that order.
 // mine: the one whose suit the player wears himself (a bit), who does not come
 // (the player, December 23: "When your Tobey cant spawn Tobey").
-constexpr std::uint32_t pressed(std::uint32_t here, bool& leaving, std::uint32_t mine = 0) {
+constexpr std::uint32_t pressed(std::uint32_t here, std::uint32_t mine = 0) {
+    constexpr std::uint32_t turns[]{1, 3, 7, 6, 4, 0};
     here &= ~mine;
-    if (mine & 3u) {
-        leaving = false;
-        return here ? 0 : 3u & ~mine;
-    }
-    if (here == 0) {
-        leaving = false;
-        return 1;
-    }
-    if (here == 3) {
-        leaving = true;
-        return 2;
-    }
-    if (here == 1 && !leaving)
-        return 3;
-    leaving = false;
+    // Where that one is on the way, and on to the first that is another.
+    unsigned at = 5;
+    for (unsigned i = 0; i < 6; ++i)
+        if ((turns[i] & ~mine) == here) {
+            at = i;
+            if (here)
+                break;
+        }
+    if (here && (turns[at] & ~mine) != here)
+        return 0;
+    for (unsigned n = 1; n <= 6; ++n)
+        if (const auto next = turns[(at + n) % 6] & ~mine; next != here)
+            return next;
     return 0;
 }
 enum class Clip : std::uint32_t {
@@ -189,6 +189,19 @@ struct Exchange {
     // The Iron Spider's arms (powers::ArmsFight): in, they are out; out, how many
     // times they went at somebody, and with which of their moves the last.
     std::uint32_t arms{}, armSwings{}, armMove{};
+    // Miles's electric web: out, how long till it is ready again, seconds.
+    float chainLeft{};
+    // Black Cat (black_cat.hpp): in, how many she threw, what, from where and how
+    // fast, and whom one of her finishers was at (the game's own blow may not come
+    // of it); out, the one in the air, how often it struck something, and those that
+    // went off; whether she is out of sight.
+    std::uint32_t catThrows{}, catItem{}, catFinishes{};
+    Vec3 catFrom{}, catGoes{};
+    std::uint64_t catVictim{};
+    std::uint32_t catFlies{}, catBounces{}, catBursts{}, catBurst{}, catHidden{}, catHits{};
+    Vec3 catAt{}, catBurstAt{};
+    // Out: how many enemies stand close by him, whether they know of him or not.
+    std::uint32_t closeBy{};
 };
 struct Enemy {
     std::uint64_t id{};
@@ -209,7 +222,7 @@ struct Blow {
 };
 class Ally {
   public:
-    explicit Ally(unsigned which = 0) : side_(which ? 1.f : -1.f), which_(which) {}
+    explicit Ally(unsigned which = 0) : side_(which == 0 ? -1.f : which == 1 ? 1.f : .3f), which_(which) {}
     bool here() const {
         return here_;
     }
@@ -467,7 +480,7 @@ class Ally {
     Vec3 slot(const Around& a, const WorldQueries& world) const {
         const Vec3 s{way_.z, 0, -way_.x}, base = *floor_;
         const Vec3 offsets[]{s * (side_ * 2.2f) - way_ * .7f, s * (side_ * 1.3f) - way_ * .9f,
-                             s * (side_ * .5f) - way_ * 1.8f, way_ * (which_ ? -2.8f : -1.6f)};
+                             s * (side_ * .5f) - way_ * 1.8f, way_ * (which_ == 0 ? -1.6f : which_ == 1 ? -2.8f : -4.f)};
         for (const Vec3 off : offsets) {
             const float far = length(off);
             if (const auto wall = solid(base + Vec3{0, 1.1f, 0}, off * (1 / far), world, far + .4f);

@@ -11,6 +11,7 @@
 #include "spidy/guns.hpp"
 #include "spidy/game_perch.hpp"
 #include "spidy/game_grab.hpp"
+#include "spidy/black_cat.hpp"
 #include "spidy/allies.hpp"
 #include "spidy/rival.hpp"
 #include "spidy/solid_hand.hpp"
@@ -2223,7 +2224,7 @@ namespace {
 SRWLOCK allyLock = SRWLOCK_INIT;
 allies::Exchange allyData;
 std::atomic<uint64_t> paceAt{};
-allies::Ally allyMinds[allies::count]{allies::Ally(0), allies::Ally(1)};
+allies::Ally allyMinds[allies::count]{allies::Ally(0), allies::Ally(1), allies::Ally(2)};
 bool allyFight{};
 float allyQuiet{}, allyLeft{};
 // Quiet with him (stealth.hpp).
@@ -2283,6 +2284,14 @@ void stepAllies(float dt, const WorldQueries& world) {
             const bool strong = (c.traits & game_targets::boss) || (game_targets::maxHealth(c, most) && most > 260);
             enemies.push_back({c.record, at, left, strong});
         }
+    }
+    // Who stands close, aware of him or not (the black suit marks them).
+    uint32_t closeBy{};
+    for (const auto& c : candidates) {
+        Vec3 at{};
+        if (game_targets::enemy(c) && game_targets::live(base, c) && game_targets::up(base, c) &&
+            game_targets::position(c, at) && length(at - heroBody.position) < 14)
+            ++closeBy;
     }
     // Who fights him near by, and where others could join in: eight ways
     // round, open to there, with ground under it.
@@ -2465,7 +2474,13 @@ void stepAllies(float dt, const WorldQueries& world) {
         }
         if (!mind.here())
             mind.join(around, world);
-        if (const auto b = mind.update(dt, around, world, allyMinds[1 - i].target())) {
+        if (const auto b = mind.update(dt, around, world, [&] {
+                // Not two at one: whom another has already.
+                for (unsigned k = 1; k < allies::count; ++k)
+                    if (const auto& other = allyMinds[(i + k) % allies::count]; other.here() && other.target())
+                        return other.target();
+                return std::uint64_t{};
+            }())) {
             StrikeBlow hit;
             hit.damage = b->heavy ? 16.f : 9.f;
             hit.knockback = b->heavy ? 5 : 2;
@@ -2529,6 +2544,7 @@ void stepAllies(float dt, const WorldQueries& world) {
     allyData.quietAt = quietAt;
     allyData.hushed = !loud;
     allyData.fighters = fighters;
+    allyData.closeBy = closeBy;
     allyData.ledge = ledge;
     allyData.hero = heroBody.position;
     allyData.places = places;
@@ -3434,6 +3450,143 @@ unsigned marksOf(powers::Mark (&marks)[32], const Candidate* (&who)[32]) {
     }
     return n;
 }
+// Black Cat's grenades (black_cat.hpp), and the end of a finisher of hers that the
+// game's own blow did not come of.
+void stepCat(float dt, bool she, const WorldQueries& world) {
+    using namespace black_cat;
+    static uint32_t thrown{}, finishes{}, bursts{}, bounces{}, hits{};
+    static Thrown fly[2];
+    static struct {
+        Vec3 at{};
+        float left{}, next{};
+        Item item{};
+    } out[4];
+    static struct {
+        uint64_t who{};
+        float in{};
+    } end;
+    AcquireSRWLockShared(&allyLock);
+    const auto throws = allyData.catThrows, ended = allyData.catFinishes;
+    const auto item = static_cast<Item>(allyData.catItem);
+    const Vec3 from = allyData.catFrom, goes = allyData.catGoes;
+    const auto victim = allyData.catVictim;
+    ReleaseSRWLockShared(&allyLock);
+    if (throws != thrown) {
+        thrown = throws;
+        auto& f = fly[0].on() ? fly[1] : fly[0];
+        if (she && finite(from) && item != Item::none) {
+            f.begin(item, from, goes);
+            note(item == Item::flash ? "cat: a flashbang thrown" : "cat: smoke thrown");
+        }
+    }
+    if (ended != finishes) {
+        finishes = ended;
+        end = {victim, 1.7f};
+    }
+    const auto stun = [&](uint64_t id, Vec3 at, Vec3 way, bool first) {
+        native_bodies::Damage d;
+        d.victim = id;
+        d.damager = hero;
+        d.point = at;
+        way.y = 0;
+        d.direction = length(way) > .1f ? normalized(way) : Vec3{0, 0, 1};
+        d.normal = d.direction * -1.f;
+        d.amount = first ? 4.f : .1f;
+        d.type = first ? 26 : 1; // kConcussive, and his stagger again
+        d.knockback = 2;
+        d.knockbackAmount = 1.5f;
+        if (first) {
+            d.statusType = 28; // kDisorient
+            d.statusAmount = 100;
+            d.statusDuration = flashSeconds;
+        }
+        native_bodies::damage(d);
+        ++hits;
+    };
+    std::vector<Foe> foes;
+    if (fly[0].on() || fly[1].on())
+        for (const auto& c : candidates) {
+            Vec3 at{};
+            if (game_targets::enemy(c) && game_targets::live(base, c) && game_targets::position(c, at) && finite(at))
+                foes.push_back({at, c.size.height(1.8f), .35f});
+        }
+    Vec3 burstAt{};
+    uint32_t burst{};
+    for (auto& f : fly) {
+        const auto before = f.bounces();
+        if (f.update(dt, world, foes)) {
+            burst = static_cast<uint32_t>(f.item());
+            burstAt = f.at();
+            ++bursts;
+            auto* spot = std::min_element(std::begin(out), std::end(out), [](const auto& a, const auto& b) { return a.left < b.left; });
+            *spot = {f.at(), f.item() == Item::flash ? flashSeconds : smokeSeconds, 0, f.item()};
+            note(f.item() == Item::flash ? "cat: the flashbang goes off" : "cat: the smoke goes off");
+            f.end();
+        }
+        bounces += f.bounces() - before;
+    }
+    // Whoever saw it is stunned a while; and in the smoke they cough, and she is out
+    // of sight in it.
+    bool hidden{};
+    for (auto& o : out) {
+        if (o.left <= 0)
+            continue;
+        const bool flash = o.item == Item::flash, first = o.next == 0 && o.left > (flash ? flashSeconds : smokeSeconds) - .01f;
+        o.left -= dt;
+        hidden = hidden || (!flash && length(heroBody.position - o.at) < smokeReach) || flash;
+        if ((o.next -= dt) > 0)
+            continue;
+        o.next = flash ? 1.1f : 1.7f;
+        powers::Mark marks[32];
+        const Candidate* who[32]{};
+        const unsigned n = marksOf(marks, who);
+        for (unsigned k = 0; k < n; ++k) {
+            const Vec3 to = marks[k].chest - o.at;
+            const float far_ = length(to);
+            if (far_ > (flash ? flashReach : smokeReach) || brute(*who[k]) || !game_targets::up(base, *who[k]))
+                continue;
+            if (flash && far_ > .8f && world.cityRaycast(o.at + Vec3{0, .3f, 0}, normalized(to - Vec3{0, .3f, 0}), far_ - .5f))
+                continue;
+            stun(marks[k].id, marks[k].chest, to, first && flash);
+        }
+    }
+    if (end.who && (end.in -= dt) <= 0) {
+        for (const auto& c : candidates) {
+            Vec3 at{};
+            float left{};
+            if (c.record != end.who || !game_targets::enemy(c) || !game_targets::live(base, c) || !game_targets::position(c, at) ||
+                !game_targets::health(c, left) || !(left > 0))
+                continue;
+            native_bodies::Damage d;
+            d.victim = c.record;
+            d.damager = hero;
+            d.point = at + Vec3{0, 1, 0};
+            const Vec3 way = at - heroBody.position;
+            d.direction = length(way) > .1f ? normalized(way) : Vec3{0, 0, 1};
+            d.normal = d.direction * -1.f;
+            d.amount = left + 10;
+            d.type = 7;
+            d.knockback = 5;
+            d.knockbackAmount = knockAmount;
+            native_bodies::damage(d);
+            note("cat: her finisher ends him");
+        }
+        end = {};
+    }
+    const auto& seen = fly[0].on() ? fly[0] : fly[1];
+    AcquireSRWLockExclusive(&allyLock);
+    allyData.catFlies = static_cast<uint32_t>(seen.on() ? seen.item() : Item::none);
+    allyData.catAt = seen.at();
+    allyData.catBounces = bounces;
+    allyData.catHidden = she && hidden;
+    allyData.catHits = hits;
+    if (burst) {
+        allyData.catBursts = bursts;
+        allyData.catBurst = burst;
+        allyData.catBurstAt = burstAt;
+    }
+    ReleaseSRWLockExclusive(&allyLock);
+}
 // The Iron Spider's arms at whoever fights him close by (powers::ArmsFight).
 void stepArms(float dt, bool out, const WorldQueries& world) {
     static powers::ArmsFight fight;
@@ -3491,7 +3644,7 @@ bool game_grab::powers(float dt, const Input& in, const bool (&free)[2], const W
         return false;
     AcquireSRWLockShared(&allyLock);
     const auto form = static_cast<Form>(allyData.form);
-    const auto chosen = form == Form::spider ? Power::webs : static_cast<Power>(allyData.power);
+    const auto chosen = form == Form::spider || form == Form::cat ? Power::webs : static_cast<Power>(allyData.power);
     const auto covers = allyData.covers;
     const bool arms = allyData.arms != 0;
     ReleaseSRWLockShared(&allyLock);
@@ -3505,7 +3658,15 @@ bool game_grab::powers(float dt, const Input& in, const bool (&free)[2], const W
             note(source.cloaked() ? "miles: camouflage on" : "miles: camouflage off");
         }
     }
-    const auto power = source.ready(chosen);
+    // Miles's electric web rests after each (powers::chainRest); its trigger shoots
+    // webs meanwhile, but not on the press that sent it.
+    static float chainLeft{};
+    static bool chainHeld{};
+    chainLeft = std::max(0.f, chainLeft - dt);
+    chainHeld = chainHeld && (in.hands[0].trigger > .2f || in.hands[1].trigger > .2f);
+    const bool chainRests = chosen == Power::chain && chainLeft > 0;
+    const auto power = chainRests ? Power::webs : source.ready(chosen);
+    stepCat(dt, form == Form::cat, world);
     symbioteOn = form == Form::symbiote;
     game_guard::nobodyHolds(form == Form::symbiote);
     game_focus::keepFull(form == Form::symbiote ? hero : 0);
@@ -3571,6 +3732,8 @@ bool game_grab::powers(float dt, const Input& in, const bool (&free)[2], const W
             burstWay = way;
             note("miles: lightning blast");
         } else if (fire.power == Power::chain) {
+            chainLeft = chainRest;
+            chainHeld = true;
             unsigned first[1]{};
             if (reached(from, way, 28, .93f, marks, n, first, 1) && seen(first[0])) {
                 // To him, webbed as well, and on from him to those near.
@@ -3629,6 +3792,7 @@ bool game_grab::powers(float dt, const Input& in, const bool (&free)[2], const W
     }
     AcquireSRWLockExclusive(&allyLock);
     allyData.energy = source.left();
+    allyData.chainLeft = form == Form::miles ? chainLeft : 0;
     allyData.charge[0] = source.charge(0);
     allyData.charge[1] = source.charge(1);
     allyData.cloaked = source.cloaked();
@@ -3647,7 +3811,7 @@ bool game_grab::powers(float dt, const Input& in, const bool (&free)[2], const W
         allyData.burstWay = burstWay;
     }
     ReleaseSRWLockExclusive(&allyLock);
-    return power != Power::webs && power != Power::tendrils;
+    return (power != Power::webs && power != Power::tendrils) || chainHeld;
 }
 Input game_grab::tendrils(float dt, const Input& in, const WorldQueries& world) {
     static float out{};
@@ -3814,6 +3978,12 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyAllies(void* inout) {
     allyData.power = e->power;
     allyData.covers = e->covers;
     allyData.arms = e->arms;
+    allyData.catThrows = e->catThrows;
+    allyData.catItem = e->catItem;
+    allyData.catFinishes = e->catFinishes;
+    allyData.catFrom = e->catFrom;
+    allyData.catGoes = e->catGoes;
+    allyData.catVictim = e->catVictim;
     paceAt = GetTickCount64();
     *e = allyData;
     ReleaseSRWLockExclusive(&allyLock);

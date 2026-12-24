@@ -139,12 +139,17 @@ struct Seen {
     bool cloaked{};
     uint32_t blows{}, count{}, casts{}, castKind{}; // casts: abilities gone off, the last a powers::Power
     float tendril[2]{};
+    float chainLeft{}; // of Miles's electric web, till it is ready again
     spidy::powers::Strand strands[spidy::powers::mostStrands];
 };
 Seen powersSeen();
 // The suit the player wears is the first's (1) or the second's (2) of the other
 // two: that one is not called, nor at home. Any thread.
 void himself(uint32_t mask);
+// How many enemies stand close by him. Any thread.
+unsigned enemiesClose();
+// Pete from the wheel of Miles: called, or sent away again. True: he comes. Any thread.
+bool callPete();
 // The Iron Spider's arms, out (their actor's handle; 0: in): they fight for him.
 void ironArms(uint32_t actor);
 // The second's better suit is there (the "Enhanced TASM 2" mod).
