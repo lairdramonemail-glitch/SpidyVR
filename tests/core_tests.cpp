@@ -96,6 +96,7 @@
 #include <string>
 #include <vector>
 #include "spidy/balance.hpp"
+#include "spidy/black_cat.hpp"
 #include "spidy/jolt.hpp"
 #include "spidy/solid_hand.hpp"
 #include "spidy/tendril_limbs.hpp"
@@ -107,7 +108,6 @@
 #include "spidy/hang.hpp"
 #include "spidy/limbs.hpp"
 #include "spidy/unmask.hpp"
-#include "spidy/black_cat.hpp"
 #include "spidy/ground_state.hpp"
 // Stand-ins for the game's classes, by the names the target scan's rules look
 // for: MSVC lays out their type information as it did the game's.
@@ -15254,8 +15254,9 @@ int main() {
     });
     test("the other two Spider-Men: join in turn, leave in turn; follow on the ground, on a swing and over a wall; fight", [] {
         using namespace allies;
-        {std::uint32_t here=0;bool leaving=false;const std::uint32_t want[]{1,3,2,0,1,3,2,0};for(const auto w:want){here=pressed(here,leaving);check(here==w,"the presses go another way");}
-         here=0;for(const auto w:{2u,0u,2u}){here=pressed(here,leaving,1);check(here==w,"in Tobey's suit another Tobey came");}here=0;for(const auto w:{1u,0u,1u}){here=pressed(here,leaving,2);check(here==w,"in Andrew's another Andrew");}}
+        {std::uint32_t here=0;for(const auto w:{1u,3u,7u,6u,4u,0u,1u}){here=pressed(here);check(here==w,"the presses go another way");}
+         here=0;for(const auto w:{2u,6u,4u,0u,2u}){here=pressed(here,1);check(here==w,"in Tobey's suit another Tobey came");}
+         here=0;for(const auto w:{1u,5u,4u,0u,1u}){here=pressed(here,2);check(here==w,"in Andrew's another Andrew");}}
         // Flat ground at 0, and a building across the way when `block`.
         struct City:World{bool block{};std::optional<RayHit> raycast(Vec3 o,Vec3 d,float reach)const override{
                 std::optional<RayHit> best;const auto take=[&](float t,Vec3 n){if(t>=0&&t<=reach&&(!best||t<length(best->point-o)))best=RayHit{o+d*t,n,1,true};};
