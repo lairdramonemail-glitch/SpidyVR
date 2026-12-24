@@ -122,6 +122,7 @@ std::atomic<uint32_t> formIs{};
 std::atomic<int> blackAsked{};
 std::atomic<bool> blackOn{}, unseenNow{}, starkNow{}, ironOn{}, ironNow{}, secondNow{}, armsWanted{};
 std::atomic<int> ironAsked{};
+std::atomic<bool> tryGlass{}; // stepTry
 std::atomic<uint64_t> provokedMs{};
 std::atomic<uint64_t> hero{};
 std::atomic<uint32_t> weaponsOut{}, outfitsOn{};
@@ -605,32 +606,89 @@ struct Beside {
     uint32_t handle{}, id[2]{};
 };
 Beside beside;
-// The bullets' power lights the suit up, by how far a power is in (d0f4..d10c);
-// the object's note put back, nothing took that light away again but the arms'
-// own power (the player, December 24: "the glow doesn't go away until the arms
-// come out"). So the game's own step of it (cca920) is run once with the power
-// at its end: dark, and the power stays.
-constexpr uintptr_t glowRva = 0xcca920;
+// The bullets' power lights the suit up and hums for as long as it is on, which here
+// is always (the player, December 24: "the glow doesn't go away until the arms come
+// out", "the bullet proof sound cue plays the entire time"). So both are for the
+// bullets that hit: "we can add the glow when bullets hit us it stays on for a few
+// seconds". The light is set by the game's own step of it (cca920) with the power as
+// far in as asked; the hum by the game's own word that a power is on or off (bc50b0,
+// bc5010); that a bullet was turned back is what sends it (c91b30).
+constexpr uintptr_t glowRva = 0xcca920, humOnRva = 0xbc50b0, humOffRva = 0xbc5010, perkConfigRva = 0x1f513f0, turnedRva = 0xc91b30;
 const Check glowCheck{glowRva, {0x48, 0x83, 0xec, 0x58, 0xf3, 0x0f, 0x10, 0x81, 0xf8, 0xd0, 0x00, 0x00, 0x0f, 0x29, 0x74, 0x24}};
-void besideDark(uintptr_t items) {
+const Check humChecks[] = {
+    {humOnRva, {0x48, 0x85, 0xd2, 0x0f, 0x84, 0x9e, 0x00, 0x00, 0x00, 0x4c, 0x8b, 0xdc, 0x53, 0x48, 0x83, 0xec}},
+    {humOffRva, {0x48, 0x8b, 0xc4, 0x53, 0x48, 0x83, 0xec, 0x70, 0x80, 0xb9, 0xcc, 0x01, 0x00, 0x00, 0x00, 0x48}},
+    {perkConfigRva, {0x48, 0x83, 0xec, 0x28, 0x48, 0x8b, 0x01, 0xff, 0x90, 0x08, 0x01, 0x00, 0x00, 0x49, 0xb8, 0x00}},
+};
+const Check turnedCheck{turnedRva, {0x40, 0x55, 0x53, 0x56, 0x57, 0x48, 0x8d, 0xac, 0x24, 0xe8, 0xfc, 0xff, 0xff, 0x48, 0x81, 0xec}};
+std::atomic<uint64_t> turnedMs{};
+using Turned = void(__fastcall*)(uintptr_t, uintptr_t);
+Turned originalTurned{};
+void __fastcall bulletTurned(uintptr_t shooter, uintptr_t hit) {
+    turnedMs = GetTickCount64();
+    originalTurned(shooter, hit);
+}
+void besideGlow(uintptr_t items, float level) {
     static int can{};
     if (!can)
         can = same(glowCheck) ? 1 : -1;
-    // His own power running: the light is that one's.
-    if (can < 0 || *reinterpret_cast<const uint32_t*>(items + 0xd110))
+    if (can < 0)
         return;
     auto* f = reinterpret_cast<float*>(items + 0xd0f4); // light, left, wait, whole, wait's, in, out
     float kept[7];
     std::memcpy(kept, f, sizeof(kept));
     __try {
-        f[0] = 1;
-        f[1] = 0;
-        f[3] = f[5] = f[6] = 1;
+        f[0] = -1;
+        f[1] = level;
+        f[3] = level + 1;
+        f[5] = f[6] = 1;
         reinterpret_cast<void(__fastcall*)(uintptr_t)>(base + glowRva)(items);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         can = -1;
     }
     std::memcpy(f, kept, sizeof(kept));
+}
+void besideHum(bool on) {
+    static int can{};
+    if (!can)
+        can = std::all_of(std::begin(humChecks), std::end(humChecks), same) ? 1 : -1;
+    if (can < 0 || !beside.handle)
+        return;
+    __try {
+        const auto perk = reinterpret_cast<uintptr_t(__fastcall*)(const uint32_t*)>(base + perkOfRva)(&beside.handle);
+        if (!perk)
+            return;
+        if (on)
+            reinterpret_cast<void(__fastcall*)(uintptr_t, uintptr_t)>(base + humOnRva)(
+                perk, reinterpret_cast<uintptr_t(__fastcall*)(uintptr_t)>(base + perkConfigRva)(perk));
+        else
+            reinterpret_cast<void(__fastcall*)(uintptr_t)>(base + humOffRva)(perk);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        can = -1;
+    }
+}
+// Every step while the suit's power is on: lit from a bullet on, three seconds.
+void besideLight(uintptr_t items, uint64_t now) {
+    constexpr float stays = 2.2f, fades = .8f;
+    static float was = -1;
+    static bool hums{};
+    static uint64_t next{};
+    static unsigned told{};
+    const auto hit = turnedMs.load(std::memory_order_relaxed);
+    const float level = hit ? std::clamp((stays + fades - (now - std::min(now, hit)) * .001f) / fades, 0.f, 1.f) : 0.f;
+    if (level > 0 && !hums) {
+        besideHum(hums = true);
+        if (++told < 6)
+            game_fp::note("iron spider: a bullet turned back, the suit lights up");
+    } else if (level <= 0 && (hums || now >= next)) {
+        // Again now and then: a new actor of his hums anew.
+        besideHum(hums = false);
+    }
+    if (level != was || now >= next) {
+        besideGlow(items, level);
+        was = level;
+        next = now + 500;
+    }
 }
 int besideStage{}; // 0 the bullets, 1 the stun, 2 neither here
 unsigned besideTries{};
@@ -689,7 +747,6 @@ void stepBeside(uintptr_t items, bool wanted, uint64_t now) {
             besideTries = 100;
             game_fp::note(besideStage ? "iron spider: stun proof" : "iron spider: bulletproof");
         }
-        besideDark(items);
         return;
     }
     if (besideTries >= 100)
@@ -703,7 +760,8 @@ void stepBeside(uintptr_t items, bool wanted, uint64_t now) {
     }
     ++besideTries;
     const bool started = besideDo(items, id, true);
-    besideDark(items);
+    besideHum(false);
+    besideGlow(items, 0);
     if (!started) {
         game_fp::note(besideStage ? "iron spider: stun proof failed; off for this session"
                                   : "iron spider: bulletproof failed; stun proof instead");
@@ -741,6 +799,8 @@ void stepIron(uint64_t now) {
             perks = same(perkCheck) ? 1 : -1;
         if (perks > 0 && (worn || !ironOn.load() || !ironNow.load()))
             stepBeside(items, worn, now);
+        if (perks > 0 && worn && !besideStage && besideTries >= 100)
+            besideLight(items, now);
         game_allies::ironArms(ironRuns && armsWanted.load() ? armsHandle(hero.load(std::memory_order_relaxed)) : 0);
         if (!ironOn.load() || !armsWanted.load()) {
             if (ironRuns) {
@@ -856,7 +916,7 @@ void stepGlass(uint64_t now) {
     last = now;
     if (off)
         return;
-    const bool on = unseenNow.load(std::memory_order_relaxed);
+    const bool on = unseenNow.load(std::memory_order_relaxed) || tryGlass.load(std::memory_order_relaxed);
     static bool told{};
     if (!told && glassDrawn.load() > 200) {
         told = true;
@@ -1574,7 +1634,49 @@ void stepHome() {
         tell(on ? "HERE THEY COME" : "NOT NOW");
     }
 }
+// For trying things without the headset on: a word in %APPDATA%\Spidy\try.txt does
+// what the buttons would, once, and the file is taken away.
+void stepTry(uint64_t now) {
+    static uint64_t next{};
+    static std::string file;
+    if (now < next)
+        return;
+    next = now + 500;
+    if (file.empty()) {
+        char folder[MAX_PATH]{};
+        const DWORD n = GetEnvironmentVariableA("APPDATA", folder, MAX_PATH);
+        if (!n || n >= MAX_PATH)
+            return;
+        file = std::string(folder) + "\\Spidy\\try.txt";
+    }
+    if (GetFileAttributesA(file.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return;
+    char word[16]{};
+    if (FILE* f = std::fopen(file.c_str(), "rb")) {
+        std::fread(word, 1, sizeof(word) - 1, f);
+        std::fclose(f);
+    }
+    DeleteFileA(file.c_str());
+    const auto is = [&](const char* w) { return !std::strncmp(word, w, std::strlen(w)); };
+    bool did = true;
+    if (is("iron"))
+        did = game_extras::ironSpider(!game_extras::iron());
+    else if (is("arms"))
+        game_extras::turnArms();
+    else if (is("bullet"))
+        turnedMs = now;
+    else if (is("glass"))
+        tryGlass = !tryGlass.load();
+    else if (is("load"))
+        bootAsked = 1;
+    else
+        did = false;
+    char line[64];
+    std::snprintf(line, sizeof(line), "try: %.12s %s", word, did ? "done" : "not now");
+    game_fp::note(line);
+}
 void onUpdate() {
+    stepTry(GetTickCount64());
     game_allies::update(hero.load(std::memory_order_relaxed),
                         inCity && !busyWithMission.load(std::memory_order_relaxed));
     if (warps.load(std::memory_order_relaxed)) {
@@ -1625,6 +1727,8 @@ void game_extras::install(uintptr_t gameBase) {
         goneHooked = (s == MH_OK || s == MH_ERROR_ALREADY_INITIALIZED) &&
                      put(askRva, reinterpret_cast<void*>(askWhat), reinterpret_cast<void**>(&originalAsk)) &&
                      put(blowRva, reinterpret_cast<void*>(blowLands), reinterpret_cast<void**>(&originalBlow));
+        if (same(turnedCheck) && !put(turnedRva, reinterpret_cast<void*>(bulletTurned), reinterpret_cast<void**>(&originalTurned)))
+            game_fp::note("iron spider: bullets turned back are not told of");
         game_fp::note(goneHooked ? "fight: a blow at somebody gone is let go" : "fight: a blow at somebody gone is the game's");
     }
     game_time::onUpdate(&onUpdate);
@@ -1714,6 +1818,8 @@ void game_extras::uninstall() {
         MH_DisableHook(reinterpret_cast<void*>(base + eventRva));
     if (originalAsk)
         MH_DisableHook(reinterpret_cast<void*>(base + askRva));
+    if (originalTurned)
+        MH_DisableHook(reinterpret_cast<void*>(base + turnedRva));
     if (originalBlow)
         MH_DisableHook(reinterpret_cast<void*>(base + blowRva));
     goneHooked = false;
