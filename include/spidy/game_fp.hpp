@@ -94,6 +94,10 @@ bool sceneYaw(bool level, float& yaw);
 // lenses, is gone from inside the eyes, and the body stays. The head joint's place does not change.
 // True when it shrank the joints.
 bool shrinkHead(float* joints, uintptr_t rig);
+// One more whose head is gone, for a view from inside it (her takedown); 0 none.
+void shrinkToo(uintptr_t instance);
+// Where an actor's head joint is in the world, by its instance.
+bool headOf(uintptr_t instance, Vec3& out);
 // The body's rig reading (native_body.cpp, solveHero), whenever it has the hero's rig: the character's
 // forward and up as vectors in the head joint's own frame, and the eyes' place from that joint along
 // (forward, up, left), all read from the rest pose. The head joint's axes are the rig's own: without these a

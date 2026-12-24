@@ -3481,7 +3481,23 @@ void stepCat(float dt, bool she, const WorldQueries& world) {
     }
     if (ended != finishes) {
         finishes = ended;
-        end = {victim, 1.7f};
+        const float over = black_cat::takedowns[ended & 1u].at[2];
+        end = {victim, over * .65f};
+        // Where she does it: at arm's length on the player's side, facing him.
+        for (const auto& c : candidates) {
+            Vec3 at{};
+            if (c.record != victim || !game_targets::live(base, c) || !game_targets::position(c, at) || !finite(at))
+                continue;
+            Vec3 way = at - heroBody.position;
+            way.y = 0;
+            way = length(way) > .1f ? normalized(way) : Vec3{0, 0, 1};
+            AcquireSRWLockExclusive(&allyLock);
+            allyData.catStandAt = at - way * 1.f;
+            allyData.catStandLook = way;
+            ++allyData.catStands;
+            ReleaseSRWLockExclusive(&allyLock);
+            break;
+        }
     }
     const auto stun = [&](uint64_t id, Vec3 at, Vec3 way, bool first) {
         native_bodies::Damage d;

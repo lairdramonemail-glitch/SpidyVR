@@ -2054,7 +2054,21 @@ bool shrinkJoints(float* joints, uintptr_t rig, uintptr_t a, uintptr_t b) {
     }
 }
 } // namespace
+std::atomic<uintptr_t> shrinkExtra{};
+void shrinkToo(uintptr_t instance) {
+    shrinkExtra = instance;
+}
+bool headOf(uintptr_t instance, Vec3& out) {
+    float world[16];
+    if (!instance || !headWorld(instance, world, 0))
+        return false;
+    out = {world[12], world[13], world[14]};
+    return true;
+}
 bool shrinkHead(float* joints, uintptr_t rig) {
+    const uintptr_t extra = shrinkExtra.load(std::memory_order_relaxed);
+    if (extra && joints && shrinkJoints(joints, rig, extra, 0))
+        return true;
     if (!wanted.load(std::memory_order_relaxed))
         return false;
     const uintptr_t a = shrinkObject[0].load(std::memory_order_relaxed),

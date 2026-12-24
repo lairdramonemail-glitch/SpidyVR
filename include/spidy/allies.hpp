@@ -200,6 +200,9 @@ struct Exchange {
     std::uint64_t catVictim{};
     std::uint32_t catFlies{}, catBounces{}, catBursts{}, catBurst{}, catHidden{}, catHits{};
     Vec3 catAt{}, catBurstAt{};
+    // Out: where she does her takedown, and which way she looks; counted up each time.
+    Vec3 catStandAt{}, catStandLook{};
+    std::uint32_t catStands{};
     // Out: how many enemies stand close by him, whether they know of him or not.
     std::uint32_t closeBy{};
 };

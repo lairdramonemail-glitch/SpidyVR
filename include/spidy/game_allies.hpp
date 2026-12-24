@@ -76,7 +76,7 @@ struct GunsSeen {
 GunsSeen guns(const GunsWish& wish);
 // One of the game's own sounds of Spider-Man, by the event it hangs on: he takes
 // hold of a wall, or a blow. Any thread.
-enum class HeroSound : uint32_t { sticks = 1, hurt = 2 };
+enum class HeroSound : uint32_t { sticks = 1, hurt = 2, catTakedown = 4, catGrapple = 8 };
 void sound(HeroSound what);
 // The small animals in a hand (stepCritters).
 constexpr float critterReach = .38f;
@@ -158,6 +158,14 @@ struct CatSeen {
 void catThrow(unsigned item, Vec3 from, Vec3 velocity);
 void catHold(unsigned item, Vec3 at);
 void catFinish(std::uint64_t victim);
+// While her takedown plays out: the controls are not the player's.
+bool catBusy();
+// The view from inside her while it does: where her head is and the way she began.
+struct CatView {
+    bool on{};
+    Vec3 head{}, look{};
+};
+CatView catView();
 CatSeen catSeen();
 // The Iron Spider's arms, out (their actor's handle; 0: in): they fight for him.
 void ironArms(uint32_t actor);

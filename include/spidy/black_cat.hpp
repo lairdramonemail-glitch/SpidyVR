@@ -244,4 +244,17 @@ class AutoLock {
     float wait_{}, for_{}, gone_{};
     bool off_{};
 };
+// Her own two takedowns (the player, December 24: "let the animation play out"):
+// the game's clips for her and their lengths, read from the clips themselves. The
+// one she ends falls as its partner clip has him.
+struct Takedown {
+    const char* her[3];
+    const char* his;
+    float at[3]; // the second and third clips begin, and all is over
+};
+constexpr Takedown takedowns[2]{
+    {{"Aggro_Kill_Neckslam_Intro", "Aggro_Kill_Neckslam", "Aggro_Kill_Neckslam_Outro"}, "React_Kill_Neckslam", {.4f, .967f, 2.73f}},
+    // (The game spells it so.)
+    {{"Aggro_SlealthKill_Flip_Intro", "Aggro_StealthKill_Flip_Mid", "Aggro_SlealthKill_Flip_Outro"}, "React_StealthKill_Flip", {.167f, .8f, 2.17f}},
+};
 } // namespace spidy::black_cat

@@ -1,4 +1,5 @@
 // The other two Spider-Men in the game (game_allies.hpp).
+#include "spidy/game_sound.hpp"
 #include "spidy/easy_prompts.hpp"
 #include "spidy/game_extras.hpp"
 #include "spidy/black_cat.hpp"
@@ -2314,6 +2315,96 @@ struct {
     uint64_t victim{};
 } catWish;
 game_allies::CatSeen catNowSeen;
+// Her takedown: a Black Cat the others see (the penthouse's, with her own sets of
+// moves) does it on him while the player's own body is away, and then is gone.
+std::atomic<uint64_t> catBusyUntil{};
+SRWLOCK catViewLock = SRWLOCK_INIT;
+game_allies::CatView catViewNow;
+void showView(const game_allies::CatView& v) {
+    AcquireSRWLockExclusive(&catViewLock);
+    catViewNow = v;
+    ReleaseSRWLockExclusive(&catViewLock);
+}
+void stepTakedown(const allies::Exchange& e, uint64_t victim, uint64_t now) {
+    static uint32_t stands{}, her{};
+    static uint64_t began{}, askedAt{};
+    static unsigned which{}, played{};
+    static Vec3 spot{}, look{};
+    const bool cat = e.form == static_cast<uint32_t>(powers::Form::cat);
+    const char* path = guestPaths[static_cast<unsigned>(guests::Who::cat)];
+    if (cat && now - askedAt > 4000) {
+        askedAt = now;
+        ask(path);
+    }
+    const auto play = [](uintptr_t anim, const char* name) {
+        uint32_t made{};
+        at<void*(__fastcall*)(uintptr_t, uint32_t*, uint32_t, uint32_t, float, void*)>(playRva)(anim, &made, nameHash(name), 0, .1f,
+                                                                                              nullptr);
+        return made && !(made & 0x80000000u);
+    };
+    const auto seenHero = [](bool seen) {
+        if (const auto instance = heroNow ? value<uintptr_t>(heroNow) : 0) {
+            auto* flags = reinterpret_cast<uint32_t*>(instance + 0x5c);
+            *flags = seen ? *flags & ~0x20u : *flags | 0x20u;
+        }
+    };
+    if (e.catStands != stands) {
+        stands = e.catStands;
+        if (cat) {
+            which = e.catFinishes & 1u;
+            began = now;
+            played = 0;
+            spot = e.catStandAt;
+            look = e.catStandLook;
+            catBusyUntil = now + static_cast<uint64_t>(black_cat::takedowns[which].at[2] * 1000);
+            if (const auto anim = victim ? animOf(static_cast<uintptr_t>(victim)) : 0)
+                game_fp::note(play(anim, black_cat::takedowns[which].his) ? "cat: he falls to her takedown" : "cat: he has not that fall");
+            game_allies::sound(game_allies::HeroSound::catTakedown);
+        }
+    }
+    if (!began)
+        return;
+    const auto& move = black_cat::takedowns[which];
+    const float t = static_cast<float>(now - began) * .001f;
+    if (!cat || t >= move.at[2]) {
+        if (her && actorOf(her))
+            at<void(__fastcall*)(uint32_t)>(removeRva)(her);
+        her = 0;
+        began = 0;
+        catBusyUntil = 0;
+        seenHero(true);
+        game_fp::shrinkToo(0);
+        showView({});
+        return;
+    }
+    allies::Pose pose;
+    pose.position = spot;
+    pose.forward = look;
+    alignas(16) float m[16];
+    matrixOf(pose, 0, m);
+    if (!actorOf(her)) {
+        const auto asset = assetOf(path);
+        her = asset ? create(asset, m) : 0;
+    }
+    const auto actor = actorOf(her);
+    const auto anim = actor ? animOf(actor) : 0;
+    if (!anim)
+        return; // and the player's body stays until there is one of her to see
+    seenHero(false);
+    // The view goes where her head goes, as it does in the game's own finishers.
+    const auto instance = value<uintptr_t>(actor);
+    if (Vec3 head{}; game_fp::headOf(instance, head)) {
+        game_fp::shrinkToo(instance);
+        showView({true, head, look});
+    }
+    const unsigned part = t < move.at[0] ? 1u : t < move.at[1] ? 2u : 3u;
+    if (part != played) {
+        played = part;
+        char line[128];
+        std::snprintf(line, sizeof(line), "cat: %s %s", move.her[part - 1], play(anim, move.her[part - 1]) ? "plays" : "is not hers");
+        game_fp::note(line);
+    }
+}
 void stepCatOut(const allies::Exchange& e, uint64_t now) {
     static int there{}, events{};
     static uint64_t askedAt{}, burstMs{}, stopMs{};
@@ -2327,17 +2418,7 @@ void stepCatOut(const allies::Exchange& e, uint64_t now) {
     AcquireSRWLockExclusive(&catLock);
     catNowSeen = {e.catFlies, e.catBursts, e.catBurst, e.catHidden != 0};
     ReleaseSRWLockExclusive(&catLock);
-    // The one she ends falls as one of the game's takedowns has him fall.
-    if (wish.finishes != finishes) {
-        finishes = wish.finishes;
-        constexpr const char* falls[] = {"React_Kill_Neckslam", "React_StealthKill_Flip"};
-        if (const auto anim = wish.victim ? animOf(static_cast<uintptr_t>(wish.victim)) : 0) {
-            uint32_t made{};
-            at<void*(__fastcall*)(uintptr_t, uint32_t*, uint32_t, uint32_t, float, void*)>(playRva)(
-                anim, &made, nameHash(falls[finishes & 1u]), 0, .1f, nullptr);
-            game_fp::note(made && !(made & 0x80000000u) ? "cat: he falls to her takedown" : "cat: he has not that fall");
-        }
-    }
+    stepTakedown(e, wish.victim, now);
     if (there <= 0)
         return;
     const bool wanted = e.form == static_cast<uint32_t>(powers::Form::cat);
@@ -2412,7 +2493,12 @@ void stepCatOut(const allies::Exchange& e, uint64_t now) {
 std::atomic<uint32_t> heroSounds{};
 void stepHeroSounds() {
     const auto what = heroSounds.exchange(0);
-    if (!what || !heroNow)
+    static uint64_t yankAt{};
+    const uint64_t now = GetTickCount64();
+    const bool yank = yankAt && now >= yankAt;
+    if (yank)
+        yankAt = 0;
+    if ((!what && !yank) || !heroNow)
         return;
     static int known{};
     __try {
@@ -2427,6 +2513,18 @@ void stepHeroSounds() {
             at<Send>(heroEventRva)(base + eventSystem, 0xd3d581abu, him, nullptr, 0, 0, 0, 0, 1, 0.f, 0.f, 0, 0);
         if (what & 2u) // MeleeHitTakenEvent, as 83bd8c does
             at<Send>(heroEventRva)(base + eventSystem, 0x0e0d7dfau, him, &him, 1, 0, 0, 0, 0, 0.f, 0.f, 0, 0);
+        // Her own sounds, from the game's bank for her, on the player.
+        const auto hers = [&](const char* name) {
+            at<Send>(heroEventRva)(base + eventSystem, game_sound::audioId(name), him, &him, 1, 0, 0, 0, 1, 0.f, 0.f, 0, 0);
+        };
+        if (what & 4u)
+            hers("Play_ENM_BlackCat_Takedown");
+        if (what & 8u) {
+            hers("Play_ENM_BlackCat_Gad_Grapple_Shot");
+            yankAt = now + 300;
+        }
+        if (yank)
+            hers("Play_ENM_BlackCat_Gad_Grapple_Yank");
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         known = -1;
         game_fp::note("sounds: the game's own of Spider-Man failed");
@@ -3610,7 +3708,17 @@ void game_allies::catFinish(uint64_t victim) {
     AcquireSRWLockExclusive(&catLock);
     ++catWish.finishes;
     catWish.victim = victim;
+    catBusyUntil = GetTickCount64() + 500; // until the takedown itself says how long
     ReleaseSRWLockExclusive(&catLock);
+}
+bool game_allies::catBusy() {
+    return GetTickCount64() < catBusyUntil.load();
+}
+game_allies::CatView game_allies::catView() {
+    AcquireSRWLockShared(&catViewLock);
+    const auto out = catViewNow;
+    ReleaseSRWLockShared(&catViewLock);
+    return out;
 }
 game_allies::CatSeen game_allies::catSeen() {
     AcquireSRWLockShared(&catLock);

@@ -1327,6 +1327,10 @@ DWORD WINAPI run(void*) {
         ride::Keys rideKeys;
         ride::Seen rideNow;
         GameTrackingRig hisRig;
+        // And one for the view from inside her as her takedown plays.
+        GameTrackingRig herRig;
+        float herRise = 1.6f;
+        bool inHer{};
         GameMotionFrame hisMotion;
         XrFrame rideFrame, rideHeld;
         Vec3 rideLook{0, 0, -1}, rideWalk{};
@@ -2018,6 +2022,15 @@ DWORD WINAPI run(void*) {
             const bool active = runtime.frameStereo(
                 [&](const XrFrame& trackedFrame) {
                     XrFrame frame = trackedFrame;
+                    // Her takedown plays out first, as the game's finishers do.
+                    if (game_allies::catBusy()) {
+                        frame.buttons = 0;
+                        frame.jump = false;
+                        for (auto& h : frame.hands) {
+                            h.trigger = h.squeeze = h.stickX = h.stickY = 0;
+                            h.stickClick = false;
+                        }
+                    }
                     LARGE_INTEGER workStart{};
                     QueryPerformanceCounter(&workStart);
                     // The phone takes its controls first (Phone::take, PhoneHold):
@@ -5781,6 +5794,8 @@ DWORD WINAPI run(void*) {
                         // Peter leaps there: the game's own zip onto a perch, and none of
                         // its webs seen (the player, December 24: "a parkour leap lunging
                         // to that point ending with a perch").
+                        if (cat && walk.zip && !zipping)
+                            game_allies::sound(game_allies::HeroSound::catGrapple);
                         if ((peter || cat) && walk.zip && !zipping)
                             game_fp::note("peter: leaps to the point");
                         peterLeap = (peter || cat) && (walk.zip || walk.aim) ? 2.5f
@@ -7187,12 +7202,31 @@ DWORD WINAPI run(void*) {
                             native_body::ride(rideNow.who, body, hands);
                         }
                     }
+                    // Her takedown, seen from her head: the view goes where it goes
+                    // (the player, December 24: "Spidey finisher does that").
+                    bool watching{};
+                    if (const auto her = game_allies::catView(); her.on && motion.active && !flatScreen) {
+                        if (!inHer)
+                            herRig.reset();
+                        herRig.flips(false);
+                        herRig.controlledFlips(false);
+                        const Vec3 feet = her.head - Vec3{0, herRise, 0};
+                        const auto seen = herRig.update(seated::raised(frame, seatedRaise + floorRaise), feet, her.look, true);
+                        if (seen.active) {
+                            herRise = seen.headPose.position.y - feet.y;
+                            motion = seen;
+                            watching = true;
+                        }
+                        inHer = true;
+                    } else {
+                        inHer = false;
+                    }
                     native_eyes::Command eyes;
                     eyes.enabled = flatScreen ? 2 : 1;
                     eyes.serial = ++serial;
                     eyes.leaseMs = 250;
                     eyes.anchor = motion.anchor;
-                    eyes.anchored = riding && hisMotion.active ? 0 : 1;
+                    eyes.anchored = watching || (riding && hisMotion.active) ? 0 : 1;
                     for (unsigned i = 0; i < 2; ++i) {
                         eyes.eyes[i].world = motion.eyes[i];
                         const auto& f = motion.fovs[i];
