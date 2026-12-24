@@ -1271,7 +1271,7 @@ DWORD WINAPI run(void*) {
                 voice_pool::play(wave.data(), wave.size());
         };
         // Each plays once its file is there; none is made up for one that is not.
-        const auto shooterOn = game_allies::ownSound("shooter_on.wav"), maskOn = game_allies::ownSound("mask_on.wav"),
+        const auto homeUse = game_allies::ownSound("home_use.wav"), shooterOn = game_allies::ownSound("shooter_on.wav"), maskOn = game_allies::ownSound("mask_on.wav"),
                    maskOff = game_allies::ownSound("mask_off.wav"), slamHits = game_allies::ownSound("slam.wav"),
                    takeoverIn = game_allies::ownSound("takeover_in.wav"), takeoverOut = game_allies::ownSound("takeover_out.wav");
         unsigned grabbed{};
@@ -5369,6 +5369,7 @@ DWORD WINAPI run(void*) {
                         if (const auto used = homePress.update(homeSpot, (origins.play() & buttonY) != 0);
                             used != home_spots::Spot::none) {
                             game_extras::use(used);
+                            soundOf(homeUse);
                             runtime.haptic(0, .6f, .08f);
                         }
                         // Off its balcony: down in the city.
