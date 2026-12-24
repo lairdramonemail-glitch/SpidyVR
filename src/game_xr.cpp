@@ -1270,6 +1270,10 @@ DWORD WINAPI run(void*) {
             if (!wave.empty())
                 voice_pool::play(wave.data(), wave.size());
         };
+        // Each plays once its file is there; none is made up for one that is not.
+        const auto shooterOn = game_allies::ownSound("shooter_on.wav"), maskOn = game_allies::ownSound("mask_on.wav"),
+                   maskOff = game_allies::ownSound("mask_off.wav"), slamHits = game_allies::ownSound("slam.wav"),
+                   takeoverIn = game_allies::ownSound("takeover_in.wav"), takeoverOut = game_allies::ownSound("takeover_out.wav");
         unsigned grabbed{};
         bool thingInHand[2]{}, rideMarked{};
         powers::TapX milesTap;
@@ -2224,6 +2228,7 @@ DWORD WINAPI run(void*) {
                             }
                             if (rider.update(frame.seconds, rideNow, can && black, pressed)) {
                                 darkFlash = 1;
+                                soundOf(takeoverOut);
                                 both(.8f, .3f);
                                 // Out of a dying body: Spider-Man dodges as he wakes, with the
                                 // game's own sound for it (the player's cue).
@@ -2250,6 +2255,7 @@ DWORD WINAPI run(void*) {
                                 const Vec3 look = motion.headPose.orientation.rotate({0, 0, -1});
                                 rideLook = std::hypot(look.x, look.z) > .1f ? normalized(Vec3{look.x, 0, look.z}) : Vec3{0, 0, -1};
                                 darkFlash = 1;
+                                soundOf(takeoverIn);
                                 both(1.f, .4f);
                                 message(3, 0, "Takeover: you are him (X and Y: back)");
                             } else if (wish.aims) {
@@ -2626,6 +2632,7 @@ DWORD WINAPI run(void*) {
                             if (fistSlam.update(frame.seconds, can && form == powers::Form::symbiote && !suitTakeover.view().on &&
                                                                    !grabPhases[0] && !grabPhases[1], at, tracked, fists)) {
                                 game_allies::slam();
+                                soundOf(slamHits);
                                 both(1.f, .35f);
                             }
                         }
@@ -2886,6 +2893,7 @@ DWORD WINAPI run(void*) {
                             runtime.haptic(webWrists.held(), .7f, .08f);
                             message(3, 0, "Web shooter: touch your other wrist with it");
                         } else if (did == Event::on) {
+                            soundOf(shooterOn);
                             runtime.haptic(0, 1.f, .12f);
                             runtime.haptic(1, 1.f, .12f);
                             message(3, 0, webWrists.ready() ? "Both web shooters are on" : "One web shooter on, one to go");
@@ -2930,6 +2938,8 @@ DWORD WINAPI run(void*) {
                                 !bareWrist && game_extras::wear(player.record, pulled == Unmask::Event::off);
                             runtime.haptic(0, asked ? 1.f : .2f, .14f);
                             runtime.haptic(1, asked ? 1.f : .2f, .14f);
+                            if (asked)
+                                soundOf(pulled == Unmask::Event::off ? maskOff : maskOn);
                         }
                         // The game did it: the outfit on, a weapon out of a hand.
                         const auto done = game_extras::done();
