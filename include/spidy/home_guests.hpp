@@ -25,7 +25,11 @@
 //
 // Engine independent (tests/core_tests.cpp).
 namespace spidy::guests {
-enum class Who : std::uint8_t { tobey, andrew, miles, cat, mj, count };
+// (Peter comes besides, when the player is Miles, Andrew, Tobey or Black Cat:
+// "peter spawn in the penthouse house wearing either his normal clothes or his
+// Spidey suit classic, damaged or extra damaged, or even the base game one", his
+// mask off. game_allies.cpp counts him busy when the player is anyone else.)
+enum class Who : std::uint8_t { tobey, andrew, miles, cat, mj, peter, count };
 constexpr unsigned most = static_cast<unsigned>(Who::count);
 constexpr bool spidey(unsigned who) {
     return who <= static_cast<unsigned>(Who::miles);
@@ -148,12 +152,14 @@ class Party {
         *this = {};
         dice_ = seed ? seed : 1;
         on_ = true;
-        const unsigned many = 1 + roll(most);
-        std::array<unsigned, most> order{0, 1, 2, 3, 4};
-        for (unsigned i = most - 1; i; --i)
+        constexpr unsigned others = static_cast<unsigned>(Who::peter);
+        const unsigned many = 1 + roll(others);
+        std::array<unsigned, others> order{0, 1, 2, 3, 4};
+        for (unsigned i = others - 1; i; --i)
             std::swap(order[i], order[roll(i + 1)]);
         for (unsigned i = 0; i < many; ++i)
             invited_ |= 1u << order[i];
+        invited_ |= 1u << others; // Peter, whenever he is not busy
         busy_ = busy;
         for (unsigned i = 0; i < most; ++i)
             if (((invited_ & ~busy) >> i) & 1u)

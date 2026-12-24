@@ -1596,10 +1596,19 @@ void stepTendrils(uint64_t now) {
 // Company at home (home_guests.hpp): five who may be there, each an actor put
 // together of the game's own (its body and head, and the sets of moves of the
 // town's people beside its own), in the player's files since December 23.
-constexpr const char* guestNames[guests::most] = {"Tobey", "Andrew", "Miles", "Black Cat", "MJ"};
+constexpr const char* guestNames[guests::most] = {"Tobey", "Andrew", "Miles", "Black Cat", "MJ", "Peter"};
 constexpr const char* guestPaths[guests::most] = {"spidy/guest_spider.actor", "spidy/guest_spider.actor",
                                                   "spidy/guest_miles.actor", "spidy/guest_cat.actor",
-                                                  "spidy/guest_mj.actor"};
+                                                  "spidy/guest_mj.actor", "spidy/guest_peter0.actor"};
+// Peter's clothes, one of five each visit: his own, the classic suit, that one
+// torn and torn worse, the game's Advanced Suit; his mask off in all.
+constexpr const char* peterPaths[] = {"spidy/guest_peter0.actor", "spidy/guest_peter1.actor", "spidy/guest_peter2.actor",
+                                      "spidy/guest_peter3.actor", "spidy/guest_peter4.actor"};
+unsigned peterWears{};
+int petersThere{};
+const char* guestPath(unsigned i) {
+    return i == static_cast<unsigned>(guests::Who::peter) ? peterPaths[peterWears] : guestPaths[i];
+}
 constexpr const char* propPaths[] = {nullptr, "characters/civilian/civ_att_phone_a.actor",
                                      "objects/cinematics/coffee_cup_cine/coffee_cup_cine.actor",
                                      "environment/props/manmade/eb_book_01/eb_book_01.actor"};
@@ -1770,7 +1779,10 @@ void stepGuests(const allies::Exchange& e, uint64_t now) {
     }
     // Those out with the player, or against him in training, are not in the
     // house besides.
-    const uint32_t busy = (wanted & 3u) | training | mineNow.load(); // (Pete is not Miles)
+    if (!petersThere)
+        petersThere = archivedAs(assetId(peterPaths[0]), 0, "Peter at home");
+    const uint32_t mine = mineNow.load();
+    const uint32_t busy = (wanted & 3u) | training | mine | (petersThere > 0 && (mine & 15u) ? 0u : 32u); // (Pete is not Miles)
     if (!party.on()) {
         if (!there)
             return;
@@ -1778,6 +1790,7 @@ void stepGuests(const allies::Exchange& e, uint64_t now) {
         LARGE_INTEGER ticks{};
         QueryPerformanceCounter(&ticks);
         party.begin(static_cast<uint32_t>(ticks.QuadPart * 2654435761ull >> 9), busy);
+        peterWears = static_cast<unsigned>((ticks.QuadPart * 2654435761ull >> 21) % std::size(peterPaths));
         guestAskCount = 0;
         guestSurveyTold = false;
         guestsIdleMs = now + 40000;
@@ -1830,7 +1843,7 @@ void stepGuests(const allies::Exchange& e, uint64_t now) {
         alignas(16) float m[16];
         if (!actor) {
             if (again) {
-                ask(guestPaths[i]);
+                ask(guestPath(i));
                 if (i < voiced) {
                     ask(modelPath(i));
                     ask(modelPath(i, true));
@@ -1838,7 +1851,7 @@ void stepGuests(const allies::Exchange& e, uint64_t now) {
                 for (unsigned p = 1; p < std::size(propPaths); ++p)
                     ask(propPaths[p]);
             }
-            const auto asset = assetOf(guestPaths[i]);
+            const auto asset = assetOf(guestPath(i));
             if (!asset || (i < voiced && !modelReady(i)))
                 continue;
             b = {};
