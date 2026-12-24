@@ -70,6 +70,7 @@
 #include "spidy/game_extras.hpp"
 #include "spidy/hang.hpp"
 #include "spidy/unmask.hpp"
+#include "spidy/black_cat.hpp"
 #include "spidy/steady_hud.hpp"
 #include "spidy/throw_aim.hpp"
 #include "spidy/vr_settings.hpp"
@@ -1659,6 +1660,13 @@ DWORD WINAPI run(void*) {
         home_spots::Leap homeLeap;
         int placeWanted{}; // of home_spots::venues; the penthouse for the tab's row
         bool peter{}; // he is out of the suit, in the shirt
+        // Black Cat is played (black_cat.hpp): no webs, no wheel, her grenades.
+        bool cat{}, catFinishKey{};
+        black_cat::Hand catHand;
+        black_cat::AutoLock catLock;
+        Vec3 catTrail[2][6]{};
+        float catTrailDt[6]{};
+        unsigned catTrailAt{}, catBurstsSeen{};
         float peterLeap{}; // his leap to a point: the zip's webs are hidden for so long
         // And the moments it slows by itself (a finisher, a called blow, a
         // thug pulled in the air, a perfect dodge).
@@ -2579,7 +2587,9 @@ DWORD WINAPI run(void*) {
                         if (change) {
                             // On or off, whenever he likes (the player, December 22).
                             const bool on = game_extras::form() != powers::Form::symbiote;
-                            if (game_extras::form() == powers::Form::miles && game_extras::bare()) {
+                            if (game_extras::form() == powers::Form::cat)
+                                message(3, 0, "Black Cat has no symbiote");
+                            else if (game_extras::form() == powers::Form::miles && game_extras::bare()) {
                                 // Miles as he is suits up into Spider-Man (the player,
                                 // December 23: "you select npc miles you turn into
                                 // spiderman"); the mask takes him back.
@@ -2651,7 +2661,8 @@ DWORD WINAPI run(void*) {
                                 game_shooter::GadgetCommand webShots;
                                 wheelShooter(&webShots);
                             }
-                            message(3, 0, form == powers::Form::miles      ? "Miles: the wheel has webs, Pete and the electric web"
+                            message(3, 0, form == powers::Form::cat        ? "Black Cat: smoke at your chest, flashbang at your left side"
+                                          : form == powers::Form::miles      ? "Miles: the wheel has webs, Pete and the electric web"
                                           : form == powers::Form::symbiote ? "Symbiote: strong hands, finishers always ready"
                                                                            : "Spider-Man: gadgets on the wheel");
                         }
@@ -2674,7 +2685,8 @@ DWORD WINAPI run(void*) {
                         }
                         game_allies::powers(form, powerIs, covers);
                         const auto seen = game_allies::powersSeen();
-                        game_extras::unseen(form == powers::Form::miles && seen.cloaked);
+                        game_extras::unseen((form == powers::Form::miles && seen.cloaked) ||
+                                             (form == powers::Form::cat && game_allies::catSeen().hidden));
                         // The player's own sounds for them.
                         if (const bool cloaked = form == powers::Form::miles && seen.cloaked; cloaked != cloakWas) {
                             cloakWas = cloaked;
@@ -2830,6 +2842,10 @@ DWORD WINAPI run(void*) {
                         pinAsk = .07f;
                         runtime.haptic(1, .25f, .03f);
                     }
+                    // She locks on by herself to whoever is close.
+                    if (catLock.update(frame.seconds, cat && !flatScreen && !calibrationInput, yTarget != 0,
+                                       length(yPoint - motion.headPose.position), cuePinned, clicked.tap))
+                        pinAsk = .07f;
                     const int crouchWas = crouch.stage();
                     const float crouchDrop = crouch.update(
                         frame.seconds, crouchClick, standsHere && !frame.jump && !wasOnSurface,
@@ -2889,7 +2905,7 @@ DWORD WINAPI run(void*) {
                         const float triggers[2]{frame.hands[0].trigger, frame.hands[1].trigger};
                         const bool webs[2]{swingState.webs[0].attached != 0,
                                            swingState.webs[1].attached != 0};
-                        suitPress.update(frame.seconds, gesturesPlay && !peter, frame.head, grips, gripsTracked,
+                        suitPress.update(frame.seconds, gesturesPlay && !peter && !cat, frame.head, grips, gripsTracked,
                                          triggers, webs);
                         for (unsigned i = 0; i < 2; ++i)
                             if (suitPress.hands() & (1u << i))
@@ -2908,6 +2924,7 @@ DWORD WINAPI run(void*) {
                     game_extras::player(player.record);
                     // Peter, in the shirt (the player, December 22): web shots and no
                     // gadget, no web to swing from; he runs, jumps and climbs.
+                    cat = spiderMan && player.record && game_extras::form() == powers::Form::cat;
                     if (const bool now = spiderMan && player.record && game_extras::peter(); now != peter) {
                         peter = now;
                         if (peter && wheelShooter && shooterStarted) {
@@ -2917,6 +2934,60 @@ DWORD WINAPI run(void*) {
                         }
                         message(3, 0, peter ? "Peter: right stick up leaps, click it to lock on"
                                             : "Spider-Man again: webs and gadgets");
+                    }
+                    // Black Cat's grenades: the chest for smoke, her left side for a
+                    // flashbang; closed again it is held, and let go of it flies.
+                    {
+                        catTrailAt = (catTrailAt + 1) % 6;
+                        catTrailDt[catTrailAt] = frame.seconds;
+                        for (unsigned i = 0; i < 2; ++i)
+                            catTrail[i][catTrailAt] = motion.grips[i].position;
+                        const float squeezes[2]{std::max(frame.hands[0].squeeze, frame.hands[0].trigger),
+                                                std::max(frame.hands[1].squeeze, frame.hands[1].trigger)};
+                        const auto did = catHand.update(frame.seconds, cat && gesturesPlay && !phone.open(), frame.head, grips,
+                                                        gripsTracked, squeezes, values.seated);
+                        using Event = black_cat::Hand::Event;
+                        if (did == Event::grabbed) {
+                            runtime.haptic(catHand.hand(), .7f, .08f);
+                            message(3, 0, catHand.item() == black_cat::Item::flash ? "Flashbang: squeeze again, let go to throw"
+                                                                                   : "Smoke: squeeze again, let go to throw");
+                        } else if (did == Event::readied) {
+                            runtime.haptic(catHand.hand(), .5f, .05f);
+                        } else if (did == Event::thrown) {
+                            const int i = catHand.threwWith();
+                            // Over the last five frames, a touch harder than the hand.
+                            const unsigned old = (catTrailAt + 1) % 6;
+                            float over{};
+                            for (unsigned k = 0; k < 6; ++k)
+                                over += k != old ? catTrailDt[k] : 0;
+                            const Vec3 goes = over > .01f ? (catTrail[i][catTrailAt] - catTrail[i][old]) * (1.35f / over) : Vec3{};
+                            game_allies::catThrow(static_cast<unsigned>(catHand.threw()), motion.grips[i].position, goes);
+                            runtime.haptic(i, 1.f, .1f);
+                        }
+                        game_allies::catHold(static_cast<unsigned>(catHand.item()),
+                                             catHand.hand() >= 0 ? motion.grips[catHand.hand()].position : Vec3{});
+                        for (unsigned i = 0; i < 2; ++i)
+                            if (catHand.hands() & (1u << i))
+                                controller.hands[i].squeeze = controller.hands[i].trigger = 0;
+                        if (cat) {
+                            if (const auto seenCat = game_allies::catSeen(); seenCat.bursts != catBurstsSeen) {
+                                catBurstsSeen = seenCat.bursts;
+                                runtime.haptic(0, .9f, .15f);
+                                runtime.haptic(1, .9f, .15f);
+                            }
+                            // Y and B with him close: her takedown, not Spider-Man's finisher.
+                            const bool both = (frame.buttons & buttonY) && (frame.buttons & buttonB) && yTarget &&
+                                              length(yPoint - motion.headPose.position) < 5;
+                            if (both && !catFinishKey) {
+                                game_allies::catFinish(yTarget);
+                                runtime.haptic(0, 1.f, .2f);
+                                runtime.haptic(1, 1.f, .2f);
+                                game_fp::note("cat: her takedown");
+                            }
+                            catFinishKey = both;
+                            if (both)
+                                controller.buttons &= ~static_cast<uint32_t>(buttonY | buttonB);
+                        }
                     }
                     // His web shooters: chosen from the suits he has none on, and
                     // draws them from his left side (web_shooters.hpp).
@@ -2954,7 +3025,7 @@ DWORD WINAPI run(void*) {
                             if (dry && !dryWas[i])
                                 runtime.haptic(i, .2f, .04f);
                             dryWas[i] = dry;
-                            if (bareNow)
+                            if (bareNow || cat)
                                 balls = 0;
                             if (webWrists.hands() & (1u << i))
                                 controller.hands[i].squeeze = 0;
@@ -2962,7 +3033,7 @@ DWORD WINAPI run(void*) {
                     }
                     {
                         const float squeezes[2]{frame.hands[0].squeeze, frame.hands[1].squeeze};
-                        const bool calm = gesturesPlay && !fightLately && !swingState.webs[0].attached &&
+                        const bool calm = gesturesPlay && !cat && !fightLately && !swingState.webs[0].attached &&
                                           !swingState.webs[1].attached && !grabPhases[0] && !grabPhases[1] &&
                                           !phone.open();
                         const auto pulled = unmask.update(calm, frame.head, grips, gripsTracked, squeezes);
@@ -4012,7 +4083,7 @@ DWORD WINAPI run(void*) {
                         if (input.focused && wallStand)
                             input.asks |= 1024u;
                         // Peter: no webs.
-                        if (input.focused && peter)
+                        if (input.focused && (peter || cat))
                             input.asks |= 2048u;
                         // HANG: up and down the web (bits 6 to 8); the stick steers no swing.
                         if (input.focused && hang.on()) {
@@ -5442,7 +5513,7 @@ DWORD WINAPI run(void*) {
                             }
                             if (!y)
                                 pullTaken = false;
-                            else if (!pullKey && yTarget && !(origins.play() & buttonB) && immersive && swingFresh && !peter && !phone.open() &&
+                            else if (!pullKey && yTarget && !(origins.play() & buttonB) && immersive && swingFresh && !peter && !cat && !phone.open() &&
                                      !gadgetWheel.open() && !calibrationInput && !homePress.taken() &&
                                      !(named & game_pad::NamedPress::controlY) &&
                                      length(yPoint - motion.headPose.position) > 2.2f) {
@@ -5496,7 +5567,7 @@ DWORD WINAPI run(void*) {
                         }
                         // The game's Y: the player's, and after a tap the time the
                         // hero takes to turn to what they look at.
-                        walk.interact = interactStep.pressed() && !(peter && fight); // no web strike of Peter's
+                        walk.interact = interactStep.pressed() && !((peter || cat) && fight); // no web strike of Peter's
                         // What the game names now, for a pull (below). Not in the pad
                         // layer: there the player presses the game's own buttons.
                         const auto asked = layerOn ? prompt_buttons::Demand{} : game_prompts::demand();
@@ -5652,7 +5723,7 @@ DWORD WINAPI run(void*) {
                         const bool byX = gadgetWheel.holding() && !callTaken && !swingState.webs[0].attached &&
                                          !swingState.webs[1].attached && !grabPhases[0] && !grabPhases[1] &&
                                          !(named & game_pad::NamedPress::controlX);
-                        const bool pulled = (yanked || byX) && playing && !peter;
+                        const bool pulled = (yanked || byX) && playing && !peter && !cat;
                         // A yank at a thing the game is prompting both triggers for
                         // sends those (its LT + RT for a vent as readily as its
                         // LB + RB for a door): the gesture is the player's first way
@@ -5706,15 +5777,15 @@ DWORD WINAPI run(void*) {
                         if (walk.heal && !healing)
                             feel(body_haptics::Kind::heal);
                         if (walk.zip && !zipping)
-                            feel(peter ? body_haptics::Kind::leap : body_haptics::Kind::zip);
+                            feel(peter || cat ? body_haptics::Kind::leap : body_haptics::Kind::zip);
                         // Peter leaps there: the game's own zip onto a perch, and none of
                         // its webs seen (the player, December 24: "a parkour leap lunging
                         // to that point ending with a perch").
-                        if (peter && walk.zip && !zipping)
+                        if ((peter || cat) && walk.zip && !zipping)
                             game_fp::note("peter: leaps to the point");
-                        peterLeap = peter && (walk.zip || walk.aim) ? 2.5f
+                        peterLeap = (peter || cat) && (walk.zip || walk.aim) ? 2.5f
                                                                      : std::max(0.f, peterLeap - std::clamp(frame.seconds, 0.f, .1f));
-                        if (peterLeap > 0 || (peter && fightLately)) {
+                        if (peterLeap > 0 || ((peter || cat) && fightLately)) {
                             native_webs::hideHands();
                             game_extras::leaping();
                         }
@@ -5918,7 +5989,7 @@ DWORD WINAPI run(void*) {
                                                       m.timed};
                             const bool suit = game_extras::form() == powers::Form::symbiote && !rider.in();
                             const auto before = autoDodge.dodges();
-                            if (autoDodge.update(frame.seconds, playing && !calibrationInput && !peter && !walk.dodge,
+                            if (autoDodge.update(frame.seconds, playing && !calibrationInput && !peter && !cat && !walk.dodge,
                                                  heroHealth.fraction(), motion.headPose.position, {blows.data(), count}, suit)) {
                                 walk.dodge = true;
                                 walk.right = dot(autoDodge.way(), motion.walkRightAxis);
@@ -6012,7 +6083,7 @@ DWORD WINAPI run(void*) {
                             if (miles)
                                 places = static_cast<uint8_t>(1u | 1u << powers::milesPete | 1u << powers::milesChain);
                             const auto chosen =
-                                gadgetWheel.update(frame.seconds, x, offered && steering && !calibrationInput && !peter,
+                                gadgetWheel.update(frame.seconds, x, offered && steering && !calibrationInput && !peter && !cat,
                                                    frame.hands[hand].grip.position, frame.head.position, places);
                             const bool called = callTaken;
                             if (callOver)

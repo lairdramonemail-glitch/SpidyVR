@@ -1,6 +1,7 @@
 // The other two Spider-Men in the game (game_allies.hpp).
 #include "spidy/easy_prompts.hpp"
 #include "spidy/game_extras.hpp"
+#include "spidy/black_cat.hpp"
 #include "spidy/game_allies.hpp"
 #include "spidy/allies.hpp"
 #include "spidy/rival.hpp"
@@ -2284,6 +2285,117 @@ void silence(uintptr_t actor) {
         if (const auto id = value<uint32_t>(sources + 0x48 + k * 12ull))
             at<void(__fastcall*)(uint32_t, const char*)>(silenceRva)(id, "Spidy");
 }
+// Black Cat's grenades (black_cat.hpp; game_grab.cpp flies them and lets them go
+// off): the one in her hand or in the air, the game's flashbang as the mod
+// installed it, and at a burst her effects, which are the game's own for her
+// (spidy/cat_effects.actor), told to go off by the events the game tells them.
+constexpr const char* catGrenadePath = "spidy/cat_flashbang.actor";
+constexpr const char* catEffectsPath = "spidy/cat_effects.actor";
+constexpr uintptr_t eventNameRva = 0x1aed320;
+constexpr Check eventNameCheck{eventNameRva,
+                               {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xec, 0x30, 0x48}};
+SRWLOCK catLock = SRWLOCK_INIT;
+struct {
+    uint32_t throws{}, item{}, finishes{}, held{};
+    Vec3 from{}, goes{}, hand{};
+    uint64_t victim{};
+} catWish;
+game_allies::CatSeen catNowSeen;
+void stepCatOut(const allies::Exchange& e, uint64_t now) {
+    static int there{}, events{};
+    static uint64_t askedAt{}, burstMs{}, stopMs{};
+    static uint32_t grenade{}, effects{}, bursts{}, finishes{}, sends{}, kind{};
+    static Vec3 spot{};
+    if (!there)
+        there = archivedAs(assetId(catGrenadePath), 0, "Black Cat's grenade");
+    AcquireSRWLockShared(&catLock);
+    const auto wish = catWish;
+    ReleaseSRWLockShared(&catLock);
+    AcquireSRWLockExclusive(&catLock);
+    catNowSeen = {e.catFlies, e.catBursts, e.catBurst, e.catHidden != 0};
+    ReleaseSRWLockExclusive(&catLock);
+    // The one she ends falls as one of the game's takedowns has him fall.
+    if (wish.finishes != finishes) {
+        finishes = wish.finishes;
+        constexpr const char* falls[] = {"React_Kill_Neckslam", "React_StealthKill_Flip"};
+        if (const auto anim = wish.victim ? animOf(static_cast<uintptr_t>(wish.victim)) : 0) {
+            uint32_t made{};
+            at<void*(__fastcall*)(uintptr_t, uint32_t*, uint32_t, uint32_t, float, void*)>(playRva)(
+                anim, &made, nameHash(falls[finishes & 1u]), 0, .1f, nullptr);
+            game_fp::note(made && !(made & 0x80000000u) ? "cat: he falls to her takedown" : "cat: he has not that fall");
+        }
+    }
+    if (there <= 0)
+        return;
+    const bool wanted = e.form == static_cast<uint32_t>(powers::Form::cat);
+    if (wanted && now - askedAt > 4000) {
+        askedAt = now;
+        ask(catGrenadePath);
+        ask(catEffectsPath);
+    }
+    const auto put = [&](uint32_t& handle, const char* path, Vec3 where) {
+        allies::Pose pose;
+        pose.position = where;
+        pose.forward = {0, 0, 1};
+        alignas(16) float m[16];
+        matrixOf(pose, 0, m);
+        const auto actor = actorOf(handle);
+        if (!actor) {
+            const auto asset = assetOf(path);
+            handle = asset ? create(asset, m) : 0;
+        } else if (const auto instance = value<uintptr_t>(actor)) {
+            at<void(__fastcall*)(uintptr_t, const float*, uintptr_t)>(setMatrixRva)(instance, m, instance + 0x70);
+        }
+    };
+    const auto drop = [](uint32_t& handle) {
+        if (handle && actorOf(handle))
+            at<void(__fastcall*)(uint32_t)>(removeRva)(handle);
+        handle = 0;
+    };
+    if (e.catFlies)
+        put(grenade, catGrenadePath, e.catAt);
+    else if (wish.held)
+        put(grenade, catGrenadePath, wish.hand);
+    else
+        drop(grenade);
+    if (!events)
+        events = same(heroEventCheck) && same(eventNameCheck) ? 1 : -1;
+    using Send = uintptr_t(__fastcall*)(uintptr_t, uint32_t, uint32_t, const uint32_t*, int32_t, uint8_t, uint64_t, uint32_t, uint8_t, float, float,
+                                        uint64_t, uint64_t);
+    const auto script = [&](const char* name) {
+        uint32_t him = effects;
+        if (const auto made = at<Send>(heroEventRva)(base + eventSystem, 0xe4f1e4e7u, him, &him, 1, 0, 0, 0, 0, 0.f, 0.f, 0, 0))
+            at<void(__fastcall*)(uintptr_t, const char*)>(eventNameRva)(made, name);
+    };
+    if (e.catBursts != bursts) {
+        bursts = e.catBursts;
+        drop(effects);
+        kind = e.catBurst;
+        spot = e.catBurstAt;
+        burstMs = now;
+        stopMs = now + (kind == static_cast<uint32_t>(black_cat::Item::flash) ? 2500u : static_cast<unsigned>(black_cat::smokeSeconds * 1000));
+        sends = 0;
+    }
+    if (!burstMs || events < 0)
+        return;
+    if (now > stopMs) {
+        drop(effects);
+        burstMs = 0;
+        return;
+    }
+    put(effects, catEffectsPath, spot);
+    // Once it has had a moment to be there.
+    if (!actorOf(effects) || sends || now - burstMs < 60)
+        return;
+    ++sends;
+    if (kind == static_cast<uint32_t>(black_cat::Item::flash)) {
+        at<Send>(heroEventRva)(base + eventSystem, 0x69e2f5deu, effects, nullptr, 0, 0, 0, 0, 1, 0.f, 0.f, 0, 0);
+    } else {
+        for (const char* name : {"prototype_smoke_start", "prototype_smoke_stack_1m", "prototype_smoke_stack_2m", "prototype_smoke_stack_5m"})
+            script(name);
+    }
+    game_fp::note(kind == static_cast<uint32_t>(black_cat::Item::flash) ? "cat: the flash is shown" : "cat: the smoke is shown");
+}
 std::atomic<uint32_t> heroSounds{};
 void stepHeroSounds() {
     const auto what = heroSounds.exchange(0);
@@ -3004,6 +3116,14 @@ bool step(bool inGame) {
             if (!waiting && ((training >> i) & 1u) && !trainees[i].handle)
                 e.ring = 2.6f;
         askForGuests(e);
+        AcquireSRWLockShared(&catLock);
+        e.catThrows = catWish.throws;
+        e.catItem = catWish.item;
+        e.catFinishes = catWish.finishes;
+        e.catFrom = catWish.from;
+        e.catGoes = catWish.goes;
+        e.catVictim = catWish.victim;
+        ReleaseSRWLockShared(&catLock);
         AcquireSRWLockShared(&rideLock);
         e.ride = rideWish;
         e.eyes = gazeFrom;
@@ -3023,6 +3143,7 @@ bool step(bool inGame) {
         stepTraining(e, now);
         stepBlast(e, now);
         stepTendrils(now);
+        stepCatOut(e, now);
         stepGuests(e, now);
         stepShooter(now);
         stepHeroSounds();
@@ -3456,6 +3577,33 @@ void game_allies::ironArms(uint32_t actor) {
 }
 unsigned game_allies::enemiesClose() {
     return closeNow.load();
+}
+void game_allies::catThrow(unsigned item, Vec3 from, Vec3 goes) {
+    AcquireSRWLockExclusive(&catLock);
+    ++catWish.throws;
+    catWish.item = item;
+    catWish.from = from;
+    catWish.goes = goes;
+    catWish.held = 0;
+    ReleaseSRWLockExclusive(&catLock);
+}
+void game_allies::catHold(unsigned item, Vec3 at) {
+    AcquireSRWLockExclusive(&catLock);
+    catWish.held = item;
+    catWish.hand = at;
+    ReleaseSRWLockExclusive(&catLock);
+}
+void game_allies::catFinish(uint64_t victim) {
+    AcquireSRWLockExclusive(&catLock);
+    ++catWish.finishes;
+    catWish.victim = victim;
+    ReleaseSRWLockExclusive(&catLock);
+}
+game_allies::CatSeen game_allies::catSeen() {
+    AcquireSRWLockShared(&catLock);
+    const auto out = catNowSeen;
+    ReleaseSRWLockShared(&catLock);
+    return out;
 }
 bool game_allies::callPete() {
     const bool comes = !peteOut.load();

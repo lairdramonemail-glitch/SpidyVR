@@ -150,6 +150,15 @@ void himself(uint32_t mask);
 unsigned enemiesClose();
 // Pete from the wheel of Miles: called, or sent away again. True: he comes. Any thread.
 bool callPete();
+// Black Cat's grenades and finishers (black_cat.hpp).
+struct CatSeen {
+    unsigned flies{}, bursts{}, burst{};
+    bool hidden{};
+};
+void catThrow(unsigned item, Vec3 from, Vec3 velocity);
+void catHold(unsigned item, Vec3 at);
+void catFinish(std::uint64_t victim);
+CatSeen catSeen();
 // The Iron Spider's arms, out (their actor's handle; 0: in): they fight for him.
 void ironArms(uint32_t actor);
 // The second's better suit is there (the "Enhanced TASM 2" mod).
