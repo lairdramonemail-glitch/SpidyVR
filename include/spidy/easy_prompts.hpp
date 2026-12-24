@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
 // The prompts that are mashed, and the ones of the stick, pass by themselves; one
 // that asks for a press is still the player's (his, December 23: "disable the
