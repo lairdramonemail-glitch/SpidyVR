@@ -3224,6 +3224,17 @@ std::vector<uint8_t> game_allies::ownSound(const char* name) {
 int game_allies::archived(const char* path, const char* what) {
     return archivedAs(assetId(path), 0, what);
 }
+bool game_allies::modelHere(const char* path, bool asks) {
+    if (!ready)
+        return true;
+    __try {
+        if (asks)
+            ask(path);
+        return at<bool(__fastcall*)(uint64_t)>(modelReadyRva)(assetId(path));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return true;
+    }
+}
 void game_allies::install(uintptr_t gameBase) {
     base = gameBase;
     readVoices();

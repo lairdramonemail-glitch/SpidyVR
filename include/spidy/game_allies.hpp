@@ -160,6 +160,9 @@ std::vector<uint8_t> ownSound(const char* name);
 // Whether the game's archives hold this asset in this size (a mod's): 1, -1
 // for another, 0 not known yet. `what`: its name for the log.
 int archived(const char* path, const char* what);
+// This model asked for, and whether it is there to be put on by now. On the game's
+// update thread.
+bool modelHere(const char* path, bool asks);
 // The game plays a scene of its own now (a cutscene, a load): they are gone for
 // as long, and beside him again after. Each frame; any thread.
 void scene(bool on);

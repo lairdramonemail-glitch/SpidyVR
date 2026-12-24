@@ -95,6 +95,45 @@ bool secondThere() {
 bool isSecond(const char* suit) {
     return suit && !std::strcmp(suit, secondPeter) && secondThere();
 }
+// The Iron Spider with his mask off: the suit on, and his face (the player, December
+// 24: "take off the mask for that skin put Peter's face"). In the place of a suit
+// that only the story's end has, torn, with his face as well.
+constexpr const char* bareIron = "spiderman_antiock_damaged";
+bool bareIronThere() {
+    static std::atomic<int> known{};
+    if (!known.load())
+        known = game_allies::archived("spidy/iron_face.config", "the Iron Spider's face");
+    return known.load() > 0;
+}
+bool isIron(const char* suit) {
+    return suit && (!std::strcmp(suit, ironSuit) || (!std::strcmp(suit, bareIron) && bareIronThere()));
+}
+// What each of them is drawn with. A suit was put on as soon as its list of parts
+// was there; with the model still on its way he was a box ("the Peter model turned
+// into a box", December 24).
+struct Drawn {
+    const char *suit, *model;
+};
+constexpr Drawn drawnWith[] = {
+    {civilianSuit, "characters/hero/hero_spiderman_photo/hero_spiderman_photo.model"},
+    {secondPeter, "characters/hero/hero_peterparker/hero_peterparker_body_outdoor.model"},
+    {secondPeter, "characters/hero/hero_peterparker/heads/hero_peterparker_head.model"},
+    {"spidermanblack", "characters/hero/hero_blackhedge/hero_blackhedge.model"},
+    {"spiderman_iw", "characters/hero/hero_spiderman_iw/hero_spiderman_iw.model"},
+    {"spiderman_mcu", "characters/hero/hero_spiderman_mcu/hero_spiderman_mcu.model"},
+    {bareIron, "characters/hero/hero_spiderman_antiock/hero_spiderman_antiock_damaged.model"},
+    {"spiderman_classic", "characters/hero/hero_spiderman_classic/hero_spiderman_classic.model"},
+    {"spiderman_classic_damaged", "characters/hero/hero_spiderman_classic/hero_spiderman_classic_damaged.model"},
+    {"spiderman_classic_lightdamaged", "characters/hero/hero_spiderman_classic/hero_spiderman_classic_lightdamaged.model"},
+};
+// All the models of a suit are there.
+bool drawable(const char* suit, bool asks) {
+    bool all = true;
+    for (const auto& d : drawnWith)
+        if (!std::strcmp(d.suit, suit))
+            all = game_allies::modelHere(d.model, asks) && all;
+    return all;
+}
 // Miles with his mask off: Miles as the story has him, in his street clothes,
 // installed in the Resilient suit's place ("put miles from the story as a
 // playable suit", December 23; the "Unmasked Miles" mod was there before, which
@@ -149,7 +188,7 @@ struct Change {
     char path[pathSize]{};
     char name[64]{};
     uint64_t id{};
-    uint64_t since{};
+    uint64_t since{}, asked{};
     bool on{};
 } change;
 bool suitMissed{}; // the last suit asked for never loaded
@@ -995,13 +1034,20 @@ void stepForm() {
     inTorn = worn && !change.on && !std::strcmp(worn, tornSuit);
     // The Iron Spider is over with any other suit put on.
     static int notIron{};
-    notIron = ironOn.load() && worn && !change.on && std::strcmp(worn, ironSuit) ? notIron + 1 : 0;
+    notIron = ironOn.load() && worn && !change.on && !isIron(worn) ? notIron + 1 : 0;
     if (notIron >= 3) {
         ironOn = false;
         game_fp::note("iron spider: another suit was put on");
     }
     starkNow = worn && !std::strcmp(worn, starkSuit);
-    ironNow = worn && !std::strcmp(worn, ironSuit);
+    ironNow = isIron(worn);
+    // The two Peters and what they turn into are kept at hand, the menu's choice of
+    // one too.
+    if (static uint64_t keptMs{}; now - keptMs > 20000) {
+        keptMs = now;
+        for (const char* one : {civilianSuit, secondPeter, blackSuits[0], ironSuit})
+            drawable(one, true);
+    }
     secondNow = isSecond(worn);
     // A mission failed, a load: the game has put his saved suit back on, and he was
     // the symbiote (the player, December 24: "when I fail a mission as symbiote it
@@ -1190,8 +1236,9 @@ void stepOutfit() {
         const char* now = system && record ? wearing(system, record) : nullptr;
         // Miles has a face of his own to show, if that mod is there.
         const bool miles = !blackOn.load() && (powers::milesSuit(now) || bareNow.load());
-        const bool second = !miles && !blackOn.load() && secondThere() && now && (isSecond(now) || !std::strcmp(now, starkSuit) || !std::strcmp(now, ironSuit));
-        const char* const without = miles ? bareMiles : second ? secondPeter : civilianSuit;
+        const bool second = !miles && !blackOn.load() && secondThere() && now && (isSecond(now) || !std::strcmp(now, starkSuit) || isIron(now));
+        const bool iron = !miles && !blackOn.load() && isIron(now) && bareIronThere();
+        const char* const without = miles ? bareMiles : iron ? bareIron : second ? secondPeter : civilianSuit;
         const bool inShirt = now && !std::strcmp(now, without);
         const bool can = !miles || bareMilesThere();
         if (!can)
@@ -1199,7 +1246,7 @@ void stepOutfit() {
         // Already so: down with the suit on, or up in the shirt.
         if (system && can && !(now && inShirt == civilian)) {
             // Each Peter has his own suit to go back to.
-            if (civilian && now && !second) {
+            if (civilian && now && !second && !iron) {
                 std::snprintf(suitBefore, sizeof(suitBefore), "%s", now);
                 keepSuit(true);
             }
@@ -1211,6 +1258,7 @@ void stepOutfit() {
             std::snprintf(change.name, sizeof(change.name), "%s",
                           civilian        ? without
                           : miles && !powers::milesSuit(suitBefore) ? "spiderman_spiderverse"
+                          : iron            ? ironSuit
                           : second          ? starkSuit
                           : suitBefore[0] ? suitBefore
                                           : suits[0]);
@@ -1237,6 +1285,11 @@ void stepOutfit() {
             std::snprintf(line, sizeof(line), "outfit: %s never loaded", change.name);
             game_fp::note(line);
         }
+        return;
+    }
+    if (now - change.since < 5000 && !drawable(change.name, now - change.asked > 1000)) {
+        if (now - change.asked > 1000)
+            change.asked = now;
         return;
     }
     change.on = false;
