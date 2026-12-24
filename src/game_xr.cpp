@@ -1847,7 +1847,7 @@ DWORD WINAPI run(void*) {
                 vr_settings::fixedMomentumForwardLean * .0174532925f);
             rig.wallDistance(static_cast<float>(vr_settings::fixedWallDistance) / 100.f);
             rig.automaticFlips(realisticFlips(values));
-            native_hud::setSize(values.hud);
+            native_hud::setSize(game_extras::booting() ? std::max(values.hud, 2) : values.hud);
             native_gpu::wantHudLayer(values.steadyHud && values.hud > 0);
             near_clip::set(values.nearClipMm);
             recording_fov::set(values.recordingFov);
@@ -2556,7 +2556,7 @@ DWORD WINAPI run(void*) {
                                 ++covers;
                                 both(1.f, .2f);
                             } else if (game_extras::stark()) {
-                                // The Stark suit's is the Iron Spider, and back.
+                                // The Stark suit's is the Iron Spider's arms, out and in.
                                 const bool out = !game_extras::iron();
                                 const bool asked = game_extras::ironSpider(out);
                                 static const auto ironComes = game_allies::ownSound("iron_on.wav"), ironGoes = game_allies::ownSound("iron_off.wav");
@@ -2564,7 +2564,7 @@ DWORD WINAPI run(void*) {
                                     voice_pool::play(wave.data(), wave.size());
                                 darkFlash = asked ? .6f : darkFlash;
                                 both(asked ? 1.f : .2f, .35f);
-                                message(3, 0, !asked ? "Iron Spider: not now" : out ? "Iron Spider: on" : "Stark suit: back on");
+                                message(3, 0, !asked ? "Iron Spider: not now" : out ? "Iron Spider: on" : "Iron Spider: off");
                             } else if (suitTakeover.start(on)) {
                                 // The player's own sound for it, else the one made here.
                                 static const auto sound = [](const char* name, bool coming) {

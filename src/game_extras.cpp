@@ -76,10 +76,23 @@ constexpr const char* modSuits[] = {"spiderman_reza_definitive_symbiote", "spide
 // The game gives only the suits of its own list, so Reza's symbiote suit never
 // came ("wrong suit", December 23): it is installed in the black suit's place.
 constexpr const char* blackSuits[] = {"spidermanblack", "spiderman_blackhedge", "spiderman_reza_definitive_symbiote"};
-// With the Stark suit on, the four buttons are no symbiote but the Iron Spider,
-// its arms out until the next time (the player, December 23).
-constexpr const char *starkSuit = "spiderman_mcu", *ironSuit = "spiderman_iw";
+// With the Stark suit on, the four buttons are no symbiote but the Iron Spider:
+// that suit itself, the arms out until the next time (the player, December 24:
+// "iron spider is gonna be the stark suit not the no way home one").
+constexpr const char* starkSuit = "spiderman_mcu";
 constexpr const char* civilianSuit = "spiderman_casual";
+// The other Peter, whose suit that one is: other clothes, no symbiote. He is
+// installed in the electrically insulated suit's place.
+constexpr const char* secondPeter = "spiderman_electroproof";
+bool secondThere() {
+    static std::atomic<int> known{};
+    if (!known.load())
+        known = game_allies::archived("spidy/second_peter.config", "the other Peter");
+    return known.load() > 0;
+}
+bool isSecond(const char* suit) {
+    return suit && !std::strcmp(suit, secondPeter) && secondThere();
+}
 // Miles with his mask off: Miles as the story has him, in his street clothes,
 // installed in the Resilient suit's place ("put miles from the story as a
 // playable suit", December 23; the "Unmasked Miles" mod was there before, which
@@ -107,7 +120,7 @@ bool wornKnown{};
 std::atomic<bool> people{}, peterNow{}, bareNow{}; // bareNow: Miles, his mask off
 std::atomic<uint32_t> formIs{};
 std::atomic<int> blackAsked{};
-std::atomic<bool> blackOn{}, unseenNow{}, starkNow{}, ironOn{};
+std::atomic<bool> blackOn{}, unseenNow{}, starkNow{}, ironOn{}, secondNow{};
 std::atomic<int> ironAsked{};
 std::atomic<uint64_t> provokedMs{};
 std::atomic<uint64_t> hero{};
@@ -254,14 +267,23 @@ int fits(uintptr_t worn, uintptr_t config) {
 std::optional<bool> inShirt(uintptr_t system, uint64_t record) {
     if (!wornKnown || !system)
         return {};
-    char path[pathSize];
-    pathOf(civilianSuit, path);
-    const auto config = configOf(system, idOf(path));
-    const auto worn = config ? wornInventory(record) : 0;
-    if (!worn)
+    const auto worn = wornInventory(record);
+    bool known{};
+    for (const char* clothes : {civilianSuit, secondPeter}) {
+        if (clothes == secondPeter && !secondThere())
+            continue;
+        char path[pathSize];
+        pathOf(clothes, path);
+        const auto config = worn ? configOf(system, idOf(path)) : 0;
+        if (!config)
+            continue;
+        known = true;
+        if (const int n = fits(worn, config); n > 0 && n % 100 == 0)
+            return true;
+    }
+    if (!known)
         return {};
-    const int n = fits(worn, config);
-    return n > 0 && n % 100 == 0;
+    return false;
 }
 bool busyNow();
 // In the shirt people pass him by. The game forgets it with each new actor of
@@ -587,7 +609,7 @@ void stepIron(uint64_t now) {
         const auto running = [&] {
             return *reinterpret_cast<const uint32_t*>(items + 0xd110) != 0;
         };
-        const bool worn = ironOn.load() && !starkNow.load() && !ironAsked.load() && !change.on;
+        const bool worn = ironOn.load() && starkNow.load() && !ironAsked.load() && !change.on;
         if (!ironOn.load()) {
             if (ironRuns) {
                 ironRuns = false;
@@ -632,6 +654,86 @@ void stepIron(uint64_t now) {
         game_fp::note("iron spider: its power failed, the suit alone");
     }
 }
+// "System loading": what his mask's display does as he first puts it on in the
+// game's opening (the player, December 24: "when I go iron spider I want that pop
+// up"). Three of the game's own: its pictures loaded (733870), shown and played
+// (7338c0), and taken away with them (7339c0).
+constexpr uintptr_t bootLoadRva = 0x733870, bootShowRva = 0x7338c0, bootHideRva = 0x7339c0;
+const Check bootChecks[] = {
+    {bootLoadRva, {0xba, 0x07, 0x00, 0x00, 0x00, 0x48, 0x8d, 0x0d, 0x64, 0x03, 0x66, 0x06, 0xe9, 0x4f, 0xdf, 0x0c}},
+    {bootShowRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x81, 0xec, 0x80, 0x00, 0x00, 0x00, 0x0f, 0x29, 0x74}},
+    {bootHideRva, {0x48, 0x83, 0xec, 0x48, 0xe8, 0x87, 0xd3, 0x5e, 0x01, 0x48, 0x8b, 0xc8, 0x48, 0x8d, 0x15, 0x05}},
+};
+std::atomic<int> bootAsked{};
+std::atomic<bool> bootOn{};
+void stepBoot(uint64_t now) {
+    static int can{}, stage{}; // 0 nothing, 1 its pictures on their way, 2 playing
+    static uint64_t since{};
+    constexpr uint64_t loads = 300, plays = 2900;
+    const auto call = [](uintptr_t rva) {
+        reinterpret_cast<void(__fastcall*)()>(base + rva)();
+    };
+    const int ask = bootAsked.exchange(0);
+    if (can < 0)
+        return;
+    __try {
+        if (ask == 1 && !can) {
+            can = std::all_of(std::begin(bootChecks), std::end(bootChecks), same) ? 1 : -1;
+            if (can < 0) {
+                game_fp::note("system loading: not this game version");
+                return;
+            }
+        }
+        if (ask == 1 && !stage) {
+            call(bootLoadRva);
+            stage = 1;
+            since = now;
+            bootOn = true;
+        } else if (stage == 1 && now - since >= loads) {
+            call(bootShowRva);
+            stage = 2;
+            since = now;
+            game_fp::note("system loading: shown");
+        } else if (stage == 2 && (ask == 2 || now - since >= plays)) {
+            call(bootHideRva);
+            stage = 0;
+            bootOn = false;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        can = -1;
+        bootOn = false;
+        game_fp::note("system loading: the game refused it; off for this session");
+    }
+}
+// Camouflaged, he is see-through (the player, December 24: "his body is
+// transparent giving the illusion of being invisible"): what a drawn body has at
+// +bd, 0 whole to 255 gone, with which the game makes glass of the crowd close by
+// (dc9675). Set each frame, as the game's own cameras set it too.
+constexpr float glassMost = .82f, glassSeconds = .45f;
+void stepGlass(uint64_t now) {
+    static uint64_t last{};
+    static float glass{};
+    static bool off{};
+    const float dt = last ? std::min((now - last) * .001f, .1f) : 0.f;
+    last = now;
+    if (off)
+        return;
+    const bool on = unseenNow.load(std::memory_order_relaxed);
+    if (!on && glass <= 0)
+        return;
+    glass = std::clamp(glass + (on ? dt : -dt) / glassSeconds * glassMost, 0.f, glassMost);
+    __try {
+        const auto record = hero.load(std::memory_order_relaxed);
+        uintptr_t body{};
+        uint8_t gone{};
+        if (!record || !read(record, &body, sizeof(body)) || body < 0x10000 || !read(body + 0x5f, &gone, 1) || gone)
+            return;
+        *reinterpret_cast<uint8_t*>(body + 0xbd) = static_cast<uint8_t>(glass * 255);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        off = true;
+        game_fp::note("miles: his body cannot be made see-through; off for this session");
+    }
+}
 void stepForm() {
     static uint64_t next{};
     static bool wasMiles{};
@@ -662,8 +764,11 @@ void stepForm() {
         if (change.on) {
             ironAsked = ask; // once the other suit is on him
         } else {
-            put(system, ask == 1 ? ironSuit : starkSuit);
-            next = now + 3000;
+            // The arms alone; the other Peter gets into the suit first.
+            if (ask == 1 && !starkNow.load()) {
+                put(system, starkSuit);
+                next = now + 1500;
+            }
         }
     }
     stepIron(now);
@@ -678,12 +783,13 @@ void stepForm() {
     inTorn = worn && !change.on && !std::strcmp(worn, tornSuit);
     // The Iron Spider is over with any other suit put on.
     static int notIron{};
-    notIron = ironOn.load() && worn && !change.on && std::strcmp(worn, ironSuit) ? notIron + 1 : 0;
+    notIron = ironOn.load() && worn && !change.on && std::strcmp(worn, starkSuit) ? notIron + 1 : 0;
     if (notIron >= 3) {
         ironOn = false;
         game_fp::note("iron spider: another suit was put on");
     }
     starkNow = worn && !std::strcmp(worn, starkSuit);
+    secondNow = isSecond(worn);
     // Whose suit it is: that one of the other two does not come besides.
     if (const char* his = blackOn.load() && blackBefore[0] ? blackBefore : worn)
         game_allies::himself(sameAs(his) | (powers::milesSuit(his) || bareNow.load() ? 4u : 0u));
@@ -815,23 +921,28 @@ void stepOutfit() {
         const char* now = system && record ? wearing(system, record) : nullptr;
         // Miles has a face of his own to show, if that mod is there.
         const bool miles = !blackOn.load() && (powers::milesSuit(now) || bareNow.load());
-        const char* const without = miles ? bareMiles : civilianSuit;
+        const bool second = !miles && !blackOn.load() && secondThere() && now && (isSecond(now) || !std::strcmp(now, starkSuit));
+        const char* const without = miles ? bareMiles : second ? secondPeter : civilianSuit;
         const bool inShirt = now && !std::strcmp(now, without);
         const bool can = !miles || bareMilesThere();
         if (!can)
             game_fp::note("miles: the mask stays on, the story's Miles is not installed");
         // Already so: down with the suit on, or up in the shirt.
         if (system && can && !(now && inShirt == civilian)) {
-            if (civilian && now) {
+            // Each Peter has his own suit to go back to.
+            if (civilian && now && !second) {
                 std::snprintf(suitBefore, sizeof(suitBefore), "%s", now);
                 keepSuit(true);
             }
             if (!civilian && !suitBefore[0])
                 keepSuit(false);
+            if (!civilian && secondThere() && !std::strcmp(suitBefore, starkSuit))
+                suitBefore[0] = 0;
             change = {};
             std::snprintf(change.name, sizeof(change.name), "%s",
                           civilian        ? without
                           : miles && !powers::milesSuit(suitBefore) ? "spiderman_spiderverse"
+                          : second          ? starkSuit
                           : suitBefore[0] ? suitBefore
                                           : suits[0]);
             pathOf(change.name, change.path);
@@ -863,7 +974,7 @@ void stepOutfit() {
     const bool worn = give(system, actor, config);
     if (worn) {
         outfitsOn.fetch_add(1);
-        shirtGiven = !std::strcmp(change.name, civilianSuit);
+        shirtGiven = !std::strcmp(change.name, civilianSuit) || isSecond(change.name);
         if (shirtGiven) {
             shirtMs = GetTickCount64();
             if (!maskGave)
@@ -1188,7 +1299,7 @@ void nextSuit() {
         for (size_t i = 0; i < std::size(suits); ++i)
             if (!std::strcmp(suits[i], from))
                 closetFrom = i;
-        if (worn && !shirt) { // what the mask puts on again
+        if (worn && !shirt && !isSecond(worn)) { // what the mask puts on again
             std::snprintf(suitBefore, sizeof(suitBefore), "%s", worn);
             keepSuit(true);
         }
@@ -1294,6 +1405,8 @@ void onUpdate() {
     }
     stepHush();
     changing = change.on;
+    stepBoot(GetTickCount64());
+    stepGlass(GetTickCount64());
     if (outfits.load(std::memory_order_relaxed)) {
         stepForm();
         stepOutfit();
@@ -1457,7 +1570,7 @@ bool game_extras::symbiote(bool on) {
     return true;
 }
 bool game_extras::stark() {
-    return !blackOn.load() && (starkNow.load() || ironOn.load());
+    return !blackOn.load() && (starkNow.load() || ironOn.load() || secondNow.load());
 }
 bool game_extras::iron() {
     return ironOn.load();
@@ -1465,9 +1578,14 @@ bool game_extras::iron() {
 bool game_extras::ironSpider(bool on) {
     if (!outfits.load() || !hero.load() || blackOn.load())
         return false;
-    if (ironOn.exchange(on) != on)
+    if (ironOn.exchange(on) != on) {
         ironAsked = on ? 1 : 2;
+        bootAsked = on ? 1 : 2;
+    }
     return true;
+}
+bool game_extras::booting() {
+    return bootOn.load(std::memory_order_relaxed);
 }
 void game_extras::unseen(bool on) {
     unseenNow = on;
