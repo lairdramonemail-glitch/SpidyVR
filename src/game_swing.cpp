@@ -188,6 +188,19 @@ SwingTakeoff takeoffTransition;
 // The same jump for a player who goes up onto a wall from the ground or out
 // of the game's crawl (Swing::mounting): the wall takes the body as it leaves.
 SwingTakeoff mountTakeoff;
+// The takeoffs' clock, in the game's own time: the game's jump they wait on is
+// as slow as the world is. By the real clock they gave it up in slow motion and
+// the pull was lost (the player, December 24: "when I'm reeling myself or
+// pulling myself the slo cancels out the momentum").
+uint64_t takeoffClock() {
+    static uint64_t last{};
+    static double game = 1000;
+    const uint64_t now = GetTickCount64();
+    if (last)
+        game += std::min<uint64_t>(now - last, 100) * static_cast<double>(game_punch::worldScale());
+    last = now;
+    return static_cast<uint64_t>(game);
+}
 LARGE_INTEGER frequency{};
 // When the web strike (game_punch::fly) last had its say over a step: the
 // real time between two is the step it flies the player through. And whether
@@ -437,7 +450,7 @@ void idleRopeInput(const Command& c, const Input& in, const native_rays::QueryCo
     launched |= solver.gestureTakeoff();
     const bool lift = solver.climbTakeoff() || launched || (!solver.slingshotEnabled() && newAttach);
     const auto transition =
-        takeoffTransition.update(GetTickCount64(), attached || launched, true,
+        takeoffTransition.update(takeoffClock(), attached || launched, true,
                                  native_movement::collisionEnabled(motion.collisionFlags), lift, lift,
                                  player.position, {},
                                  solver.gestureTakeoff() ? solver.gestureLaunch()
@@ -1256,7 +1269,7 @@ void visit(const native_rays::QueryContext& world) {
     const bool lineLift = body.grounded && lineZip.phase() == LineZip::Phase::Flying;
     // Takeoff follows the native jump's measured progress.
     const auto transition =
-        takeoffTransition.update(GetTickCount64(), attached || strikeLift || lineLift || slingshotLaunched,
+        takeoffTransition.update(takeoffClock(), attached || strikeLift || lineLift || slingshotLaunched,
                                  body.grounded, collidable, wantsLift || strikeLift || lineLift,
                                  zipped || pointLaunched || newAttachment, harness,
                                  motion.achievedVelocity,
@@ -1268,7 +1281,7 @@ void visit(const native_rays::QueryContext& world) {
         requested = limited(requested + transition.launchVelocity - body.velocity, cap);
     // A player who walks at a wall, or whom the game has on one in its crawl,
     // comes onto the swing's wall by the game's own jump.
-    const auto mount = mountTakeoff.update(GetTickCount64(), solver.mounting(), body.grounded, collidable, true,
+    const auto mount = mountTakeoff.update(takeoffClock(), solver.mounting(), body.grounded, collidable, true,
                                            false, harness, motion.achievedVelocity, {});
     // Walking/landing and takeoff belong to the native state machine, even if
     // we owned flight on the preceding frame. Preserve held webs across this handoff.
