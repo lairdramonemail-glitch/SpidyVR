@@ -89,16 +89,18 @@ inline constexpr Place stationSpots[] = {
     {Spot::fight, {384.7f, -4, 42.1f}, 2.5f, "MAIN HALL", "PRESS Y: FIGHT THE DEMONS"},
 };
 constexpr int cityRegions = 740, levelRegions = 1843;
+// The fights at the ends of these lists are not offered any more: those who are
+// made for them stand frozen (the player, December 23: "let's just drop it").
 inline constexpr Venue venues[] = {
     {"PENTHOUSE", "NORMAN'S OLD PLACE", 766, 768, 0x4701a16e, 0x857c3cd6, places, 4},
     {"F.E.A.S.T.", "AUNT MAY'S SHELTER", 746, 747, 0xb6abb012, 0x4c40b524, shelterSpots, 4},
-    {"FISK TOWER", "KINGPIN'S OFFICE", 851, 855, 0xeb0968aa, 0x4701e773, fiskSpots, 2, &foes::fiskFight},
+    {"FISK TOWER", "KINGPIN'S OFFICE", 851, 855, 0xeb0968aa, 0x4701e773, fiskSpots, 1},
     {"PETER'S APARTMENT", "RENT IS DUE", 896, 898, 0x0d80eaa3, 0xe5218641, peterSpots, 4},
     {"MJ'S APARTMENT", "DROP IN", 776, 777, 0xa9240397, 0x6962c6b6, mjSpots, 3},
     {"OTTO'S LAB", "OCTAVIUS INDUSTRIES", 752, 753, 0x7f84dc40, 0x339756e1, labSpots, 4},
-    {"THE RAFT", "PICK A VILLAIN", 790, 791, 0xe50b5bb6, 0x153b6885, raftSpots, 5},
-    {"TOMBSTONE'S BAR", "BAR FIGHT", 894, 895, 0xbb2fd223, 0xf7185bd7, barSpots, 1, &foes::barFight},
-    {"GRAND CENTRAL", "DEMONS IN THE HALL", 760, 761, 0xe27fd53d, 0xf2aee5ed, stationSpots, 2, &foes::demonFight},
+    {"THE RAFT", "THE CELL BLOCK", 790, 791, 0xe50b5bb6, 0x153b6885, raftSpots, 1},
+    {"TOMBSTONE'S BAR", "THE BAR", 894, 895, 0xbb2fd223, 0xf7185bd7, barSpots, 0},
+    {"GRAND CENTRAL", "THE MAIN HALL", 760, 761, 0xe27fd53d, 0xf2aee5ed, stationSpots, 1},
 };
 constexpr int venueCount = static_cast<int>(std::size(venues));
 // The venue region `at` of a level of `regions` belongs to; -1 the city, -2

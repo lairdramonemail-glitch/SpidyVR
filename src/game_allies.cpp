@@ -223,8 +223,7 @@ struct Comer {
 std::vector<Comer> comers;
 foes::Fight fightOn;
 unsigned fightWave{};
-uint64_t waveMs{}, streetMs{};
-foes::Street streetFights;
+uint64_t waveMs{};
 // Training: the enemies in the two suits. Enemies of the game's own with bare
 // fists and no head of their own under the mask: one of Tombstone's men, else
 // one of Mister Negative's shadows.
@@ -1047,20 +1046,10 @@ void wave(uint64_t now) {
 }
 // The fights' comers: each loaded, put where the ring is open, and forgotten
 // once beaten, or gone when he left them behind.
-void stepFoes(const allies::Exchange& e, bool street, uint64_t now) {
-    const float seconds = streetMs ? std::min(.1f, static_cast<float>(now - streetMs) * .001f) : 0;
-    streetMs = now;
-    LARGE_INTEGER ticks{};
-    QueryPerformanceCounter(&ticks);
-    const auto dice = static_cast<uint32_t>(ticks.QuadPart);
-    if (comers.empty())
-        if (const auto n = streetFights.update(seconds, street && !fightOn.waves, e.fighters, dice)) {
-            constexpr unsigned kinds = static_cast<unsigned>(std::size(foes::street));
-            const unsigned first = dice / 7 % kinds;
-            for (unsigned i = 0; i < n; ++i)
-                come(foes::street[(first + i) % kinds], true, now);
-        }
-    unsigned next = dice / 13;
+void stepFoes(const allies::Exchange& e, uint64_t now) {
+    // None come any more, in the street or to the black suit's alarm: those made here
+    // never got to move by themselves (the player, December 23: "let's just drop it").
+    unsigned next{};
     for (auto& c : comers) {
         const auto k = static_cast<size_t>(c.who);
         if (!c.handle) {
@@ -2254,7 +2243,7 @@ void stepGuns(const ride::Seen& seen, uint64_t now) {
 // In the black suit all who are about are on him at once (the player: "if your
 // black suit reinforcement gets called immediately"): every fight there is in
 // this part of the town is turned on him as the first of them comes.
-void stepAlarm(const allies::Exchange& e, bool street, uint64_t now) {
+void stepAlarm(const allies::Exchange& e, uint64_t now) {
     static uint64_t quietSince{}, next{};
     static int calls{}, faulty{};
     __try {
@@ -2275,12 +2264,6 @@ void stepAlarm(const allies::Exchange& e, bool street, uint64_t now) {
         ++calls;
         next = now + 3500;
         const unsigned n = turnFights(heroNow);
-        // And three more of them, round the fight, as it starts.
-        if (calls == 1 && street && comers.empty() && !fightOn.waves)
-            for (const auto who : {foes::Foe::fiskThug, foes::Foe::fiskGuard, foes::Foe::fiskThug}) {
-                come(who, true, now);
-                comers.back().backup = true;
-            }
         char line[96];
         std::snprintf(line, sizeof(line), "symbiote: the alarm, %u more fights turned on him", n);
         game_fp::note(line);
@@ -2371,7 +2354,7 @@ ride::Wish rideWish;
 ride::Seen rideSeen;
 uint32_t rideStep{};
 LARGE_INTEGER rideAt{};
-bool step(bool inGame, bool street) {
+bool step(bool inGame) {
     __try {
         const auto now = GetTickCount64();
         if (!inGame) {
@@ -2456,14 +2439,14 @@ bool step(bool inGame, bool street) {
         ledgeMs = now;
         fightersNear = e.fighters != 0;
         talk(e, now);
-        stepFoes(e, street, now);
+        stepFoes(e, now);
         stepTraining(e, now);
         stepBlast(e, now);
         stepTendrils(now);
         stepGuests(e, now);
         stepShooter(now);
         stepGuns(e.ridden, now);
-        stepAlarm(e, street, now);
+        stepAlarm(e, now);
         AcquireSRWLockExclusive(&rideLock);
         rideSeen = e.ridden;
         quietNow = e.quiet;
@@ -2841,11 +2824,11 @@ void game_allies::slam() {
 void game_allies::pullUp() {
     pullPresses.fetch_add(1);
 }
-void game_allies::update(uint64_t heroRecord, bool street) {
+void game_allies::update(uint64_t heroRecord, bool) {
     if (!ready)
         return;
     heroNow = heroRecord;
-    if (!step(heroRecord != 0, street) && ++faults >= 3) {
+    if (!step(heroRecord != 0) && ++faults >= 3) {
         ready = false; // not again this session
         AcquireSRWLockExclusive(&webLock);
         webCount = 0;

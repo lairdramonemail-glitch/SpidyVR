@@ -25,4 +25,4 @@ Notes
   trigger fires, the waist reloads. The game's own WeaponFiredEvent goes to the gun for its bang and flash; the bullet is
   a ray here and `native_bodies::damage`. Hands and guns are held out of walls and people (`Seen::push`).
 - His feet step (`guns::Gait`) through the limbs' `feet`.
-- The black suit's alarm: the first enemies on him turn every fight about on him, and three more come (`stepAlarm`).
+- The black suit's alarm: the first enemies on him turn every fight about on him (`stepAlarm`); none are made for it.
