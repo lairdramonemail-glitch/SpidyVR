@@ -308,12 +308,11 @@ class Lock {
 };
 
 // PIN: the enemy X was tapped at stays the one, wherever the player looks,
-// until he is down or far off; X again at him is a lunge, at another moves
-// the pin, at nobody takes it off.
+// until he is down or far off, or X is tapped again.
 class Pin {
   public:
     static constexpr float reach = 22, cone = .82f, grace = 1.2f;
-    // True: lunge at him now.
+    // True: it was taken off now.
     bool update(float seconds, bool key, Vec3 head, Vec3 look, std::span<const FightTarget> enemies);
     std::uint64_t target() const {
         return target_;

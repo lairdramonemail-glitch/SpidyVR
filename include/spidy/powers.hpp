@@ -16,31 +16,48 @@
 namespace spidy::powers {
 enum class Form : std::uint32_t { spider, miles, symbiote };
 enum class Power : std::uint32_t { webs, fist, blast, chain, cloak, tendrils, slam, count };
-// The wheel's places, the webs at the top.
-constexpr Power milesWheel[] = {Power::webs, Power::fist, Power::blast, Power::chain, Power::cloak};
-// The black suit has nothing on it: its tendrils and its slam are his own
+// Miles has two and no wheel (the player, December 23: "remove lightning fist
+// since he only has 2 abilities no wheel needed just tap x to alternate"); his
+// camouflage is the four buttons, as the black suit is Peter's.
+constexpr Power other(Power p) {
+    return p == Power::blast ? Power::chain : Power::blast;
+}
+// The black suit has nothing on the wheel: its tendrils and its slam are his own
 // limbs' (the player, December 23: "What if we don't make tendril a gadget",
 // "So does slam"), and the wheel has Spider-Man's gadgets.
-constexpr int placesOf(Form form) {
-    return form == Form::miles ? 5 : 0;
-}
-// Spread round the wheel, so that each is a way of its own.
-constexpr int milesPlaces[] = {0, 2, 3, 5, 6};
-constexpr int placeOf(Form, int i) {
-    return milesPlaces[i];
-}
-constexpr Power chosen(Form form, int place) {
-    for (int i = 0; i < placesOf(form); ++i)
-        if (placeOf(form, i) == place)
-            return milesWheel[i];
-    return Power::webs;
-}
-constexpr int placeOf(Form form, Power power) {
-    for (int i = 0; i < placesOf(form); ++i)
-        if (milesWheel[i] == power)
-            return placeOf(form, i);
-    return 0;
-}
+// X with Miles: a tap has the other ability, at once; two quick ones are the
+// lock's (the ability is then as it was). Held it is the pull's.
+class TapX {
+  public:
+    static constexpr float held = .25f, twice = .3f;
+    struct Does {
+        bool other{}, lock{};
+    };
+    Does update(float dt, bool down, bool may) {
+        dt = std::isfinite(dt) ? std::clamp(dt, 0.f, .1f) : 0.f;
+        since_ += dt;
+        Does out;
+        if (!may) {
+            spent_ = true;
+        } else if (down && !down_) {
+            for_ = 0;
+        } else if (down) {
+            for_ += dt;
+        } else if (down_ && !spent_ && for_ < held) {
+            out.other = true;
+            out.lock = since_ < twice + held;
+            since_ = out.lock ? 9.f : 0.f;
+        }
+        if (!down && may)
+            spent_ = false;
+        down_ = down;
+        return out;
+    }
+
+  private:
+    bool down_{}, spent_{};
+    float for_{}, since_ = 9;
+};
 constexpr Gadget pictured(Power p) {
     switch (p) {
     case Power::fist:
@@ -139,6 +156,14 @@ class Source {
     }
     void uncover() {
         cloaked_ = false;
+    }
+    // The camouflage, on or off.
+    void cover() {
+        cloaked_ = !cloaked_ && left_ > .15f;
+    }
+    // What the triggers do: with too little left for that ability, web balls.
+    Power ready(Power p) const {
+        return (p == Power::blast || p == Power::chain) && left_ < costs(p) ? Power::webs : p;
     }
     void reset() {
         const float left = left_;

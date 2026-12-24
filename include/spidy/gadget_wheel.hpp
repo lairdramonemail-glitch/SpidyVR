@@ -101,6 +101,10 @@ class GadgetWheel {
     bool mine() const {
         return open_ || wait_ > 0;
     }
+    // No second press is waited for: who has no wheel (Miles).
+    void noSecond() {
+        wait_ = 0;
+    }
     // The button is held, and not for the wheel.
     bool holding() const {
         return down_ && !open_ && held_ >= holdSeconds;

@@ -43,6 +43,7 @@ void holdShooter(int hand);
 struct GunsWish {
     uint32_t holds[2]{}, fires[2]{}, letGo{}; // letGo: his own gun, dropped so many times
     Vec3 fling[2]{};                         // how each hand goes
+    bool ownBang{};                          // the player's own sound is played: not the game's besides
 };
 struct GunsSeen {
     spidy::guns::Kind own{}; // the body's own, in its right hand
@@ -122,7 +123,7 @@ void pullUp();
 ride::Seen ridden(const ride::Wish& wish);
 // Miles and the symbiote (powers.hpp): who he is and what the wheel has chosen,
 // and what of it is to be seen. Any thread.
-void powers(spidy::powers::Form form, spidy::powers::Power power);
+void powers(spidy::powers::Form form, spidy::powers::Power power, uint32_t covers = 0);
 // How many of the mod's tendrils are to be out (tendril_rig::most at the most),
 // and the slam: both fists came down.
 void tendrils(unsigned count);
@@ -130,11 +131,21 @@ void slam();
 struct Seen {
     float energy = 1, charge[2]{};
     bool cloaked{};
-    uint32_t blows{}, count{};
+    uint32_t blows{}, count{}, casts{}, castKind{}; // casts: abilities gone off, the last a powers::Power
     float tendril[2]{};
     spidy::powers::Strand strands[spidy::powers::mostStrands];
 };
 Seen powersSeen();
+// The suit the player wears is the first's (1) or the second's (2) of the other
+// two: that one is not called, nor at home. Any thread.
+void himself(uint32_t mask);
+// The second's better suit is there (the "Enhanced TASM 2" mod).
+bool enhancedAndrew();
+// The black suit's own words, from the player's clips (voices/symbiote: fight_1.wav,
+// over_1.wav, take_1.wav, ...). A blow of his landed, somebody is down by a
+// finishing move, or he is about to go into another. Any thread.
+enum class Dark : uint32_t { blow, finisher, take };
+void dark(Dark what);
 // A sound of the player's own (16-bit mono WAV, 44100 a second), from the
 // game's folder \spidy_voices; empty: none.
 std::vector<uint8_t> ownSound(const char* name);

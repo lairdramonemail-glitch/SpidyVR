@@ -42,17 +42,21 @@ class Mend {
   public:
     enum class Now { nothing, mended, stillTorn };
     bool torn() const {
-        return torn_;
+        return stage_ != 0;
     }
-    void tear() {
-        torn_ = true;
+    // How badly: 1, and 2 when what tore it once comes again.
+    unsigned stage() const {
+        return stage_;
+    }
+    void tear(unsigned stage = 1) {
+        stage_ = std::max(stage_, std::clamp(stage, 1u, 2u));
         tries_ = 0;
     }
     Now puts(bool home) {
-        if (!torn_)
+        if (!stage_)
             return Now::nothing;
         if (home) {
-            torn_ = false;
+            stage_ = 0;
             return Now::mended;
         }
         // The game will not give the torn one: then not without end.
@@ -60,7 +64,6 @@ class Mend {
     }
 
   private:
-    bool torn_{};
-    unsigned tries_{};
+    unsigned stage_{}, tries_{};
 };
 } // namespace spidy::torn_suit

@@ -955,23 +955,12 @@ DWORD WINAPI run(void*) {
         // fires the equipped one (off: web balls, the game's own Web Shooter's
         // while it is the one equipped: game_shooter.hpp).
         GadgetWheel gadgetWheel;
-        powers::Power powerWheel{}; // the power the wheel has chosen (powers.hpp)
         game_shooter::Data listed{};
         bool gadgetFire{};
         // The gadgets in the wheel's places, the web shooter's at the top, and
         // the place equipped (the web shooter's while the free hand's trigger
         // fires web balls): the wheel's, and the phone's GEAR in its order.
         const auto wheelPlaces = [&](GadgetWheelView& view) {
-            // Miles's powers, or the black suit's, in the gadgets' place.
-            if (const auto form = game_extras::form(); form == powers::Form::miles) {
-                for (int i = 0; i < powers::placesOf(form); ++i) {
-                    const int p = powers::placeOf(form, i);
-                    view.places[p] = powers::pictured(powers::chosen(form, p));
-                }
-                view.equipped = powers::placeOf(form, powerWheel);
-                view.bare = false;
-                return;
-            }
             view.places[0] = Gadget::webShooter;
             view.equipped = 0;
             view.bare = true;
@@ -1274,6 +1263,10 @@ DWORD WINAPI run(void*) {
         game_allies::Bout boutSeen;
         // Miles and the symbiote (powers.hpp).
         powers::FourButtons fourButtons;
+        powers::TapX milesTap;
+        uint64_t finishersBefore{};
+        uint32_t covers{}, castsSeen{};
+        bool cloakWas{};
         bool xNamed{};
         powers::Power powerIs{};
         powers::Form formWas{};
@@ -2228,6 +2221,7 @@ DWORD WINAPI run(void*) {
                         } else if (pressed && black && plays) {
                             if (rideNow.target) {
                                 rider.take(rideNow.target);
+                                game_allies::dark(game_allies::Dark::take);
                                 rideHeld = frame;
                                 hisRig.reset();
                                 hisMotion = {};
@@ -2340,7 +2334,14 @@ DWORD WINAPI run(void*) {
                                 rideBarrel[i] = rideArms.held[i] ? guns::barrel(rideArms.axes[i], aim) : aim;
                                 const bool waist = hand.valid && guns::atWaist(hisMotion.headPose.position, at, standingEye);
                                 const auto& gun = guns::of(rideGun[i].kind());
-                                static const auto loads = guns::wave(guns::Sound::reload, blockWaveRate), dry = guns::wave(guns::Sound::click, blockWaveRate),
+                                // The player's own sounds, or those made here: the pistol's, and
+                                // the machine gun's for the bigger ones, two in turn.
+                                static const std::vector<uint8_t> shots[] = {game_allies::ownSound("pistol_shot.wav"),
+                                                                             game_allies::ownSound("gun_shot_1.wav"),
+                                                                             game_allies::ownSound("gun_shot_2.wav")};
+                                rideGuns.ownBang = !shots[0].empty() && !shots[1].empty() && !shots[2].empty();
+                                static const auto ownLoads = game_allies::ownSound("gun_reload.wav");
+                                static const auto loads = ownLoads.empty() ? guns::wave(guns::Sound::reload, blockWaveRate) : ownLoads, dry = guns::wave(guns::Sound::click, blockWaveRate),
                                                   bang = guns::wave(guns::Sound::shot, blockWaveRate);
                                 switch (rideGun[i].update(frame.seconds, hand.valid ? hand.trigger : 0.f, waist)) {
                                 case guns::Gun::Does::fires:
@@ -2355,7 +2356,10 @@ DWORD WINAPI run(void*) {
                                         next.shot = {at + ridePush[i] + shotWay * gun.length, shotFrom + shotWay * gun.reach, 0, gun.blast, rideShots};
                                     }
                                     runtime.haptic(i, gun.kick, .06f);
-                                    if (rideArms.quiet)
+                                    if (rideGuns.ownBang) {
+                                        const auto& own = shots[rideGun[i].kind() == guns::Kind::pistol ? 0 : 1 + rideShots % 2];
+                                        voice_pool::play(own.data(), own.size());
+                                    } else if (rideArms.quiet)
                                         voice_pool::play(bang.data(), bang.size());
                                     break;
                                 case guns::Gun::Does::clicks:
@@ -2512,14 +2516,28 @@ DWORD WINAPI run(void*) {
                         if (change) {
                             // On or off, whenever he likes (the player, December 22).
                             const bool on = game_extras::form() != powers::Form::symbiote;
-                            if (game_extras::form() == powers::Form::miles) {
-                                // Miles as he is suits up into Spider-Man, and back (the
-                                // player, December 23: "you select npc miles you turn
-                                // into spiderman").
-                                const bool suitUp = game_extras::bare();
-                                const bool asked = game_extras::wear(player.record, !suitUp);
+                            if (game_extras::form() == powers::Form::miles && game_extras::bare()) {
+                                // Miles as he is suits up into Spider-Man (the player,
+                                // December 23: "you select npc miles you turn into
+                                // spiderman"); the mask takes him back.
+                                const bool asked = game_extras::wear(player.record, false);
                                 both(asked ? 1.f : .2f, .3f);
-                                message(3, 0, !asked ? "Miles: not now" : suitUp ? "Miles: suited up" : "Miles: himself again");
+                                message(3, 0, !asked ? "Miles: not now" : "Miles: suited up");
+                            } else if (game_extras::form() == powers::Form::miles) {
+                                // His camouflage ("miles camo is the same button press as
+                                // Peter's symbiote").
+                                ++covers;
+                                both(1.f, .2f);
+                            } else if (game_extras::stark()) {
+                                // The Stark suit's is the Iron Spider, and back.
+                                const bool out = !game_extras::iron();
+                                const bool asked = game_extras::ironSpider(out);
+                                static const auto ironComes = game_allies::ownSound("iron_on.wav"), ironGoes = game_allies::ownSound("iron_off.wav");
+                                if (const auto& wave = out ? ironComes : ironGoes; asked && !wave.empty())
+                                    voice_pool::play(wave.data(), wave.size());
+                                darkFlash = asked ? .6f : darkFlash;
+                                both(asked ? 1.f : .2f, .35f);
+                                message(3, 0, !asked ? "Iron Spider: not now" : out ? "Iron Spider: on" : "Stark suit: back on");
                             } else if (suitTakeover.start(on)) {
                                 // The player's own sound for it, else the one made here.
                                 static const auto sound = [](const char* name, bool coming) {
@@ -2564,13 +2582,13 @@ DWORD WINAPI run(void*) {
                         const auto form = game_extras::form();
                         if (form != formWas) {
                             formWas = form;
-                            powerIs = powers::Power::webs;
+                            powerIs = form == powers::Form::miles ? powers::Power::blast : powers::Power::webs;
                             if (form == powers::Form::miles && wheelShooter && shooterStarted) {
                                 gadgetFire = false;
                                 game_shooter::GadgetCommand webShots;
                                 wheelShooter(&webShots);
                             }
-                            message(3, 0, form == powers::Form::miles      ? "Miles: lightning on the wheel"
+                            message(3, 0, form == powers::Form::miles      ? "Miles: X changes his lightning"
                                           : form == powers::Form::symbiote ? "Symbiote: strong hands, finishers always ready"
                                                                            : "Spider-Man: gadgets on the wheel");
                         }
@@ -2590,10 +2608,23 @@ DWORD WINAPI run(void*) {
                                 both(1.f, .35f);
                             }
                         }
-                        powerWheel = powerIs;
-                        game_allies::powers(form, powerIs);
+                        game_allies::powers(form, powerIs, covers);
                         const auto seen = game_allies::powersSeen();
                         game_extras::unseen(form == powers::Form::miles && seen.cloaked);
+                        // The player's own sounds for them.
+                        if (const bool cloaked = form == powers::Form::miles && seen.cloaked; cloaked != cloakWas) {
+                            cloakWas = cloaked;
+                            static const auto starts = game_allies::ownSound("camo_on.wav"), ends = game_allies::ownSound("camo_off.wav");
+                            if (const auto& wave = cloaked ? starts : ends; !wave.empty())
+                                voice_pool::play(wave.data(), wave.size());
+                            message(3, 0, cloaked ? "Miles: camouflage on" : "Miles: camouflage off");
+                        }
+                        if (seen.casts != castsSeen) {
+                            castsSeen = seen.casts;
+                            static const auto blasts = game_allies::ownSound("miles_blast.wav"), chains = game_allies::ownSound("miles_web.wav");
+                            if (const auto& wave = seen.castKind == static_cast<uint32_t>(powers::Power::chain) ? chains : blasts; !wave.empty())
+                                voice_pool::play(wave.data(), wave.size());
+                        }
                         if (seen.blows != powerBlowsSeen) {
                             powerBlowsSeen = seen.blows;
                             both(.8f, .12f);
@@ -4461,7 +4492,9 @@ DWORD WINAPI run(void*) {
                             }
                             if (strikes.blows > blowsBefore) {
                                 game_extras::provoked();
+                                game_allies::dark(strikes.finishers > finishersBefore ? game_allies::Dark::finisher : game_allies::Dark::blow);
                             }
+                            finishersBefore = strikes.finishers;
                             blowsBefore = strikes.blows;
                             strikesBefore = strikes.opened;
                             knockoutsBefore = strikes.knockouts;
@@ -5860,11 +5893,6 @@ DWORD WINAPI run(void*) {
                                 if (listed.gadgets[g].place < gadgetPlaces)
                                     places |= static_cast<uint8_t>(1u << listed.gadgets[g].place);
                             const auto form = game_extras::form();
-                            if (form == powers::Form::miles) {
-                                places = 0;
-                                for (int i = 0; i < powers::placesOf(form); ++i)
-                                    places |= static_cast<uint8_t>(1u << powers::placeOf(form, i));
-                            }
                             const bool offered = wheelShooter && shooterStarted && !listed.gadgetError &&
                                                  mapping == game_pad::Mapping::gameplay && spiderMan;
                             const bool x = (buttons.buttons & buttonX) != 0;
@@ -5877,6 +5905,21 @@ DWORD WINAPI run(void*) {
                                 gadgetWheel.update(frame.seconds, x, offered && steering && !calibrationInput && !peter,
                                                    frame.hands[hand].grip.position, frame.head.position, places);
                             const bool called = callTaken;
+                            // Miles has no wheel: X has his other ability, twice the lock.
+                            if (form == powers::Form::miles) {
+                                gadgetWheel.noSecond();
+                                const auto does = milesTap.update(frame.seconds, x, offered && steering && !calibrationInput && !called && !xNamed &&
+                                                                                        !fourButtons.taken());
+                                if (does.other) {
+                                    powerIs = powers::other(powerIs);
+                                    runtime.haptic(hand, .5f, .05f);
+                                    char line[64];
+                                    sprintf_s(line, "Power: %s", gadgetName(powers::pictured(powerIs)));
+                                    message(3, 0, line);
+                                }
+                                if (does.lock)
+                                    pinAsk = .07f;
+                            }
                             if (callOver)
                                 callTaken = callOver = false;
                             if (chosen.tap && !peter && !called && !xNamed) {
@@ -5891,13 +5934,7 @@ DWORD WINAPI run(void*) {
                                 runtime.haptic(hand, .12f);
                                 feel(body_haptics::Kind::gadget, static_cast<int>(hand), .15f);
                             }
-                            if (chosen.chosen >= 0 && form == powers::Form::miles) {
-                                runtime.haptic(hand, .5f);
-                                powerIs = powers::chosen(form, chosen.chosen);
-                                char line[64];
-                                sprintf_s(line, "Power: %s", gadgetName(powers::pictured(powerIs)));
-                                message(3, 0, line);
-                            } else if (chosen.chosen >= 0) {
+                            if (chosen.chosen >= 0) {
                                 runtime.haptic(hand, .5f);
                                 feel(body_haptics::Kind::gadget, static_cast<int>(hand), .5f);
                                 game_shooter::GadgetCommand command;

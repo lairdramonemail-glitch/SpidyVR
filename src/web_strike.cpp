@@ -252,8 +252,7 @@ bool Pin::update(float seconds, bool key, Vec3 head, Vec3 look, std::span<const 
             continue;
         present |= target_ && e.id == target_;
         const float along = distance > .05f ? dot(to / distance, line) : 1.f;
-        // He has it on a near thing: a tap meant for him is his.
-        const float score = along - distance * .002f + (e.id == target_ ? .03f : 0.f);
+        const float score = along - distance * .002f;
         if (sees && distance <= reach && along >= cone && score > bestScore) {
             bestScore = score;
             best = e.id;
@@ -264,11 +263,12 @@ bool Pin::update(float seconds, bool key, Vec3 head, Vec3 look, std::span<const 
         target_ = 0;
     if (!press)
         return false;
-    if (best && best == target_)
-        return true;
-    target_ = best;
+    // Locked on, X is the way off again (the player, December 23: "I wanna be
+    // able to unlock by pressing the button again").
+    const bool off = target_ != 0;
+    target_ = off ? 0 : best;
     gone_ = 0;
-    return false;
+    return off;
 }
 WebStrike::Step WebStrike::step(float seconds, Vec3 feet, bool grounded, const FightTarget* target) {
     const float dt = real(seconds);

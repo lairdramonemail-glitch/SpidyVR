@@ -24,7 +24,14 @@ namespace spidy::allies {
 constexpr unsigned count = 2;
 // What a press of the gadget does, from who is there: the first joins, the
 // second joins, the first leaves, the second leaves.
-constexpr std::uint32_t pressed(std::uint32_t here, bool& leaving) {
+// mine: the one whose suit the player wears himself (a bit), who does not come
+// (the player, December 23: "When your Tobey cant spawn Tobey").
+constexpr std::uint32_t pressed(std::uint32_t here, bool& leaving, std::uint32_t mine = 0) {
+    here &= ~mine;
+    if (mine & 3u) {
+        leaving = false;
+        return here ? 0 : 3u & ~mine;
+    }
     if (here == 0) {
         leaving = false;
         return 1;
@@ -152,6 +159,9 @@ struct Exchange {
     std::uint32_t form{}, power{};
     float energy = 1, charge[2]{};
     std::uint32_t cloaked{}, strandCount{}, bursts{}, powerBlows{};
+    // In: how many times the four buttons asked for the camouflage; out: how
+    // many times an ability went off, and which was the last.
+    std::uint32_t covers{}, casts{}, castKind{};
     powers::Strand strands[powers::mostStrands]{};
     Vec3 burstAt{}, burstWay{};
     std::uint32_t balance = 1; // in: ENEMY BALANCE (balance.hpp)

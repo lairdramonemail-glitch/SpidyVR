@@ -893,7 +893,8 @@ Opened game_punch::update(float seconds, const Input& in, const Player& player, 
     for (const uint64_t held : player.holds)
         lock.take(held);
     lock.update(seconds, head, in.look, enemies);
-    const bool lunge = pin.update(seconds, in.pin, head, in.look, enemies);
+    if (pin.update(seconds, in.pin, head, in.look, enemies))
+        lock.clear();
     if (pin.target())
         lock.take(pin.target());
     knockouts(seconds);
@@ -947,7 +948,7 @@ Opened game_punch::update(float seconds, const Input& in, const Player& player, 
     // With a look to mark by, a strike needs its mark: nobody marked, nobody
     // to fly to. (Without one, from an older headset module, the fist picks.)
     const bool looking = finite(in.look) && length(in.look) > .5f;
-    // PIN: he alone is flown at, from further off; by a punch, or by X.
+    // PIN: he alone is flown at, from further off; by a punch.
     const FightTarget* pinned{};
     for (const auto& e : enemies)
         if (pin.target() && e.id == pin.target())
@@ -963,8 +964,6 @@ Opened game_punch::update(float seconds, const Input& in, const Player& player, 
     const std::span<const FightTarget> diveable =
         carrying ? std::span<const FightTarget>{} : std::span<const FightTarget>{enemies};
     auto strikeOpened = strike.open(seconds, fists, head, player.feet, strikeable, world, wish);
-    if (!strikeOpened && lunge && pinned)
-        strikeOpened = strike.launch(player.holds[1] ? 0 : 1, *pinned, head, player.feet, Pin::reach, world);
     // Y: to the marked one, now.
     const bool pulls = in.pull && !pullKey;
     pullKey = in.pull;

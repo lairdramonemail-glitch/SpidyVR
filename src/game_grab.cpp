@@ -3441,8 +3441,19 @@ bool game_grab::powers(float dt, const Input& in, const bool (&free)[2], const W
         return false;
     AcquireSRWLockShared(&allyLock);
     const auto form = static_cast<Form>(allyData.form);
-    const auto power = form == Form::spider ? Power::webs : static_cast<Power>(allyData.power);
+    const auto chosen = form == Form::spider ? Power::webs : static_cast<Power>(allyData.power);
+    const auto covers = allyData.covers;
     ReleaseSRWLockShared(&allyLock);
+    // Miles's camouflage, by the four buttons.
+    static uint32_t covered{};
+    if (covers != covered) {
+        covered = covers;
+        if (form == Form::miles) {
+            source.cover();
+            note(source.cloaked() ? "miles: camouflage on" : "miles: camouflage off");
+        }
+    }
+    const auto power = source.ready(chosen);
     symbioteOn = form == Form::symbiote;
     game_guard::nobodyHolds(form == Form::symbiote);
     game_focus::keepFull(form == Form::symbiote ? hero : 0);
@@ -3574,6 +3585,10 @@ bool game_grab::powers(float dt, const Input& in, const bool (&free)[2], const W
         if (s.left > 0)
             allyData.strands[allyData.strandCount++] = s;
     allyData.powerBlows += struckNow;
+    if (fire.power == Power::blast || fire.power == Power::chain) {
+        ++allyData.casts;
+        allyData.castKind = static_cast<uint32_t>(fire.power);
+    }
     if (burst) {
         ++allyData.bursts;
         allyData.burstAt = burstAt;

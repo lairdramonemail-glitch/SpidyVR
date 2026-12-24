@@ -70,10 +70,15 @@ const char* const suits[] = {
 // Suits of mods the player has (asset_archive/Suits): what he wears may be one
 // of them, and is what he goes back to. In small letters, as the game's ids are.
 constexpr const char* modSuits[] = {"spiderman_reza_definitive_symbiote", "spiderman_tangotedstasmtwo",
-                                    "spiderman_wendnarb", "spiderman_miles morales animations - access deniied"};
+                                    "spiderman_wendnarb", "spiderman_miles morales animations - access deniied",
+                                    "spiderman_blackhedge", "spiderman_milesmoralesstsvmffsuit",
+                                    "spiderman_andrew_g_static"};
 // The game gives only the suits of its own list, so Reza's symbiote suit never
 // came ("wrong suit", December 23): it is installed in the black suit's place.
-constexpr const char* blackSuits[] = {"spidermanblack", "spiderman_reza_definitive_symbiote"};
+constexpr const char* blackSuits[] = {"spidermanblack", "spiderman_blackhedge", "spiderman_reza_definitive_symbiote"};
+// With the Stark suit on, the four buttons are no symbiote but the Iron Spider,
+// its arms out until the next time (the player, December 23).
+constexpr const char *starkSuit = "spiderman_mcu", *ironSuit = "spiderman_iw";
 constexpr const char* civilianSuit = "spiderman_casual";
 // Miles with his mask off: Miles as the story has him, in his street clothes,
 // installed in the Resilient suit's place ("put miles from the story as a
@@ -102,7 +107,8 @@ bool wornKnown{};
 std::atomic<bool> people{}, peterNow{}, bareNow{}; // bareNow: Miles, his mask off
 std::atomic<uint32_t> formIs{};
 std::atomic<int> blackAsked{};
-std::atomic<bool> blackOn{}, unseenNow{};
+std::atomic<bool> blackOn{}, unseenNow{}, starkNow{}, ironOn{};
+std::atomic<int> ironAsked{};
 std::atomic<uint64_t> provokedMs{};
 std::atomic<uint64_t> hero{};
 std::atomic<uint32_t> weaponsOut{}, outfitsOn{};
@@ -383,58 +389,246 @@ std::atomic<bool> changing{}; // a suit is on its way (dressing())
 // clothes, any other suit and the next session, until he puts it on again at
 // home, from the closet or the game's own menu (the player, December 23).
 constexpr const char *wholeSuit = "spiderman_classic", *tornSuit = "spiderman_classic_damaged";
-torn_suit::Wear wear;
+// The second tier (his, December 23: "there's 2 tiers to damaged Spidey we have
+// the first add another"): the "Better Damaged Classic Suit" mod, installed in
+// the lightly damaged one's place; an entry of our own says that it is there.
+constexpr const char* worseSuit = "spiderman_classic_lightdamaged";
+bool worseThere() {
+    static std::atomic<int> known{};
+    if (!known.load())
+        known = game_allies::archived("spidy/torn_two.config", "the classic suit's second tier");
+    return known.load() > 0;
+}
+torn_suit::Wear wear, wearMore;
+bool inTorn{};
 torn_suit::Mend mend;
 bool inWhole{};
 bool tornFile(wchar_t (&path)[MAX_PATH]) {
     const auto n = GetEnvironmentVariableW(L"APPDATA", path, MAX_PATH);
     return n && n < MAX_PATH - 32 && !wcscat_s(path, L"\\Spidy\\torn_suit.txt");
 }
-void keepTorn(bool torn) {
+void keepTorn(unsigned stage) {
     wchar_t path[MAX_PATH]{};
     if (!tornFile(path))
         return;
-    if (!torn) {
+    if (!stage) {
         DeleteFileW(path);
         return;
     }
     const auto file = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file != INVALID_HANDLE_VALUE)
+    if (file != INVALID_HANDLE_VALUE) {
+        DWORD size{};
+        WriteFile(file, stage > 1 ? "2" : "1", 1, &size, nullptr);
         CloseHandle(file);
+    }
+}
+unsigned keptTorn() {
+    wchar_t path[MAX_PATH]{};
+    if (!tornFile(path))
+        return 0;
+    const auto file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return 0;
+    char stage{};
+    DWORD size{};
+    ReadFile(file, &stage, 1, &size, nullptr);
+    CloseHandle(file);
+    return size && stage == '2' ? 2 : 1; // empty: from before there were two
+}
+const char* tornNow() {
+    return mend.stage() > 1 && worseThere() ? worseSuit : tornSuit;
 }
 void stepTorn(uintptr_t system, uint64_t now) {
     static uint64_t was{};
     const float dt = was ? static_cast<float>(now - was) * .001f : 0.f;
     was = now;
-    if (change.on || !wear.update(dt, inWhole && !mend.torn(), game_allies::heroHealth()))
+    const float left = game_allies::heroHealth();
+    const bool first = !change.on && wear.update(dt, inWhole && !mend.torn(), left);
+    const bool second = !change.on && wearMore.update(dt, inTorn && mend.stage() == 1 && worseThere(), left);
+    if (!first && !second)
         return;
-    mend.tear();
-    keepTorn(true);
-    inWhole = false;
-    put(system, tornSuit);
-    game_fp::note("classic suit: torn");
+    mend.tear(second ? 2 : 1);
+    keepTorn(mend.stage());
+    inWhole = inTorn = false;
+    put(system, tornNow());
+    game_fp::note(second ? "classic suit: torn worse" : "classic suit: torn");
 }
 // Seen in it, whole, every two seconds.
 void wearsWhole(uintptr_t system) {
     static bool asked{};
     if (!asked) {
         asked = true;
-        wchar_t path[MAX_PATH]{};
-        if (tornFile(path) && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES)
-            mend.tear();
+        if (const auto stage = keptTorn())
+            mend.tear(stage);
     }
     switch (mend.puts(game_extras::atHome())) {
     case torn_suit::Mend::Now::mended:
-        keepTorn(false);
+        keepTorn(0);
         game_fp::note("classic suit: put on again at home, and whole");
         break;
     case torn_suit::Mend::Now::stillTorn:
         inWhole = false;
-        put(system, tornSuit);
+        put(system, tornNow());
         game_fp::note("classic suit: still torn, he has not been home for it");
         break;
     default:
         break;
+    }
+}
+// The one of the other two whose suit this is: the webbed one is the first's, the
+// Amazing ones the second's, and the Future Foundation one when the "Enhanced
+// TASM 2" mod dresses it.
+uint32_t sameAs(const char* suit) {
+    const auto is = [&](const char* name) { return !std::strcmp(suit, name); };
+    if (is("spiderman_webbed"))
+        return 1;
+    return is("spiderman_amazingsuit") || is("spiderman_tangotedstasmtwo") || is("spiderman_andrew_g_static") ||
+                   (is("spiderman_futurefoundation") && game_allies::enhancedAndrew())
+               ? 2
+               : 0;
+}
+// The Iron Arms. The game's suit powers run in one object ([70957c0]): the power
+// equipped is an item's id at +d070; cc9910 starts it, cc9310 ends it, cc90e0
+// says whether one may start; what is left of it is at +d0f8 (of +d100), the
+// wait after it at +d0fc, the one running at +d110 (0: none). Every item it
+// knows is in the table at +8808 {ids, entries, ., size, ., stride}: an entry's
+// first word is a node, whose first is the definition (its name at +8) and whose
+// second has at +4 whether he owns it. His own power stays the one equipped:
+// the id is put there for the call alone, and nothing of it is saved.
+constexpr uintptr_t playerItems = 0x70957c0, startPowerRva = 0xcc9910, endPowerRva = 0xcc9310, mayPowerRva = 0xcc90e0;
+const Check powerChecks[] = {
+    {startPowerRva, {0x40, 0x53, 0x56, 0x41, 0x56, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xf1, 0x48, 0x89, 0x7c, 0x24}},
+    {endPowerRva, {0x48, 0x89, 0x5c, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48}},
+    {mayPowerRva, {0x48, 0x89, 0x5c, 0x24, 0x18, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xda, 0x48, 0x85, 0xd2}},
+};
+bool ironArmsName(const char* name) {
+    char low[64]{};
+    for (unsigned i = 0; name[i] && i + 1 < sizeof(low); ++i)
+        low[i] = name[i] >= 'A' && name[i] <= 'Z' ? static_cast<char>(name[i] + 32) : name[i];
+    const bool arms = std::strstr(low, "arm") && !std::strstr(low, "armor") && !std::strstr(low, "armour");
+    return (arms && (std::strstr(low, "iron") || std::strstr(low, "metal") || std::strstr(low, "spider") || std::strstr(low, "mech"))) ||
+           std::strstr(low, "ironspider") || std::strstr(low, "iron_spider") || std::strstr(low, "waldo");
+}
+// The id of the Iron Arms, once they are known: 0 none. owned: he has them.
+uint64_t ironArms(uintptr_t items, bool& owned) {
+    uintptr_t ids{}, entries{};
+    int32_t size{}, stride{};
+    if (!read(items + 0x8808, &ids, 8) || !read(items + 0x8810, &entries, 8) || !read(items + 0x881c, &size, 4) ||
+        !read(items + 0x8828, &stride, 4) || !ids || !entries || size <= 0 || size > 0x10000 || stride < 8 || stride > 0x100)
+        return 0;
+    static bool told{};
+    uint64_t found{};
+    unsigned seen{};
+    for (int32_t i = 0; i < size; ++i) {
+        uint64_t id{};
+        uintptr_t node{}, definition{}, name{}, state{};
+        char text[64]{};
+        uint8_t has{};
+        int32_t kind{};
+        if (!read(ids + i * 8ull, &id, 8) || !id || !read(entries + static_cast<uint64_t>(i) * stride, &node, 8) || !node ||
+            !read(node, &definition, 8) || !definition || !read(definition + 8, &name, 8) || !name || !read(name, text, 48) ||
+            !read(node + 8, &state, 8) || !state || !read(state + 4, &has, 1) || !read(definition + 0x1d0, &kind, 4))
+            continue;
+        ++seen;
+        if (!told && kind == 1) {
+            char line[128];
+            std::snprintf(line, sizeof(line), "powers: %s %s", text, has ? "(his)" : "(not yet)");
+            game_fp::note(line);
+        }
+        if (ironArmsName(text) && (!found || has)) {
+            found = id;
+            owned = has != 0;
+        }
+    }
+    if (!told && seen) {
+        told = true;
+        char line[96];
+        std::snprintf(line, sizeof(line), "powers: %u items, the Iron Arms %s", seen, !found ? "not among them" : owned ? "his" : "not his yet");
+        game_fp::note(line);
+    }
+    return found;
+}
+int ironPower = 0; // 1 it can be done; -1 not
+uint64_t ironId{}, ironMs{};
+bool ironRuns{};
+unsigned ironTries{};
+bool withPower(uintptr_t items, uint64_t id, uintptr_t rva) {
+    auto* equipped = reinterpret_cast<uint64_t*>(items + 0xd070);
+    const uint64_t his = *equipped;
+    *equipped = id;
+    __try {
+        reinterpret_cast<void(__fastcall*)(uintptr_t)>(base + rva)(items);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        *equipped = his;
+        ironPower = -1;
+        game_fp::note("iron spider: its power failed, the suit alone");
+        return false;
+    }
+    *equipped = his;
+    return true;
+}
+void stepIron(uint64_t now) {
+    __try {
+        if (ironPower < 0)
+            return;
+        if (!ironPower) {
+            if (!ironOn.load())
+                return;
+            ironPower = std::all_of(std::begin(powerChecks), std::end(powerChecks), same) ? 1 : -1;
+            if (ironPower < 0) {
+                game_fp::note("iron spider: not this game version, the suit alone");
+                return;
+            }
+        }
+        const auto items = base + playerItems;
+        auto* left = reinterpret_cast<float*>(items + 0xd0f8);
+        auto* wait = reinterpret_cast<float*>(items + 0xd0fc);
+        const auto running = [&] {
+            return *reinterpret_cast<const uint32_t*>(items + 0xd110) != 0;
+        };
+        const bool worn = ironOn.load() && !starkNow.load() && !ironAsked.load() && !change.on;
+        if (!ironOn.load()) {
+            if (ironRuns) {
+                ironRuns = false;
+                ironTries = 0;
+                if (running()) {
+                    withPower(items, ironId, endPowerRva);
+                    *wait = 0; // his own power has not been used
+                }
+                game_fp::note("iron spider: the arms are in");
+            }
+            return;
+        }
+        if (ironRuns && running()) {
+            // For as long as the suit is on.
+            *left = std::max(*reinterpret_cast<const float*>(items + 0xd100), 10.f);
+            return;
+        }
+        if (!worn || now < ironMs || ironTries > 40)
+            return;
+        ironMs = now + 700;
+        bool owned{};
+        ironId = ironId ? ironId : ironArms(items, owned);
+        if (!ironId) {
+            ironTries = 100;
+            game_fp::note("iron spider: the arms are not known here, the suit alone");
+            return;
+        }
+        const char* why = "";
+        if (!reinterpret_cast<bool(__fastcall*)(uintptr_t, const char**)>(base + mayPowerRva)(items, &why))
+            return; // a scene, a perch the game keeps him in
+        ++ironTries;
+        *left = *wait = 0;
+        withPower(items, ironId, startPowerRva);
+        const bool on = running();
+        if (on != ironRuns || ironTries == 1)
+            game_fp::note(on ? "iron spider: the arms are out" : "iron spider: the arms did not come");
+        ironRuns = on;
+        if (on)
+            ironTries = 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ironPower = -1;
+        game_fp::note("iron spider: its power failed, the suit alone");
     }
 }
 void stepForm() {
@@ -463,6 +657,15 @@ void stepForm() {
         put(system, blackSuits[++blackTry]);
         game_fp::note("symbiote: that suit is not installed, the game's own black one");
     }
+    if (const int ask = ironAsked.exchange(0); ask) {
+        if (change.on) {
+            ironAsked = ask; // once the other suit is on him
+        } else {
+            put(system, ask == 1 ? ironSuit : starkSuit);
+            next = now + 3000;
+        }
+    }
+    stepIron(now);
     stepTorn(system, now);
     if (now < next)
         return;
@@ -471,6 +674,18 @@ void stepForm() {
     inWhole = worn && !change.on && !std::strcmp(worn, wholeSuit);
     if (inWhole)
         wearsWhole(system);
+    inTorn = worn && !change.on && !std::strcmp(worn, tornSuit);
+    // The Iron Spider is over with any other suit put on.
+    static int notIron{};
+    notIron = ironOn.load() && worn && !change.on && std::strcmp(worn, ironSuit) ? notIron + 1 : 0;
+    if (notIron >= 3) {
+        ironOn = false;
+        game_fp::note("iron spider: another suit was put on");
+    }
+    starkNow = worn && !std::strcmp(worn, starkSuit);
+    // Whose suit it is: that one of the other two does not come besides.
+    if (const char* his = blackOn.load() && blackBefore[0] ? blackBefore : worn)
+        game_allies::himself(sameAs(his) | (powers::milesSuit(his) || bareNow.load() ? 4u : 0u));
     // Between two suits he wears nothing it knows: a moment more, then.
     static int unknown{};
     unknown = worn ? 0 : unknown + 1;
@@ -492,7 +707,8 @@ using Remark = bool(__fastcall*)(uintptr_t, uintptr_t, uint8_t, uintptr_t);
 Remark originalRemark{};
 bool remarkHooked{};
 bool __fastcall remark(uintptr_t manager, uintptr_t what, uint8_t asks, uintptr_t more) {
-    if (formIs.load(std::memory_order_relaxed) == static_cast<uint32_t>(powers::Form::miles)) {
+    // Nor in the black suit, which has words of its own (game_allies::dark).
+    if (blackOn.load(std::memory_order_relaxed) || formIs.load(std::memory_order_relaxed) == static_cast<uint32_t>(powers::Form::miles)) {
         uintptr_t table{};
         if (read(manager, &table, sizeof(table)) && table == base + heroRemarks)
             return false;
@@ -957,7 +1173,7 @@ void nextSuit() {
     const bool fresh = !closetMs || now - closetMs > 60000;
     closetMs = now;
     const auto after = [&](size_t i) {
-        if (mend.torn() && i < std::size(suits) && !std::strcmp(suits[i], tornSuit))
+        if (mend.torn() && i < std::size(suits) && (!std::strcmp(suits[i], tornSuit) || !std::strcmp(suits[i], worseSuit)))
             for (size_t k = 0; k < std::size(suits); ++k)
                 if (!std::strcmp(suits[k], wholeSuit))
                     return k;
@@ -1230,13 +1446,26 @@ bool game_extras::bare() {
     return bareNow.load();
 }
 bool game_extras::dressing() {
-    return blackAsked.load() != 0 || changing.load();
+    return blackAsked.load() != 0 || ironAsked.load() != 0 || changing.load();
 }
 bool game_extras::symbiote(bool on) {
     if (!outfits.load() || !hero.load())
         return false;
     if (blackOn.exchange(on) != on)
         blackAsked = on ? 1 : 2;
+    return true;
+}
+bool game_extras::stark() {
+    return !blackOn.load() && (starkNow.load() || ironOn.load());
+}
+bool game_extras::iron() {
+    return ironOn.load();
+}
+bool game_extras::ironSpider(bool on) {
+    if (!outfits.load() || !hero.load() || blackOn.load())
+        return false;
+    if (ironOn.exchange(on) != on)
+        ironAsked = on ? 1 : 2;
     return true;
 }
 void game_extras::unseen(bool on) {

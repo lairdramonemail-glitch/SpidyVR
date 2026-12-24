@@ -433,6 +433,11 @@ struct Clip_ {
     uint64_t ms{};
 };
 std::vector<Clip_> takes[allies::count][takeKinds], together;
+// The black suit's (game_allies::dark), in voices/symbiote.
+enum DarkTake : unsigned { darkFight, darkOver, darkGoes, darkKinds };
+constexpr const char* darkNames[] = {"fight", "over", "take"};
+std::vector<Clip_> darks[darkKinds];
+std::atomic<uint32_t> darkBlows{}, darkFinishers{}, darkTakes{}, mineNow{}, coversNow{};
 bool ownVoice[allies::count]{};
 uint64_t clipEndMs{}, blowMs{}, chatMs{};
 bool readClip(const std::string& path, std::vector<Clip_>& to) {
@@ -453,7 +458,7 @@ bool readClip(const std::string& path, std::vector<Clip_>& to) {
     to.push_back(std::move(clip));
     return true;
 }
-char clipsFound[96]{}; // told as they are first called: in the rush of the start it was lost
+char clipsFound[128]{}; // told as they are first called: in the rush of the start it was lost
 unsigned readFolder(const std::string& from, const std::string& keep, unsigned who) {
     WIN32_FIND_DATAA found{};
     const HANDLE look = FindFirstFileA((from + "\\*.wav").c_str(), &found);
@@ -468,6 +473,12 @@ unsigned readFolder(const std::string& from, const std::string& keep, unsigned w
         for (unsigned k = 0; who < allies::count && k < takeKinds; ++k)
             if (name.rfind(std::string(takeNames[k]) + "_", 0) == 0)
                 to = &takes[who][k];
+        if (who == 3) {
+            to = nullptr;
+            for (unsigned k = 0; k < darkKinds; ++k)
+                if (name.rfind(std::string(darkNames[k]) + "_", 0) == 0)
+                    to = &darks[k];
+        }
         if (to && n < 200 && readClip(from + "\\" + name, *to)) {
             ++n;
             if (!keep.empty())
@@ -513,9 +524,9 @@ void readVoices() {
     const bool here_ = !own.empty();
     if (here_ && !kept.empty())
         CreateDirectoryA(kept.c_str(), nullptr);
-    constexpr const char* folders[] = {"\\tobey", "\\andrew", "\\together"};
-    unsigned count[3]{};
-    for (unsigned who = 0; who < 3; ++who) {
+    constexpr const char* folders[] = {"\\tobey", "\\andrew", "\\together", "\\symbiote"};
+    unsigned count[4]{};
+    for (unsigned who = 0; who < 4; ++who) {
         if (here_)
             count[who] = readFolder(own + folders[who], kept.empty() ? "" : kept + folders[who], who);
         if (!count[who] && !kept.empty())
@@ -523,8 +534,8 @@ void readVoices() {
         if (who < allies::count)
             ownVoice[who] = count[who] != 0;
     }
-    std::snprintf(clipsFound, sizeof(clipsFound), "allies: the player's own clips: Tobey %u, Andrew %u, together %u", count[0],
-                  count[1], count[2]);
+    std::snprintf(clipsFound, sizeof(clipsFound), "allies: the player's own clips: Tobey %u, Andrew %u, together %u, the black suit %u", count[0],
+                  count[1], count[2], count[3]);
 }
 // One of the lines for this moment, by chance, and none of them again before the
 // others have had their turn (the player, December 23: "random but still
@@ -732,7 +743,7 @@ void remove(Double& d) {
 // What one press asks for.
 void press() {
     const auto was = wanted;
-    wanted = allies::pressed(wanted, leaving);
+    wanted = allies::pressed(wanted, leaving, mineNow.load());
     for (unsigned i = 0; i < allies::count; ++i)
         if (((was ^ wanted) >> i) & 1u) {
             const bool comes = (wanted >> i) & 1u;
@@ -742,6 +753,14 @@ void press() {
             game_fp::note(line);
         }
     askedMs = 0;
+}
+// He is that one himself now: the other does not stay beside him.
+void notTwice() {
+    const auto both = wanted & mineNow.load() & 3u;
+    if (!both)
+        return;
+    wanted &= ~both;
+    game_fp::note(both & 1u ? "allies: he wears Tobey's suit himself, that one goes" : "allies: he wears Andrew's suit himself, that one goes");
 }
 void talk(const allies::Exchange& e, uint64_t now) {
     if (e.blows != blowsHeard && blowNotes < 60) {
@@ -779,6 +798,39 @@ void talk(const allies::Exchange& e, uint64_t now) {
     const bool done = ended && !finisher;
     finishedMs = 0;
     say(who, done ? over : (dice >> 1) % 6 == 5 ? praise : fight1 + (dice >> 1) % 5);
+}
+// The black suit speaks for itself (the player, December 23: "Use this for combat
+// voice lines when in symbiote mode and when he about to control someone").
+void stepDark(const allies::Exchange& e, uint64_t now) {
+    static uint32_t blows{}, finishers{}, taken{}, fought{};
+    static uint64_t saidMs{}, struckMs{};
+    static Turn turns[darkKinds];
+    const uint32_t b = darkBlows.load(), f = darkFinishers.load(), t = darkTakes.load();
+    const bool struck = b != blows, finished = f != finishers, goes = t != taken;
+    blows = b, finishers = f, taken = t;
+    if (e.form != static_cast<uint32_t>(powers::Form::symbiote)) {
+        fought = 0;
+        return;
+    }
+    if (goes) {
+        clipEndMs = 0; // whoever speaks
+        if (playOne(darks[darkGoes], turns[darkGoes]))
+            saidMs = now;
+        return;
+    }
+    if (struck || finished) {
+        struckMs = now;
+        ++fought;
+    }
+    const bool over = fought >= 4 && now - struckMs > 5000;
+    if (over) {
+        fought = 0;
+        if (now - saidMs > 4000 && playOne(darks[darkOver], turns[darkOver]))
+            saidMs = now;
+    } else if ((finished && now - saidMs > 3500) || (struck && (fought == 1 || now - saidMs > 9000))) {
+        if (playOne(darks[darkFight], turns[darkFight]))
+            saidMs = now;
+    }
 }
 // Whether somebody of a fight still stands: his actor, with hit points left.
 // (The game takes the beaten away itself.)
@@ -1696,7 +1748,7 @@ void stepGuests(const allies::Exchange& e, uint64_t now) {
     }
     // Those out with the player, or against him in training, are not in the
     // house besides.
-    const uint32_t busy = wanted | training;
+    const uint32_t busy = wanted | training | mineNow.load();
     if (!party.on()) {
         if (!there)
             return;
@@ -2368,7 +2420,8 @@ void stepGuns(const ride::Seen& seen, bool black, uint64_t now) {
                 }
             if (fired[i] != wish.fires[i]) {
                 fired[i] = wish.fires[i];
-                if (canFire > 0 && gun && actorOf(gun)) {
+                quiet = true;
+                if (!wish.ownBang && canFire > 0 && gun && actorOf(gun)) {
                     using Send = uintptr_t (*)(void*, uint32_t, uint32_t, const uint32_t*, int32_t, uint8_t, uint64_t, uint32_t, uint8_t,
                                                float, float, uint64_t, uint64_t);
                     const auto e = at<Send>(eventRva)(reinterpret_cast<void*>(base + eventSystem), weaponFired, gun, &gun, 2, 1, 0, 0, 1,
@@ -2712,6 +2765,7 @@ bool step(bool inGame) {
         stepThings(now);
         for (auto n = presses.exchange(0); n; --n)
             press();
+        notTwice();
         allies::Exchange e;
         // A scene, a load, a journey across town: gone, and beside him again.
         const bool scene = sceneOn.load() && (!fightersNear || now - sceneMs.load() > 4500);
@@ -2736,6 +2790,7 @@ bool step(bool inGame) {
         e.slams = slamPresses.load();
         e.form = formNow.load();
         e.power = powerNow.load();
+        e.covers = coversNow.load();
         e.calls = calls.load();
         e.callAt = callAt.load();
         e.heading = {wayX.load(), 0, wayZ.load()};
@@ -2745,7 +2800,8 @@ bool step(bool inGame) {
             say(wanted == 3 ? static_cast<unsigned>(now & 1) : wanted ? wanted - 1 : 0, fight1 + static_cast<unsigned>(now / 16 % 5));
             game_fp::note("allies: called to a takedown");
         }
-        if (wanted && clipsFound[0]) {
+        stepDark(e, now);
+        if (clipsFound[0]) {
             game_fp::note(clipsFound);
             clipsFound[0] = 0;
         }
@@ -2801,6 +2857,8 @@ bool step(bool inGame) {
         seenNow.charge[1] = e.charge[1];
         seenNow.cloaked = e.cloaked != 0;
         seenNow.blows = e.powerBlows;
+        seenNow.casts = e.casts;
+        seenNow.castKind = e.castKind;
         std::copy(e.tendril, e.tendril + 2, seenNow.tendril);
         seenNow.count = std::min<uint32_t>(e.strandCount, powers::mostStrands);
         std::copy(std::begin(e.strands), std::end(e.strands), std::begin(seenNow.strands));
@@ -3136,7 +3194,9 @@ const char* game_allies::train(bool big) {
     if (!ready || !exchange.load() || fightOn.waves || !comers.empty())
         return "NOT NOW";
     // The first, the second, where there is room both, and none.
-    const uint32_t next = training == 0 ? 1 : training == 1 ? 2 : training == 2 && big ? 3 : 0;
+    const uint32_t mine = mineNow.load() & 3u;
+    const uint32_t next = mine ? (training ? 0 : 3u & ~mine)
+                               : training == 0 ? 1 : training == 1 ? 2 : training == 2 && big ? 3 : 0;
     if (!next) {
         endTraining("by the player");
         return "TRAINING OVER";
@@ -3164,7 +3224,17 @@ uint64_t game_allies::prey(Vec3& at, bool& watched) {
     watched = preyWatched.load();
     return ready ? preyNow.load() : 0;
 }
-void game_allies::powers(spidy::powers::Form form, spidy::powers::Power power) {
+bool game_allies::enhancedAndrew() {
+    return enhancedSuit() > 0;
+}
+void game_allies::himself(uint32_t mask) {
+    mineNow = mask;
+}
+void game_allies::dark(Dark what) {
+    (what == Dark::take ? darkTakes : what == Dark::finisher ? darkFinishers : darkBlows).fetch_add(1);
+}
+void game_allies::powers(spidy::powers::Form form, spidy::powers::Power power, uint32_t covers) {
+    coversNow = covers;
     formNow = static_cast<uint32_t>(form);
     powerNow = static_cast<uint32_t>(power);
 }

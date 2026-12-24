@@ -15084,7 +15084,7 @@ int main() {
         Pin p;std::vector<FightTarget> e{{1,{0,0,-15},1.8f,.4f},{2,{12,0,-9},1.8f,.4f}};const Vec3 ahead{0,0,-1},aside=normalized(Vec3{12,0,-9});
         const auto tap=[&](Vec3 look){const bool l=p.update(dt,true,head,look,e);p.update(dt,true,head,look,e);p.update(dt,false,head,look,e);return l;};
         check(!tap(ahead)&&p.target()==1,"not marked");for(int i=0;i<900;++i)p.update(dt,false,head,aside,e);check(p.target()==1,"lost by looking away");
-        check(tap(ahead)&&p.target()==1,"no lunge");check(!tap(aside)&&p.target()==2,"not moved on");check(!tap({0,0,1})&&!p.target(),"not let go");
+        check(tap(ahead)&&!p.target(),"X again does not let go");check(!tap(ahead)&&p.target()==1,"nor lock again");check(tap(aside)&&!p.target(),"looking at another");check(!tap(aside)&&p.target()==2,"nor him");check(tap({0,0,1})&&!p.target(),"nor from anywhere");
         tap(ahead);e.erase(e.begin());for(int i=0;i<200;++i)p.update(dt,false,head,ahead,e);check(!p.target(),"held on to one who is down");
         TestWorld open;open.anchor={0,60,40};WebStrike s;const FightTarget far{1,{0,0,-15},1.8f,.4f};
         const auto o=s.launch(1,far,head,{0,0,0},Pin::reach,open);check(o&&o->target==1&&s.phase()==WebStrike::Phase::Flying,"he does not fly");
@@ -15240,7 +15240,8 @@ int main() {
     });
     test("the other two Spider-Men: join in turn, leave in turn; follow on the ground, on a swing and over a wall; fight", [] {
         using namespace allies;
-        {std::uint32_t here=0;bool leaving=false;const std::uint32_t want[]{1,3,2,0,1,3,2,0};for(const auto w:want){here=pressed(here,leaving);check(here==w,"the presses go another way");}}
+        {std::uint32_t here=0;bool leaving=false;const std::uint32_t want[]{1,3,2,0,1,3,2,0};for(const auto w:want){here=pressed(here,leaving);check(here==w,"the presses go another way");}
+         here=0;for(const auto w:{2u,0u,2u}){here=pressed(here,leaving,1);check(here==w,"in Tobey's suit another Tobey came");}here=0;for(const auto w:{1u,0u,1u}){here=pressed(here,leaving,2);check(here==w,"in Andrew's another Andrew");}}
         // Flat ground at 0, and a building across the way when `block`.
         struct City:World{bool block{};std::optional<RayHit> raycast(Vec3 o,Vec3 d,float reach)const override{
                 std::optional<RayHit> best;const auto take=[&](float t,Vec3 n){if(t>=0&&t<=reach&&(!best||t<length(best->point-o)))best=RayHit{o+d*t,n,1,true};};
@@ -15457,9 +15458,11 @@ int main() {
     test("Miles and the symbiote: the wheel's places, four buttons held, and what the triggers let go", [] {
         using namespace powers;
         const float dt=1.f/72;
-        for(const Form f:{Form::miles,Form::symbiote})for(int i=0;i<placesOf(f);++i){const int at=placeOf(f,i);const Power p=chosen(f,at);
-            check(at>=0&&at<gadgetPlaces&&placeOf(f,p)==at&&*gadgetName(pictured(p)),"a place of the wheel leads elsewhere");}
-        check(chosen(Form::miles,0)==Power::webs&&chosen(Form::miles,1)==Power::webs&&placesOf(Form::spider)==0,"the webs are not at the top");
+        check(other(Power::blast)==Power::chain&&other(Power::chain)==Power::blast&&other(Power::webs)==Power::blast&&*gadgetName(pictured(Power::chain)),"X has another");
+        {TapX t;const auto tap=[&](float held,float after,bool may=true){TapX::Does d;for(float s=0;s<held;s+=dt){const auto u=t.update(dt,true,may);d.other|=u.other;d.lock|=u.lock;}for(float s=0;s<after;s+=dt){const auto u=t.update(dt,false,may);d.other|=u.other;d.lock|=u.lock;}return d;};
+         auto d=tap(.1f,1);check(d.other&&!d.lock,"a tap does not change it");d=tap(.6f,1);check(!d.other&&!d.lock,"the pull's hold changes it");
+         d=tap(.08f,.1f);check(d.other&&!d.lock,"the first of two");d=tap(.08f,1);check(d.other&&d.lock,"two are no lock, or do not give it back");d=tap(.08f,1);check(d.other&&!d.lock,"a third");
+         d=tap(.1f,.5f,false);check(!d.other,"where it may not");t.update(dt,true,false);d=tap(.05f,.5f);check(!d.other,"held on from there");}
         check(milesSuit("spiderman_spiderverse")&&milesSuit("spiderman_Miles Morales Animations")&&!milesSuit("spiderman_mcu")&&!milesSuit(nullptr),"whose suit it is");
         {FourButtons b;check(!b.update(dt,2)&&!b.taken(),"X and A is its own");check(!b.update(dt,3)&&b.taken(),"the third is another move");int n=0;for(int i=0;i<200;++i)n+=b.update(dt,4);check(n==1,"not once a press");
          b.update(dt,2);check(b.taken(),"let go of one by one they are pressed again");b.update(dt,0);check(!b.taken(),"for ever");for(int i=0;i<10;++i)check(!b.update(dt,4),"at once");}
@@ -15471,7 +15474,9 @@ int main() {
          free[0]=false;check(run(Power::chain,0,0).hand<0&&run(Power::chain,1,0).hand<0,"from a hand on a web");free[0]=true;
          run(Power::fist,0,0);run(Power::fist,0,0);for(int i=0;i<10;++i)run(Power::fist,1,0);check(s.charge(0)>0&&s.charge(0)<1&&!s.spend(0),"charged at once");for(int i=0;i<40;++i)run(Power::fist,1,0);
          check(s.charge(0)>=1&&s.charge(1)==0,"never charged");run(Power::fist,0,0);check(s.spend(0)&&!s.spend(0),"not one blow");
-         run(Power::cloak,0,0);run(Power::cloak,0,0);run(Power::cloak,0,1);check(s.cloaked(),"no camouflage");for(int i=0;i<72*30;++i)run(Power::cloak,0,0);check(!s.cloaked(),"for ever");}
+         run(Power::cloak,0,0);run(Power::cloak,0,0);run(Power::cloak,0,1);check(s.cloaked(),"no camouflage");for(int i=0;i<72*30;++i)run(Power::cloak,0,0);check(!s.cloaked(),"for ever");
+         Source c;c.cover();check(c.cloaked(),"the four buttons");c.cover();check(!c.cloaked(),"and off");check(c.ready(Power::blast)==Power::blast,"full");
+         for(int i=0;i<8;++i){float t0[2]{0,0},t1[2]{1,0};const bool fr[2]{true,true};c.update(dt,Power::blast,t0,fr);c.update(dt,Power::blast,t1,fr);}check(c.ready(Power::blast)==Power::webs&&c.ready(Power::webs)==Power::webs,"empty he has no web balls");}
         {const Vec3 near_=tendrilBeyond(Vec3{0,-.3f,-.25f},1),out=tendrilBeyond(Vec3{0,-.3f,-.7f},1);
          check(length(near_)<.001f&&out.z<-2.2f&&std::abs(out.x)<.001f&&length(out)<=tendrilMost+.001f&&length(tendrilBeyond(Vec3{0,-.3f,-.7f},0))<.001f,"a tendril does not reach out as the arm does");
          const Vec3 root{0,1,0},tip{0,1,-3},side{1,0,0};check(length(tendrilAt(root,tip,side,0,1,0)-root)<.01f&&length(tendrilAt(root,tip,side,1,1,0)-tip)<.01f&&tendrilAt(root,tip,side,.4f,1,0).x>.1f,"a tendril ends elsewhere");}
@@ -15598,6 +15603,7 @@ int main() {
         Wear two;check(!run(two,1,50)&&!run(two,.85f,10)&&run(two,.7f,10)==1,"two halves of one hit");
         Wear slow;int blows=0,torn=0;run(slow,1,10);while(!torn&&blows<40){++blows;torn=run(slow,.9f,60);if(!torn)torn=run(slow,1,60);}check(blows>=9&&blows<=11,"damage over time, healed between");
         Wear other;for(int i=0;i<200;++i)check(!other.update(dt,false,i%2?.1f:1.f),"another suit");check(!run(other,.1f,50),"worn at little health");check(!run(other,-1,50)&&!run(other,.1f,50),"health not known for a moment");
+        {Mend two;two.tear();check(two.stage()==1,"the first tier");two.tear(2);check(two.stage()==2&&two.torn(),"the second");two.tear();check(two.stage()==2,"less torn again");check(two.puts(true)==Mend::Now::mended&&two.stage()==0,"home mends both");}
         Mend m;check(m.puts(false)==Mend::Now::nothing,"never torn");m.tear();check(m.puts(false)==Mend::Now::stillTorn&&m.torn(),"mended out in the street");check(m.puts(true)==Mend::Now::mended&&!m.torn()&&m.puts(false)==Mend::Now::nothing,"not mended at home");m.tear();int gives=0;for(int i=0;i<50;++i)gives+=m.puts(false)==Mend::Now::stillTorn;check(gives==5,"without end");
     });
     test("the takeover: X and Y once a press, the one the arm is at, his walk, in and out, and back when he is gone", [] {
