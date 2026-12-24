@@ -286,6 +286,12 @@ std::atomic<uint32_t> peteAsks{}, peteOut{}; // from the wheel of Miles
 bool tried[allies::count][static_cast<size_t>(Clip::count)]{};
 int chosen[allies::count][static_cast<size_t>(Clip::count)]{};
 uint64_t askedMs{}, talkMs{};
+std::atomic<unsigned> talkers{};
+std::atomic<uint64_t> talkersUntil{};
+void talksNow(unsigned mask) {
+    talkers = mask;
+    talkersUntil = talkMs;
+}
 uint32_t callsTold{};
 uint64_t backMs{};
 std::atomic<float> wayX{}, wayZ{}, ledgeNow{99.f}, paceNow{1.f};
@@ -588,7 +594,10 @@ bool sayOwn(unsigned who, Take what) {
     // No line of his own for a good blow: one of the fight's.
     if (what == takePraise && takes[who][what].empty())
         what = takeFight;
-    return playOne(takes[who][what], turns[who][what]);
+    if (!playOne(takes[who][what], turns[who][what]))
+        return false;
+    talksNow(1u << who);
+    return true;
 }
 void say(unsigned who, unsigned line) {
     if (who >= voiced)
@@ -798,6 +807,8 @@ void talk(const allies::Exchange& e, uint64_t now) {
     if (wanted && now - blowMs > 20000 && now > talkMs && now - talkMs > 20000 && now > chatMs) {
         const unsigned dice = static_cast<unsigned>(now * 2654435761u >> 16);
         const bool both = (wanted & 3u) == 3 && dice % 4 != 0 && playOne(together, togetherTurn);
+        if (both)
+            talksNow(3);
         if (!both && (wanted & 3u))
             sayOwn(speaker(dice >> 4), takeIdle);
         chatMs = now + 30000 + dice % 30000;
@@ -3802,6 +3813,9 @@ void game_allies::update(uint64_t heroRecord, bool) {
         ReleaseSRWLockExclusive(&webLock);
         game_fp::note("allies: the game refused them three times; off for this session");
     }
+}
+unsigned game_allies::talking() {
+    return GetTickCount64() < talkersUntil.load() ? talkers.load() : 0u;
 }
 unsigned game_allies::webs(Web (&out)[mostWebs]) {
     AcquireSRWLockShared(&webLock);

@@ -171,6 +171,9 @@ CatSeen catSeen();
 void ironArms(uint32_t actor);
 // The second's better suit is there (the "Enhanced TASM 2" mod).
 bool enhancedAndrew();
+// Who of the two is saying something now: 1 Tobey, 2 Andrew, 3 the two of
+// them together, 0 neither. Any thread.
+unsigned talking();
 // The black suit's own words, from the player's clips (voices/symbiote: fight_1.wav,
 // over_1.wav, take_1.wav, ...). A blow of his landed, somebody is down by a
 // finishing move, or he is about to go into another. Any thread.

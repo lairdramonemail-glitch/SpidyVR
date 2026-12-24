@@ -37,6 +37,7 @@
 #include "spidy/swing_haptics.hpp"
 #include "spidy/phone_music.hpp"
 #include "spidy/phone_pc_media.hpp"
+#include "spidy/talk_icon.hpp"
 #include "spidy/tech_marks.hpp"
 #include "spidy/game_shooter.hpp"
 #include "spidy/game_sound.hpp"
@@ -80,6 +81,8 @@
 #include <algorithm>
 #include <utility>
 #include <atomic>
+#include <fstream>
+#include <iterator>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -8066,6 +8069,38 @@ DWORD WINAPI run(void*) {
                             }
                             senseFrames += marked;
                             senseSightFrames += sighted;
+                        }
+                        // Tobey's and Andrew's pictures while they speak, low on the
+                        // left of the view (talk_icon.hpp): the player's own, from
+                        // Spidy's settings folder (the player, December 24).
+                        if (const unsigned talking = game_allies::talking();
+                            talking && !bare && validTrackedPose(rendered.headPose)) {
+                            static std::vector<uint8_t> faces[2];
+                            static bool read{};
+                            if (!read) {
+                                read = true;
+                                char folder[MAX_PATH]{};
+                                const DWORD n = GetEnvironmentVariableA("APPDATA", folder, MAX_PATH);
+                                for (unsigned who = 0; n && n < MAX_PATH && who < 2; ++who) {
+                                    std::ifstream file(std::string(folder) + "\\Spidy\\icons\\" +
+                                                           (who ? "andrew.rgb" : "tobey.rgb"),
+                                                       std::ios::binary);
+                                    faces[who].assign(std::istreambuf_iterator<char>(file), {});
+                                }
+                            }
+                            Pose eyes = rendered.headPose;
+                            eyes.position += travel;
+                            const Vec3 right = eyes.orientation.rotate({1, 0, 0}),
+                                       up = eyes.orientation.rotate({0, 1, 0}),
+                                       ahead = eyes.orientation.rotate({0, 0, -1});
+                            Vec3 centre = eyes.position + ahead * 1.2f - right * .36f - up * .26f;
+                            for (unsigned who = 0; who < 2; ++who) {
+                                if (!(talking & 1u << who))
+                                    continue;
+                                appendTalkIcon(translucent, faces[who], who ? "Andrew" : "Tobey", centre, right,
+                                               up, .15f);
+                                centre += right * .19f;
+                            }
                         }
                         // The T-pose calibration's panel and controller rings, moved with
                         // the player to this image as the hands are. The tech style's
