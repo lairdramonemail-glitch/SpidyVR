@@ -129,11 +129,17 @@ jobs:
           $launcher = (Get-Item build/windows-ninja/spidy_launcher.exe).VersionInfo.ProductVersion
           if ($launcher -ne $env:VERSION) { throw "The launcher carries version $launcher, not $env:VERSION." }
 
+      - name: Name the zip
+        if: steps.version.outputs.tag == ''
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: Copy-Item "dist/Spidy-$env:VERSION-win64.zip" 'dist/SpiderMan Remastered VR.zip'
+
       - name: Keep the zip with this run
         if: steps.version.outputs.tag == ''
         uses: actions/upload-artifact@v7
         with:
-          path: dist/Spidy-${{ steps.version.outputs.version }}-win64.zip
+          path: dist/SpiderMan Remastered VR.zip
           archive: false
           retention-days: 14
 
