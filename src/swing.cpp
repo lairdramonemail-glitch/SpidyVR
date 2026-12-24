@@ -291,6 +291,7 @@ void Swing::leaveWall() {
     if (wall_.on)
         events_.push_back({EventKind::WallOff, -1, .2f});
     wall_ = {};
+    over_ = Over::none;
     climbing_ = {};
     wallLost_ = 0;
     wrapWay_ = {};
@@ -382,6 +383,7 @@ void Swing::joinWall(const RayHit& hit) {
         wall_.seconds = 0;
         events_.push_back({EventKind::WallOn, -1, std::clamp(into / 20, .2f, 1.f)});
     }
+    over_ = Over::none;
     wall_.on = true;
     wall_.normal = n;
     wall_.point = hit.point;
@@ -533,6 +535,10 @@ void Swing::senseWall(float dt, const Input& in, const WorldQueries& world) {
         leaveWall();
         return;
     }
+    if (wall_.on && over_ != Over::none) {
+        senseCeiling(dt, in, world);
+        return;
+    }
     // In the air, a hand that takes hold of a wall stops him on it.
     if (!wall_.on)
         for (int i = 0; i < 2; ++i)
@@ -542,6 +548,8 @@ void Swing::senseWall(float dt, const Input& in, const WorldQueries& world) {
                 joinWall(*wall);
                 if (wall_.on) {
                     tookWall_[i] = true;
+                    if (wall_.normal.y < -.6f)
+                        over_ = Over::hand;
                     return;
                 }
             }
@@ -679,6 +687,18 @@ void Swing::senseWall(float dt, const Input& in, const WorldQueries& world) {
     }
     if (sinceWallJump_ < config_.wallJumpPause)
         return;
+    // Jumped up into a ceiling: his feet go to it. Not out of a swing, nor
+    // where the body only skims under something.
+    if (handClimb_ && body_.velocity.y > .5f && !webs_[0].attached && !webs_[1].attached && !in.hanging &&
+        !in.civilian)
+        if (const auto ceiling =
+                ceilingAbove(config_.wallClearance + .1f + body_.velocity.y * dt, true, world)) {
+            joinWall(*ceiling);
+            if (wall_.on) {
+                over_ = Over::feet;
+                return;
+            }
+        }
     // Ahead of the body and to both its sides: a wall it meets head on, and
     // one it grazes.
     const Vec3 level{body_.velocity.x, 0, body_.velocity.z};
@@ -715,15 +735,86 @@ void Swing::senseWall(float dt, const Input& in, const WorldQueries& world) {
     if (wall)
         joinWall(*wall);
 }
+std::optional<RayHit> Swing::ceilingAbove(float reach, bool wide, const WorldQueries& world) const {
+    const Vec3 at = body_.position;
+    const auto over = [&](Vec3 from, float far) -> std::optional<RayHit> {
+        const auto hit = world.bodyRaycast(from, {0, 1, 0}, far);
+        if (!hit || !hit->fixed || !finite(hit->point) || !finite(hit->normal) || normalized(hit->normal).y > -.75f)
+            return {};
+        return hit;
+    };
+    const auto hit = over(at, reach);
+    if (!hit)
+        return {};
+    // A lamp's arm, a pipe, a cable over him is no ceiling.
+    if (wide)
+        for (const Vec3 side : {Vec3{.4f, 0, 0}, Vec3{-.4f, 0, 0}, Vec3{0, 0, .4f}, Vec3{0, 0, -.4f}})
+            if (!over(at + side, reach + .35f))
+                return {};
+    return RayHit{hit->point, normalized(hit->normal), hit->surface, true};
+}
+void Swing::senseCeiling(float dt, const Input& in, const WorldQueries& world) {
+    wall_.seconds += dt;
+    const Vec3 at = body_.position;
+    if (over_ == Over::hand) {
+        // As long as a hand has it; let go, he falls.
+        wall_.distance = dot(at - wall_.point, wall_.normal);
+        if (!climbingHands() && wall_.seconds > .12f) {
+            leaveWall();
+            sinceWallJump_ = 0;
+        }
+        return;
+    }
+    // The wall he walks up to along the ceiling: onto it.
+    const Vec3 along{body_.velocity.x, 0, body_.velocity.z};
+    if (const float speed = length(along); speed > 1 && finite(in.move) && length(in.move) > .35f) {
+        const Vec3 way = along / speed;
+        const auto next = world.bodyRaycast(at, way, speed * dt + config_.wallClearance + .2f);
+        if (next && next->fixed && finite(next->point) && finite(next->normal))
+            if (const Vec3 n = normalized(next->normal); std::abs(n.y) <= config_.wallSlope && dot(n, way) < -.5f) {
+                joinWall({next->point, n, next->surface, true});
+                return;
+            }
+    }
+    if (const auto hit = ceilingAbove(config_.wallReach + .3f, false, world)) {
+        wall_.normal = normalized(wall_.normal + (hit->normal - wall_.normal) * (1 - std::exp(-dt / .08f)));
+        wall_.point = hit->point;
+        wall_.surface = hit->surface;
+        wall_.distance = dot(at - hit->point, wall_.normal);
+        wallLost_ = 0;
+        // Carried off it by a web.
+        if (wall_.distance > config_.wallReach && dot(body_.velocity, wall_.normal) >= .2f)
+            leaveWall();
+        return;
+    }
+    wallLost_ += dt;
+    if (wallLost_ > config_.wallGrace)
+        leaveWall();
+}
+std::optional<RayHit> Swing::gripCeiling(const HandInput& h, const WorldQueries& world) const {
+    // A hand held up, in a jump or a fall: from the ground it shoots webs.
+    if (body_.grounded || h.wallPosition.y < body_.position.y + .5f ||
+        std::hypot(h.wallPosition.x - body_.position.x, h.wallPosition.z - body_.position.z) > 1.2f)
+        return {};
+    constexpr float below = .5f, reach = .35f;
+    const auto hit = world.bodyRaycast(h.wallPosition - Vec3{0, below, 0}, {0, 1, 0}, below + reach);
+    if (!hit || !hit->fixed || !finite(hit->point) || !finite(hit->normal))
+        return {};
+    const Vec3 n = normalized(hit->normal);
+    if (n.y > -.75f || hit->point.y < body_.position.y + .3f)
+        return {};
+    return RayHit{hit->point, n, hit->surface, true};
+}
 std::optional<RayHit> Swing::wallContact(const HandInput& hand, const WorldQueries& world) const {
     const Vec3 n = wall_.normal;
     const float distance = dot(hand.wallPosition - wall_.point, n);
-    if (!finite(hand.wallPosition) || distance > .18f)
+    const float reach = over_ == Over::hand ? .45f : .18f;
+    if (!finite(hand.wallPosition) || distance > reach)
         return {};
     // Start outside the current wall even when the tracked palm passed into
     // it. Project the palm onto the facade, then confirm solid wall there.
-    const Vec3 outside = hand.wallPosition + n * (.35f - distance);
-    const auto hit = world.bodyRaycast(outside, -n, .6f);
+    const Vec3 outside = hand.wallPosition + n * (reach + .17f - distance);
+    const auto hit = world.bodyRaycast(outside, -n, reach + .42f);
     const bool solidHit = hit && (wall_.ride ? !hit->fixed && hit->surface == wall_.surface
                                              : hit->fixed && world.exists(hit->surface));
     if (solidHit && finite(hit->point) && finite(hit->normal) && dot(hit->normal, n) > (wall_.ride ? .4f : .8f))
@@ -737,6 +828,12 @@ std::optional<RayHit> Swing::gripWall(int i, const Input& in, const WorldQueries
     const auto& h = in.hands[i];
     if (!h.tracked || !finite(h.wallPosition) || !std::isfinite(h.wallGrip) || h.wallGrip <= .65f)
         return {};
+    if (const auto side = gripSide(i, in, world))
+        return side;
+    return gripCeiling(h, world);
+}
+std::optional<RayHit> Swing::gripSide(int i, const Input& in, const WorldQueries& world) const {
+    const auto& h = in.hands[i];
     // From the body level out to the hand and a little on: a wall the hand is
     // at, or already in.
     const Vec3 from{body_.position.x, h.wallPosition.y, body_.position.z};
@@ -768,7 +865,7 @@ std::optional<RayHit> Swing::gripWall(int i, const Input& in, const WorldQueries
 }
 bool Swing::wallHand(int i, const Input& in, const WorldQueries& world) const {
     if (i < 0 || i > 1 || !handClimb_ || !wall_.on || webs_[i].attached ||
-        (finite(in.move) && length(in.move) > .2f))
+        (over_ != Over::hand && finite(in.move) && length(in.move) > .2f))
         return false;
     const auto& h = in.hands[i];
     if (!in.focused || !h.tracked || !finite(h.wallPosition) || !finite(h.gripRelativeToHead) ||
@@ -776,7 +873,7 @@ bool Swing::wallHand(int i, const Input& in, const WorldQueries& world) const {
         return false;
     if (climbing_[i].attached)
         return true;
-    return pointsAtWall(h) && wallContact(h, world).has_value();
+    return (over_ == Over::hand || pointsAtWall(h)) && wallContact(h, world).has_value();
 }
 bool Swing::pointsAtWall(const HandInput& hand) const {
     const Vec3 forward = normalized(hand.aim.orientation.rotate({0, 0, -1}));
@@ -877,7 +974,8 @@ void Swing::climbInputs(const Input& in, const WorldQueries& world) {
         auto& c = climbing_[i];
         const auto& h = in.hands[i];
         const bool valid = handClimb_ && wall_.on && in.focused && h.tracked &&
-                           !(finite(in.move) && length(in.move) > .2f) && finite(h.gripRelativeToHead) &&
+                           !(over_ != Over::hand && finite(in.move) && length(in.move) > .2f) &&
+                           finite(h.gripRelativeToHead) &&
                            finite(h.wallPosition) && std::isfinite(h.wallGrip);
         const bool held = valid && h.wallGrip > (c.held ? .35f : .65f);
         const bool press = held && (!c.held || tookWall_[i]);
@@ -891,6 +989,7 @@ void Swing::climbInputs(const Input& in, const WorldQueries& world) {
             if (hit) {
                 c.attached = true;
                 c.surface = hit->surface;
+                c.level = hit->point.y;
                 c.previous = h.gripRelativeToHead;
                 events_.push_back({EventKind::WallGrip, i, .45f});
             }
@@ -925,6 +1024,19 @@ void Swing::wallMotion(float dt, const Input& in) {
             }
         // Two hands share the body: equal pulls move it once, never twice.
         body_.velocity = limited(pull / static_cast<float>(count), config_.maxSpeed);
+        // From a ceiling he hangs by the palm: it stays at it, so pulling
+        // the hand down lifts him and reaching up lets him down.
+        if (over_ == Over::hand) {
+            float rise{};
+            for (int i = 0; i < 2; ++i)
+                if (climbing_[i].attached)
+                    rise += climbing_[i].level - .04f - in.hands[i].wallPosition.y;
+            body_.velocity.y = std::clamp(rise / static_cast<float>(count) * 10.f, -3.f, 3.f);
+        }
+        return;
+    }
+    if (over_ == Over::hand) {
+        body_.velocity = {};
         return;
     }
     const float out = dot(body_.velocity, n);
@@ -966,7 +1078,7 @@ void Swing::holdWall(float dt, float before, const World* collision) {
     float shift{};
     if (distance < nearest)
         shift = nearest - distance;
-    else if (distance > held + .1f && out < .2f)
+    else if (over_ != Over::hand && distance > held + .1f && out < .2f)
         shift = -std::min(distance - held, 2 * dt);
     if (shift != 0)
         move(body_.position + n * shift, collision);

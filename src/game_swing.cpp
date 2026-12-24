@@ -1622,7 +1622,9 @@ void visit(const native_rays::QueryContext& world) {
         mountTakeoff.phase() != SwingTakeoff::TimedOut && (mount.waiting || solver.mountBegun());
     d.mount = !mounts ? 0u : length(crawl) > .5f ? 2u : 1u;
     d.nativeContact = motion.contact;
-    d.wall = static_cast<uint32_t>(wall.on && drive       ? Surface::wall
+    const bool byHand = drive && solver.hangsByHand();
+    d.wall = static_cast<uint32_t>(byHand                 ? Surface::hang
+                                   : wall.on && drive     ? Surface::wall
                                    : length(crawl) > .5f ? Surface::game
                                    : floorCrawl          ? Surface::floor
                                                          : Surface::none);

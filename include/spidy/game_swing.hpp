@@ -196,6 +196,7 @@ enum class Surface : uint32_t {
     wall,  // the swing's own wall (SwingConfig's walls): wall running, walking
     game,  // the game's wall crawl (its actor turned onto the surface)
     floor, // the game's crawl on a floor: a vent or a duct, too low to stand in
+    hang,  // he hangs from a ceiling by a hand (Swing::hangsByHand): upright, as in the air
 };
 struct Data {
     uint32_t magic = 0x53574441, version = 4, bytes = sizeof(Data), status{};

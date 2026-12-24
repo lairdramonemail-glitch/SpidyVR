@@ -3460,6 +3460,59 @@ int main() {
             h.wallGrip=0;for(int i=0;i<60;++i)advance();check(s.wall().on,"letting go dropped him");
         }
     });
+    // A room's ceiling at y = 14 for x < 6; a beam 0.2 m wide with `beam`.
+    struct Roofed : TestWorld {
+        bool beam{};
+        std::optional<RayHit> raycast(Vec3 o,Vec3 d,float distance) const override {
+            if(d.y<=1e-4f||o.y>=14)return {};
+            const float t=(14-o.y)/d.y;const Vec3 at=o+d*t;
+            if(t>distance||at.x>6||(beam&&std::abs(at.x)>.1f))return {};
+            return RayHit{at,{0,-1,0},1,true};
+        }
+    };
+    test("jumped up into a ceiling he sticks to it, walks along it and jumps off it", [] {
+        constexpr float dt=1.f/60;
+        for(const bool beam:{false,true}) {
+            Roofed w;w.beam=beam;Swing s(walled());s.allowHandClimb(true);Input in;Body body{{0,11,0},{0,8,0},false};
+            const auto advance=[&]{const auto m=s.predictNativeStep(dt,in,w,body);check(m.valid,"no step");body={m.target,m.velocity,false};};
+            for(int i=0;i<90&&!s.wall().on;++i)advance();
+            check(s.onCeiling()==!beam,beam?"a beam held him":"the ceiling did not take him");
+            if(beam)continue;
+            for(int i=0;i<60;++i)advance();
+            check(s.onCeiling(),"it dropped him");near(body.position.y,13.1f,.06f);near(s.wall().normal.y,-1);
+            in.move={1,0,0};for(int i=0;i<30;++i)advance();check(body.position.x>.8f&&s.onCeiling(),"he does not walk along it");
+            in.move={};for(int i=0;i<30;++i)advance();
+            in.jump=true;advance();in.jump=false;for(int i=0;i<30;++i)advance();
+            check(!s.wall().on&&body.position.y<12.8f,"the jump did not let him off");
+        }
+        // Falling past one, or rising too low for it: nothing.
+        Roofed w;Swing s(walled());s.allowHandClimb(true);Input in;Body body{{0,13,0},{0,-2,0},false};
+        for(int i=0;i<20;++i){const auto m=s.predictNativeStep(dt,in,w,body);body={m.target,m.velocity,false};}
+        check(!s.wall().on,"a fall took the ceiling");
+    });
+    test("a raised hand that reaches a ceiling in a jump holds him by it until it lets go", [] {
+        constexpr float dt=1.f/60;
+        for(int hand=0;hand<2;++hand)for(const bool grounded:{false,true}) {
+            Roofed w;Swing s(walled());s.allowHandClimb(true);Input in;Body body{{0,12.7f,0},{0,1,0},grounded};s.reset(body);
+            auto& h=in.hands[hand];h.tracked=true;h.gripRelativeToHead={.2f,.4f,0};h.wallGrip=h.grip=1;
+            const auto advance=[&](bool ground=false){
+                h.wallPosition=body.position+Vec3{.2f,.65f+h.gripRelativeToHead.y,0};h.aim.position=h.wallPosition;
+                // As the module does it: a grip that takes hold shoots no web.
+                h.grip=h.wallGrip>.5f&&!s.wallHand(hand,in,w)&&!s.gripWall(hand,in,w)?1.f:0.f;
+                const auto m=s.predictNativeStep(dt,in,w,body);check(m.valid,"no step");body={m.target,m.velocity,ground};};
+            if(grounded){advance(true);check(!s.wall().on,"took a ceiling from the ground");continue;}
+            for(int i=0;i<4;++i)advance();
+            check(s.hangsByHand()&&s.climbingHands()==(1u<<hand),"the hand did not take it");
+            check(!s.webs()[hand].attached,"it shot a web");
+            for(int i=0;i<60;++i)advance();
+            check(s.hangsByHand(),"it did not hold");near(h.wallPosition.y,13.96f,.05f);
+            const float y=body.position.y;in.move={0,0,1};for(int i=0;i<30;++i)advance();check(s.hangsByHand(),"the stick shook him off");
+            for(int i=0;i<10;++i){h.gripRelativeToHead.y-=.01f;advance();}for(int i=0;i<30;++i)advance();
+            check(body.position.y>y+.04f,"pulling does not lift him");
+            in.move={};h.wallGrip=h.grip=0;for(int i=0;i<30;++i)advance();
+            check(!s.wall().on&&body.position.y<y-.3f,"letting go did not drop him");
+        }
+    });
     test("hand climbing: either grip pulls up, sideways and down without firing webs", [] {
         constexpr float dt = 1.f / 60;
         for (int hand = 0; hand < 2; ++hand) {

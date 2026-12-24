@@ -1076,6 +1076,8 @@ DWORD WINAPI run(void*) {
         game_pad::WalkStick walkStick;
         bool wallStand{}, wallStandKey{};
         float offWall{};
+        // The ceiling he jumped into holds him (the swing's own); a hand of his does.
+        bool ceilingOwn{}, ceilingHung{};
         // JUMP ALWAYS (v5): the game's A held for the moment the swing hands
         // back a body it ran on the ground (game_pad::JumpRelay), and a jump:
         // line in the diagnostics for every press: where it went, how late.
@@ -2694,7 +2696,8 @@ DWORD WINAPI run(void*) {
                     // A on a ceiling he holds, or stands on, is the ceiling's.
                     if (!frame.jump)
                         ceilingTook = false;
-                    else if (ceilingHeld && !ceilingTook && !aHeldBefore) {
+                    else if (ceilingHeld && !ceilingOwn && !ceilingTook && !aHeldBefore) {
+                        // One he jumped into he lets go of with A: a jump off it.
                         ceilingTook = ceilingKey = true;
                     }
                     aHeldBefore = frame.jump;
@@ -3181,7 +3184,8 @@ DWORD WINAPI run(void*) {
                     // end (November 3, 17:04, with a video).
                     const bool onLine = lineState.phase == 2 || lineState.phase == 3;
                     const bool flipAir =
-                        game_swing::airborne(swingState, now.QuadPart, frequency.QuadPart) && !onLine;
+                        game_swing::airborne(swingState, now.QuadPart, frequency.QuadPart) && !onLine &&
+                        swingState.wall != static_cast<uint32_t>(game_swing::Surface::hang);
                     const bool flipZipPlay = gesturesPlay && !padLayer.latched() && !phone.open() &&
                         !gadgetWheel.open() && values.flips && !values.controlledFlips &&
                         !values.realisticFlips && flipAir && length(hold.normal) < .5f;
@@ -3270,6 +3274,25 @@ DWORD WINAPI run(void*) {
                             game_fp::note(wallStand ? "ceiling: stands on it, head down" : "ceiling: off it again");
                         }
                         ceilingKey = false;
+                        // Jumped up into it: he turns over, his feet on it (the
+                        // player, December 23); off it again, level at once.
+                        const bool ownCeiling =
+                            ceilingHeld && swingState.wall == static_cast<uint32_t>(game_swing::Surface::wall);
+                        if (ownCeiling && !ceilingOwn) {
+                            wallStand = true;
+                            runtime.haptic(0, .8f, .08f);
+                            runtime.haptic(1, .8f, .08f);
+                            game_fp::note("ceiling: jumped into it, stuck by the feet");
+                        } else if (ceilingOwn && !ownCeiling && !wall) {
+                            wallStand = false;
+                            game_fp::note("ceiling: let go of");
+                        }
+                        ceilingOwn = ownCeiling;
+                        const bool hung = motion.active && !flatScreen && swingFresh &&
+                                          swingState.wall == static_cast<uint32_t>(game_swing::Surface::hang);
+                        if (hung != ceilingHung)
+                            game_fp::note(hung ? "ceiling: hangs from it by a hand" : "ceiling: the hand let go");
+                        ceilingHung = hung;
                         offWall = wall || ceilingHeld ? 0.f : offWall + std::clamp(frame.seconds, 0.f, .1f);
                         if (offWall > .5f)
                             wallStand = false;

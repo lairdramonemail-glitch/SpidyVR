@@ -744,6 +744,13 @@ class Swing {
     // A near-wall squeeze that points at the wall (SwingConfig::gripAim)
     // belongs to climbing before other actions.
     bool wallHand(int hand, const Input&, const WorldQueries&) const;
+    // He hangs from a ceiling by his hands; or sticks to one he jumped into.
+    bool hangsByHand() const {
+        return wall_.on && over_ == Over::hand;
+    }
+    bool onCeiling() const {
+        return wall_.on && over_ == Over::feet;
+    }
     unsigned climbingHands() const {
         return (climbing_[0].attached ? 1u : 0u) | (climbing_[1].attached ? 2u : 0u);
     }
@@ -1029,6 +1036,7 @@ class Swing {
     struct ClimbingHand {
         bool attached{}, held = true;
         Vec3 previous{}, rate{};
+        float level{}; // the height of the ceiling it holds
         uint64_t surface{};
     };
     std::array<ClimbingHand, 2> climbing_{};
@@ -1042,6 +1050,14 @@ class Swing {
     std::optional<RayHit> gripWall(int hand, const Input&, const WorldQueries&) const;
 
   private:
+    std::optional<RayHit> gripSide(int hand, const Input&, const WorldQueries&) const;
+    // The ceiling over a raised hand, within its grip's reach.
+    std::optional<RayHit> gripCeiling(const HandInput&, const WorldQueries&) const;
+    // The ceiling a body going up meets: fixed, level, and wide enough to stand on.
+    std::optional<RayHit> ceilingAbove(float reach, bool wide, const WorldQueries&) const;
+    // A ceiling holds him: by his feet (he jumped into it), or he hangs from it by a hand.
+    enum class Over { none, feet, hand } over_ = Over::none;
+    void senseCeiling(float dt, const Input&, const WorldQueries&);
     // The hand's aim meets the wall the body is on within gripAim of its palm.
     bool pointsAtWall(const HandInput&) const;
     // Time the wall's ray has missed, time since a wall jump (or a web took
