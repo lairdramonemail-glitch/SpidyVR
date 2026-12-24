@@ -2122,6 +2122,7 @@ game_allies::GunsSeen gunSeen;
 struct KnownGun {
     uint32_t handle{};
     GunKind kind{};
+    uintptr_t asset{}; // what it was made of
     uint64_t owner{};
     bool loose{}, spent{}; // spent: taken, the mod's own went in its place
     float m[16]{};
@@ -2129,6 +2130,7 @@ struct KnownGun {
 struct HeldGun {
     uint32_t ground{}, twin{};
     GunKind kind{};
+    uintptr_t asset{};
     Vec3 from{}; // where it was as it was taken: it comes to the hand
     uint64_t sinceMs{};
 } heldGuns[2];
@@ -2137,11 +2139,110 @@ struct HeldGun {
 struct LyingGun {
     uint32_t handle{};
     GunKind kind{};
+    uintptr_t asset{};
     Vec3 at{}, velocity{};
     float floor{}, m[16]{};
     uint64_t sinceMs{};
     bool falls{};
 } lyingGuns[8];
+// What a gun was made of, so that another is the very same (the player, December
+// 24: a Sable gun let go of "turns into a regular gun"), with its own flash and
+// bullets: an actor has its asset at +30.
+uintptr_t madeOf(uint32_t handle) {
+    const auto actor = handle ? actorOf(handle) : 0;
+    return actor ? value<uintptr_t>(actor + 0x30) : 0;
+}
+uintptr_t anotherOf(uintptr_t asset, GunKind kind) {
+    if (asset > 0x10000 && value<uint8_t>(asset) == 4 && !at<bool(__fastcall*)(uintptr_t)>(pendingRva)(asset))
+        return asset;
+    const char* path = gunTwins[static_cast<size_t>(kind)];
+    const auto twin = path ? assetOf(path) : 0;
+    if (!twin && path)
+        ask(path);
+    return twin;
+}
+// The bullet its enemies' guns send (the player, December 24: "use the same
+// bullet fx that enemies uses"). A weapon's firing part (SingleShotFiring and its
+// kin) knows the projectile: its asset's id at +6c, its class at +60 and that
+// one's number at +68; 2159cc0 hands them, with the way in the parameters (+c0,
+// flag 1000000), to 215c190: (weapon, where, id, number, class, parameters).
+// Parameters: whose it is at +20 (flag 8), whom it flies through at +24 (flag 10).
+constexpr uintptr_t bulletRva = 0x215c190, heroEventRva = 0x16d5e80, silenceRva = 0x196bdd0, soundSourcesType = 0x7a51f80;
+constexpr uintptr_t firingTables[] = {0x4f8f4e0, 0x4f8f660, 0x4f8f548, 0x4f8f5b0};
+constexpr Check bulletCheck{bulletRva, {0x40, 0x55, 0x56, 0x41, 0x56, 0x48, 0x81, 0xec, 0xb0, 0x00, 0x00, 0x00, 0x48, 0x8b, 0xf2, 0x48}};
+constexpr Check heroEventCheck{heroEventRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x6c, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57}};
+constexpr Check silenceCheck{silenceRva, {0x85, 0xc9, 0x0f, 0x84, 0x37, 0x01, 0x00, 0x00, 0x53, 0x55, 0x48, 0x83, 0xec, 0x58, 0x8b, 0xd9}};
+struct Bullet {
+    uint64_t id{};
+    uintptr_t kind{};
+    uint32_t number{};
+};
+bool bulletOf(uintptr_t actor, Bullet& out) {
+    const bool table = value<uint16_t>(actor + 0x88) != 0;
+    const auto list = value<uintptr_t>(actor + (table ? 0x80 : 0x68));
+    const auto n = value<uint16_t>(actor + (table ? 0x88 : 0x70));
+    for (unsigned i = 0; list && i < n && i < 256; ++i) {
+        const auto part = value<uintptr_t>(list + i * 16ull + 8);
+        const auto its = part ? value<uintptr_t>(part) : 0;
+        for (const auto t : firingTables)
+            if (its == base + t) {
+                out = {value<uint64_t>(part + 0x6c), value<uintptr_t>(part + 0x60), value<uint32_t>(part + 0x68)};
+                return out.id != 0 && out.kind != 0;
+            }
+    }
+    return false;
+}
+bool sendBullet(uintptr_t weapon, uint32_t shooter, Vec3 from, Vec3 way) {
+    Bullet b;
+    if (!weapon || !finite(from) || !finite(way) || length(way) < .5f || !bulletOf(weapon, b))
+        return false;
+    way = normalized(way);
+    Vec3 side = cross(Vec3{0, 1, 0}, way);
+    side = length(side) > .05f ? normalized(side) : Vec3{1, 0, 0};
+    const Vec3 up = cross(way, side);
+    alignas(16) float where[16]{side.x, side.y, side.z, 0, up.x, up.y, up.z, 0, way.x, way.y, way.z, 0, from.x, from.y, from.z, 1};
+    alignas(16) unsigned char parameters[0x200]{};
+    const uint32_t flags = 0x8u | 0x10u | 0x1000000u;
+    std::memcpy(parameters, &flags, 4);
+    std::memcpy(parameters + 0x20, &shooter, 4);
+    std::memcpy(parameters + 0x24, &shooter, 4);
+    std::memcpy(parameters + 0xc0, &way, 12);
+    return at<uintptr_t(__fastcall*)(uintptr_t, const float*, uint64_t, uint32_t, uintptr_t, void*)>(bulletRva)(weapon, where, b.id, b.number, b.kind,
+                                                                                                                 parameters) != 0;
+}
+// The game's bang of a gun whose sound is the player's own: stopped as it starts.
+void silence(uintptr_t actor) {
+    using Find = uintptr_t(__fastcall*)(uintptr_t, uintptr_t);
+    const auto sources = value<uint16_t>(actor + 0x88) ? at<Find>(findInTableRva)(actor + 0x80, base + soundSourcesType)
+                                                       : at<Find>(findInListRva)(actor + 0x58, base + soundSourcesType);
+    const auto n = sources ? std::min(value<uint32_t>(sources + 0x154), 8u) : 0u;
+    for (uint32_t k = 0; k < n; ++k)
+        if (const auto id = value<uint32_t>(sources + 0x48 + k * 12ull))
+            at<void(__fastcall*)(uint32_t, const char*)>(silenceRva)(id, "Spidy");
+}
+std::atomic<uint32_t> heroSounds{};
+void stepHeroSounds() {
+    const auto what = heroSounds.exchange(0);
+    if (!what || !heroNow)
+        return;
+    static int known{};
+    __try {
+        if (!known)
+            known = same(heroEventCheck) ? 1 : -1;
+        if (known < 0)
+            return;
+        using Send = uintptr_t(__fastcall*)(uintptr_t, uint32_t, uint32_t, const uint32_t*, int32_t, uint8_t, uint64_t, uint32_t, uint8_t, float, float,
+                                            uint64_t, uint64_t);
+        const uint32_t him = handleOf(heroNow);
+        if (what & 1u) // HeroWallCrawlAttachEvent, as b52f8e sends it
+            at<Send>(heroEventRva)(base + eventSystem, 0xd3d581abu, him, nullptr, 0, 0, 0, 0, 1, 0.f, 0.f, 0, 0);
+        if (what & 2u) // MeleeHitTakenEvent, as 83bd8c does
+            at<Send>(heroEventRva)(base + eventSystem, 0x0e0d7dfau, him, &him, 1, 0, 0, 0, 0, 0.f, 0.f, 0, 0);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        known = -1;
+        game_fp::note("sounds: the game's own of Spider-Man failed");
+    }
+}
 void lay(const LyingGun& gun) {
     LyingGun* slot{};
     for (auto& l : lyingGuns)
@@ -2272,14 +2373,15 @@ void stepGuns(const ride::Seen& seen, bool black, uint64_t now) {
                     if (!slot && (!k.handle || !actorOf(k.handle)))
                         slot = &k;
                 if (slot)
-                    *slot = slot->handle == handle ? KnownGun{handle, kind, one, dropped || slot->loose, slot->spent} : KnownGun{handle, kind, one, dropped};
+                    *slot = slot->handle == handle ? KnownGun{handle, kind, madeOf(handle), one, dropped || slot->loose, slot->spent}
+                                                   : KnownGun{handle, kind, madeOf(handle), one, dropped};
             }
         // His own, once it is out of his hands.
         if (who && own && away && kindOf(own) != GunKind::none &&
             std::none_of(std::begin(knownGuns), std::end(knownGuns), [&](const KnownGun& k) { return k.handle == own; }))
             for (auto& k : knownGuns)
                 if (!k.handle) {
-                    k = {own, kindOf(own), seen.who, true};
+                    k = {own, kindOf(own), madeOf(own), seen.who, true};
                     break;
                 }
         for (auto& k : knownGuns) {
@@ -2290,12 +2392,13 @@ void stepGuns(const ride::Seen& seen, bool black, uint64_t now) {
                 // The game took it away: another lies in its place.
                 const Vec3 lay_{k.m[12], k.m[13], k.m[14]};
                 if (k.loose && !k.spent && k.m[15] == 1 && finite(lay_) && length(lay_ - seen.feet) < 25)
-                    if (const auto asset = assetOf(gunTwins[static_cast<size_t>(k.kind)])) {
+                    if (const auto asset = anotherOf(k.asset, k.kind)) {
                         LyingGun l;
                         std::copy_n(k.m, 16, l.m);
                         alignas(16) float m[16];
                         std::copy_n(k.m, 16, m);
                         l.kind = k.kind;
+                        l.asset = k.asset;
                         l.at = lay_;
                         l.sinceMs = now;
                         if ((l.handle = create(asset, m)))
@@ -2357,6 +2460,7 @@ void stepGuns(const ride::Seen& seen, bool black, uint64_t now) {
                     LyingGun l;
                     l.handle = h.twin;
                     l.kind = h.kind;
+                    l.asset = h.asset;
                     const auto instance = value<uintptr_t>(actorOf(h.twin));
                     for (int k = 0; k < 16; ++k)
                         l.m[k] = value<float>(instance + static_cast<uintptr_t>(k) * 4);
@@ -2379,12 +2483,14 @@ void stepGuns(const ride::Seen& seen, bool black, uint64_t now) {
                     if (l.handle == wants) { // the mod's own: that one itself
                         h.twin = wants;
                         h.kind = l.kind;
+                        h.asset = l.asset;
                         h.from = l.at;
                         l = {};
                     }
                 for (auto& k : knownGuns)
                     if (k.handle == wants) {
                         h.kind = k.kind;
+                        h.asset = k.asset;
                         h.from = {k.m[12], k.m[13], k.m[14]};
                         k.spent = true;
                         hideGun(wants, true, nullptr);
@@ -2399,14 +2505,12 @@ void stepGuns(const ride::Seen& seen, bool black, uint64_t now) {
                     m[14] = h.from.z + (m[14] - h.from.z) * w;
                 }
                 if (!h.twin || !actorOf(h.twin)) {
-                    const char* path = gunTwins[static_cast<size_t>(h.kind)];
-                    if (const auto asset = assetOf(path)) {
+                    if (const auto asset = anotherOf(h.asset, h.kind)) {
                         h.twin = create(asset, m);
                         game_fp::note(h.twin ? "takeover: he has a gun in his hand" : "takeover: the gun could not be made");
                         if (!h.twin)
                             ++faulty;
-                    } else
-                        ask(path);
+                    }
                 }
                 place(h.twin, m);
             }
@@ -2418,21 +2522,36 @@ void stepGuns(const ride::Seen& seen, bool black, uint64_t now) {
                     for (unsigned r = 0; r < 3; ++r)
                         out.axes[i][r] = value<Vec3>(instance + r * 16);
                 }
+            static int bullets{};
+            static uint32_t quietShots[2]{};
+            if (!bullets)
+                bullets = same(bulletCheck) && same(silenceCheck) ? 1 : -1;
+            const auto gunActor = gun ? actorOf(gun) : 0;
+            Bullet its;
+            out.bullets[i] = bullets > 0 && canFire > 0 && gunActor && bulletOf(gunActor, its);
             if (fired[i] != wish.fires[i]) {
                 fired[i] = wish.fires[i];
                 quiet = true;
-                if (!wish.ownBang && canFire > 0 && gun && actorOf(gun)) {
+                if (canFire > 0 && gunActor) {
                     using Send = uintptr_t (*)(void*, uint32_t, uint32_t, const uint32_t*, int32_t, uint8_t, uint64_t, uint32_t, uint8_t,
                                                float, float, uint64_t, uint64_t);
                     const auto e = at<Send>(eventRva)(reinterpret_cast<void*>(base + eventSystem), weaponFired, gun, &gun, 2, 1, 0, 0, 1,
                                                       0.f, 0.f, 0, 0);
                     quiet = !e;
+                    if (wish.ownBang)
+                        quietShots[i] = 5;
+                    const bool flies = out.bullets[i] && sendBullet(gunActor, who ? handleOf(who) : 0, wish.muzzle[i], wish.way[i]);
                     static bool told{};
                     if (!told) {
                         told = true;
+                        game_fp::note(flies ? "takeover: the game's own bullet" : "takeover: no bullet of the game's for this gun");
                         game_fp::note(e ? "takeover: the gun's own shot" : "takeover: the game gave no shot");
                     }
                 }
+            }
+            if (quietShots[i] && gunActor && bullets > 0) {
+                --quietShots[i];
+                silence(gunActor);
             }
         }
         for (size_t k = 0; k < std::size(knownGuns); ++k)
@@ -2832,6 +2951,7 @@ bool step(bool inGame) {
         stepTendrils(now);
         stepGuests(e, now);
         stepShooter(now);
+        stepHeroSounds();
         stepGuns(e.ridden, e.form == static_cast<uint32_t>(powers::Form::symbiote), now);
         stepCritters(now);
         stepAlarm(e, now);
@@ -3229,6 +3349,9 @@ bool game_allies::enhancedAndrew() {
 }
 void game_allies::himself(uint32_t mask) {
     mineNow = mask;
+}
+void game_allies::sound(HeroSound what) {
+    heroSounds.fetch_or(static_cast<uint32_t>(what));
 }
 void game_allies::dark(Dark what) {
     (what == Dark::take ? darkTakes : what == Dark::finisher ? darkFinishers : darkBlows).fetch_add(1);

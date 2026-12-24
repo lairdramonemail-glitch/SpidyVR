@@ -1263,6 +1263,15 @@ DWORD WINAPI run(void*) {
         game_allies::Bout boutSeen;
         // Miles and the symbiote (powers.hpp).
         powers::FourButtons fourButtons;
+        // Sounds of the player's own, and the lock's tones, made here.
+        const std::vector<uint8_t> grabSounds[2]{game_allies::ownSound("grab_1.wav"), game_allies::ownSound("grab_2.wav")};
+        const auto lockOnTone = guns::wave(guns::Sound::lockOn, 44100), lockOffTone = guns::wave(guns::Sound::lockOff, 44100);
+        const auto soundOf = [](const std::vector<uint8_t>& wave) {
+            if (!wave.empty())
+                voice_pool::play(wave.data(), wave.size());
+        };
+        unsigned grabbed{};
+        bool thingInHand[2]{}, rideMarked{};
         powers::TapX milesTap;
         uint64_t finishersBefore{};
         uint32_t covers{}, castsSeen{};
@@ -2202,6 +2211,10 @@ DWORD WINAPI run(void*) {
                             if (rideNow.hostile && !rideHostile)
                                 message(3, 0, "Takeover: they know, and they are on you");
                             rideHostile = rideNow.hostile != 0;
+                            if ((rideNow.marked == 2) != rideMarked) {
+                                rideMarked = rideNow.marked == 2;
+                                soundOf(rideMarked ? lockOnTone : lockOffTone);
+                            }
                             if (rideNow.defends && !rideDefends)
                                 message(3, 0, "The symbiote defends Spider-Man");
                             rideDefends = rideNow.defends;
@@ -2227,6 +2240,7 @@ DWORD WINAPI run(void*) {
                                 hisMotion = {};
                                 rideWalk = {};
                                 rideHurt = rideStruck = rideDefends = 0;
+                                rideMarked = false;
                                 rideHostile = rideOwn = rideLockKey = false;
                                 rideGun[0] = rideGun[1] = {};
                                 rideGuns.holds[0] = rideGuns.holds[1] = 0;
@@ -2300,6 +2314,7 @@ DWORD WINAPI run(void*) {
                                             rideGuns.holds[i] = sawGun[i];
                                             rideGun[i].take(rideArms.loose[k].kind);
                                             runtime.haptic(i, .7f, .08f);
+                                            soundOf(grabSounds[++grabbed % 2]);
                                         }
                                 };
                                 if (held && !rideSqueezed[i] && sawGun[i]) {
@@ -2341,7 +2356,9 @@ DWORD WINAPI run(void*) {
                                                                              game_allies::ownSound("gun_shot_2.wav")};
                                 rideGuns.ownBang = !shots[0].empty() && !shots[1].empty() && !shots[2].empty();
                                 static const auto ownLoads = game_allies::ownSound("gun_reload.wav");
-                                static const auto loads = ownLoads.empty() ? guns::wave(guns::Sound::reload, blockWaveRate) : ownLoads, dry = guns::wave(guns::Sound::click, blockWaveRate),
+                                static const auto ownDry = game_allies::ownSound("gun_empty.wav");
+                                static const auto loads = ownLoads.empty() ? guns::wave(guns::Sound::reload, blockWaveRate) : ownLoads,
+                                                  dry = ownDry.empty() ? guns::wave(guns::Sound::click, blockWaveRate) : ownDry,
                                                   bang = guns::wave(guns::Sound::shot, blockWaveRate);
                                 switch (rideGun[i].update(frame.seconds, hand.valid ? hand.trigger : 0.f, waist)) {
                                 case guns::Gun::Does::fires:
@@ -2350,7 +2367,11 @@ DWORD WINAPI run(void*) {
                                     rideShotKind = static_cast<uint32_t>(rideGun[i].kind());
                                     shotWay = rideBarrel[i];
                                     shotFrom = at + ridePush[i] + shotWay * (gun.length * .5f);
-                                    {
+                                    rideGuns.muzzle[i] = at + ridePush[i] + shotWay * gun.length;
+                                    rideGuns.way[i] = shotWay;
+                                    // Its flash and its bullet are the game's; only a gun with
+                                    // none of its own has them drawn here.
+                                    if (!rideArms.bullets[i]) {
                                         auto& next = shotsShown[rideShots % std::size(shotsShown)];
                                         next.number = rideShots;
                                         next.shot = {at + ridePush[i] + shotWay * gun.length, shotFrom + shotWay * gun.reach, 0, gun.blast, rideShots};
@@ -3313,6 +3334,7 @@ DWORD WINAPI run(void*) {
                             wallStand = true;
                             runtime.haptic(0, .8f, .08f);
                             runtime.haptic(1, .8f, .08f);
+                            game_allies::sound(game_allies::HeroSound::sticks);
                             game_fp::note("ceiling: jumped into it, stuck by the feet");
                         } else if (ceilingOwn && !ownCeiling && !wall) {
                             wallStand = false;
@@ -3321,6 +3343,8 @@ DWORD WINAPI run(void*) {
                         ceilingOwn = ownCeiling;
                         const bool hung = motion.active && !flatScreen && swingFresh &&
                                           swingState.wall == static_cast<uint32_t>(game_swing::Surface::hang);
+                        if (hung && !ceilingHung)
+                            game_allies::sound(game_allies::HeroSound::sticks);
                         if (hung != ceilingHung)
                             game_fp::note(hung ? "ceiling: hangs from it by a hand" : "ceiling: the hand let go");
                         ceilingHung = hung;
@@ -3349,6 +3373,10 @@ DWORD WINAPI run(void*) {
                         const auto& others = grabState.hands[1 - i];
                         const bool has = his.phase && his.byHand;
                         const bool both = has && others.phase && others.byHand && others.target == his.target;
+                        if (has && !thingInHand[i] && his.kind != static_cast<uint32_t>(game_targets::Kind::bot) &&
+                            his.kind != static_cast<uint32_t>(game_targets::Kind::pedestrian))
+                            soundOf(grabSounds[++grabbed % 2]);
+                        thingInHand[i] = has;
                         const bool person = his.kind == static_cast<uint32_t>(game_targets::Kind::bot) ||
                                             his.kind == static_cast<uint32_t>(game_targets::Kind::pedestrian);
                         hand.grip = handFeel[i].update(frame.seconds, hand.grip, controller.head.position,
@@ -4663,6 +4691,7 @@ DWORD WINAPI run(void*) {
                             cueLocked = locked;
                             if ((strikes.cueLocked == 2) != cuePinned) {
                                 cuePinned = strikes.cueLocked == 2;
+                                soundOf(cuePinned ? lockOnTone : lockOffTone);
                                 runtime.haptic(0, cuePinned ? .7f : .3f, .05f);
                                 runtime.haptic(1, cuePinned ? .7f : .3f, .05f);
                                 game_fp::note(cuePinned ? "pin: X has one" : "pin: off");
@@ -5912,6 +5941,19 @@ DWORD WINAPI run(void*) {
                                                                                         !fourButtons.taken());
                                 if (does.other) {
                                     powerIs = powers::other(powerIs);
+                                    // With the game's own sound of a gadget chosen: it has one
+                                    // equipped, which no trigger fires (the player, December 23:
+                                    // "Miles switch use gadgets sounds").
+                                    if (owned > 1) {
+                                        const auto like = powerIs == powers::Power::chain ? Gadget::electricWeb : Gadget::concussionBlast;
+                                        uint32_t which = powerIs == powers::Power::chain ? 0u : 1u;
+                                        for (uint32_t g = 0; g < owned; ++g)
+                                            if (listed.gadgets[g].kind == static_cast<uint8_t>(like))
+                                                which = g;
+                                        game_shooter::GadgetCommand command;
+                                        command.equip = listed.gadgets[which].weapon;
+                                        wheelShooter(&command);
+                                    }
                                     runtime.haptic(hand, .5f, .05f);
                                     char line[64];
                                     sprintf_s(line, "Power: %s", gadgetName(powers::pictured(powerIs)));

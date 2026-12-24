@@ -44,8 +44,10 @@ struct GunsWish {
     uint32_t holds[2]{}, fires[2]{}, letGo{}; // letGo: his own gun, dropped so many times
     Vec3 fling[2]{};                         // how each hand goes
     bool ownBang{};                          // the player's own sound is played: not the game's besides
+    Vec3 muzzle[2]{}, way[2]{};              // where the last shot of each left, and where to
 };
 struct GunsSeen {
+    bool bullets[2]{}; // the gun in that hand sends the game's own bullets, with its own flash
     spidy::guns::Kind own{}; // the body's own, in its right hand
     struct Loose {
         uint32_t handle{};
@@ -72,6 +74,10 @@ struct GunsSeen {
     bool quiet = true; // the game plays no shot of its own
 };
 GunsSeen guns(const GunsWish& wish);
+// One of the game's own sounds of Spider-Man, by the event it hangs on: he takes
+// hold of a wall, or a blow. Any thread.
+enum class HeroSound : uint32_t { sticks = 1, hurt = 2 };
+void sound(HeroSound what);
 // The small animals in a hand (stepCritters).
 constexpr float critterReach = .38f;
 struct CrittersWish {

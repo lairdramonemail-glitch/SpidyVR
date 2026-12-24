@@ -451,6 +451,7 @@ void stepTorn(uintptr_t system, uint64_t now) {
     keepTorn(mend.stage());
     inWhole = inTorn = false;
     put(system, tornNow());
+    game_allies::sound(game_allies::HeroSound::hurt);
     game_fp::note(second ? "classic suit: torn worse" : "classic suit: torn");
 }
 // Seen in it, whole, every two seconds.

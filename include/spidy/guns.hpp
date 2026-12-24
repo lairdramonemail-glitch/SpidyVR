@@ -275,9 +275,9 @@ inline Vec3 barrel(const Vec3 (&axes)[3], Vec3 aim) {
 }
 // Its sounds where the game has none to give, 16-bit mono WAV made here: the
 // magazine out, in, and the slide; a dry click; a shot.
-enum class Sound { reload, click, shot };
+enum class Sound { reload, click, shot, lockOn, lockOff }; // the last two: the lock's tones
 inline std::vector<std::uint8_t> wave(Sound what, unsigned rate) {
-    const float seconds = what == Sound::reload ? 1.05f : what == Sound::click ? .09f : .45f;
+    const float seconds = what == Sound::reload ? 1.05f : what == Sound::click ? .09f : what == Sound::shot ? .45f : .16f;
     const auto count = static_cast<std::uint32_t>(seconds * rate);
     std::vector<std::uint8_t> out(44 + count * 2ull);
     const auto put = [&](size_t at, std::uint32_t v, unsigned bytes) {
@@ -315,6 +315,12 @@ inline std::vector<std::uint8_t> wave(Sound what, unsigned rate) {
                 .45f * clack(t, .9f, 980, .022f) + .4f * noise * hiss(t, .9f, .022f);
         else if (what == Sound::click)
             v = .4f * clack(t, .002f, 2100, .007f) + .2f * noise * hiss(t, .002f, .006f);
+        else if (what == Sound::lockOn || what == Sound::lockOff) {
+            // Two short tones, up for on and down for off.
+            const bool on = what == Sound::lockOn, second = t >= .07f;
+            const float pitch = on == second ? 1760.f : 1175.f, s = second ? t - .07f : t;
+            v = .38f * std::sin(6.2831853f * pitch * s) * std::min(1.f, s / .003f) * std::exp(-s * (second ? 34.f : 24.f));
+        }
         else {
             low += (noise - low) * (.08f + .5f * std::exp(-t * 40));
             v = std::tanh(3.f * low * std::exp(-t * 11) + 1.2f * noise * std::exp(-t * 60) + std::sin(6.2831853f * 95 * t) * std::exp(-t * 22));
