@@ -4,6 +4,7 @@
 #include "spidy/eye_resolution.hpp"
 #include "spidy/game_fp.hpp"
 #include "spidy/native_appearance.hpp"
+#include "spidy/game_extras.hpp"
 #include "spidy/native_body.hpp"
 #include "spidy/native_eye_frame.hpp"
 #include "spidy/native_eye_gpu.hpp"
@@ -622,6 +623,8 @@ void renderActor(void* context, void* actor, uint8_t visibility) {
                 nearInstance(static_cast<unsigned>(eye), instance, m, hero.transform);
         }
     }
+    if (enabled)
+        game_extras::glass(reinterpret_cast<uintptr_t>(actor));
     originalRenderActor(context, actor, visibility);
 }
 // 1796d20 sets up a view's model job (the view at context +8): its distance

@@ -841,7 +841,13 @@ void stepBoot(uint64_t now) {
 // transparent giving the illusion of being invisible"): what a drawn body has at
 // +bd, 0 whole to 255 gone, with which the game makes glass of the crowd close by
 // (dc9675). Set each frame, as the game's own cameras set it too.
+// The hero's own camera sets it to whole again after that, each frame (c9dfac: he
+// fades as it comes close to him), and nothing was seen of it (the player, December
+// 24: "no change to look but it works on enemies"). So it is set as he is drawn.
 constexpr float glassMost = .82f, glassSeconds = .45f;
+std::atomic<uintptr_t> glassBody{};
+std::atomic<uint8_t> glassNow{};
+std::atomic<uint32_t> glassDrawn{}, glassUndone{};
 void stepGlass(uint64_t now) {
     static uint64_t last{};
     static float glass{};
@@ -851,8 +857,18 @@ void stepGlass(uint64_t now) {
     if (off)
         return;
     const bool on = unseenNow.load(std::memory_order_relaxed);
-    if (!on && glass <= 0)
+    static bool told{};
+    if (!told && glassDrawn.load() > 200) {
+        told = true;
+        char line[96];
+        std::snprintf(line, sizeof(line), "miles: drawn see-through (made whole in between %u of %u times)", glassUndone.load(),
+                      glassDrawn.load());
+        game_fp::note(line);
+    }
+    if (!on && glass <= 0) {
+        glassBody = 0;
         return;
+    }
     glass = std::clamp(glass + (on ? dt : -dt) / glassSeconds * glassMost, 0.f, glassMost);
     __try {
         const auto record = hero.load(std::memory_order_relaxed);
@@ -861,8 +877,11 @@ void stepGlass(uint64_t now) {
         if (!record || !read(record, &body, sizeof(body)) || body < 0x10000 || !read(body + 0x5f, &gone, 1) || gone)
             return;
         *reinterpret_cast<uint8_t*>(body + 0xbd) = static_cast<uint8_t>(glass * 255);
+        glassNow = static_cast<uint8_t>(glass * 255);
+        glassBody = glass > 0 ? body : 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         off = true;
+        glassBody = 0;
         game_fp::note("miles: his body cannot be made see-through; off for this session");
     }
 }
@@ -1778,6 +1797,20 @@ void game_extras::turnArms() {
 }
 bool game_extras::booting() {
     return bootOn.load(std::memory_order_relaxed);
+}
+void game_extras::glass(uintptr_t instance) {
+    if (!instance || instance != glassBody.load(std::memory_order_relaxed))
+        return;
+    __try {
+        auto* at = reinterpret_cast<uint8_t*>(instance + 0xbd);
+        const uint8_t now = glassNow.load(std::memory_order_relaxed);
+        ++glassDrawn;
+        if (*at != now) {
+            ++glassUndone;
+            *at = now;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
 }
 void game_extras::unseen(bool on) {
     unseenNow = on;

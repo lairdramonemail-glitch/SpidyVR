@@ -60,6 +60,8 @@ bool dressing();
 // Camouflaged, nobody notices him; and he struck somebody: Sable's soldiers
 // have cause to look at Miles for a while.
 void unseen(bool on);
+// This instance about to be drawn: his body made glass, as far as it is now.
+void glass(uintptr_t instance);
 void provoked();
 // The weapon out of this enemy's hands, flying at `velocity`. Any thread.
 void disarm(uint64_t record, Vec3 velocity);
