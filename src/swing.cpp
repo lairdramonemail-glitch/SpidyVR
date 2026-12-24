@@ -977,12 +977,27 @@ void Swing::climbInputs(const Input& in, const WorldQueries& world) {
                            !(over_ != Over::hand && finite(in.move) && length(in.move) > .2f) &&
                            finite(h.gripRelativeToHead) &&
                            finite(h.wallPosition) && std::isfinite(h.wallGrip);
-        const bool held = valid && h.wallGrip > (c.held ? .35f : .65f);
+        // Hanging from a ceiling the hand is over his head, where the headset
+        // easily loses sight of it, and a tired grip eases: neither lets go. A
+        // hand seen open does (the player, December 24: "I fall after about 2
+        // seconds").
+        const bool hangs = handClimb_ && wall_.on && over_ == Over::hand && c.attached && in.focused;
+        c.unseen = hangs && !h.tracked ? c.unseen + climbSeconds_ : 0;
+        if (hangs && !h.tracked && c.unseen < 30) {
+            c.rate = {};
+            c.again = true;
+            hands_[i].held = true;
+            continue;
+        }
+        const bool held = valid && h.wallGrip > (hangs ? .12f : c.held ? .35f : .65f);
+        if (hangs && c.again)
+            c.previous = h.gripRelativeToHead; // seen again, wherever it is: no jerk
+        c.again = false;
         const bool press = held && (!c.held || tookWall_[i]);
         if (valid || !(h.wallGrip > .35f))
             tookWall_[i] = false;
         c.held = valid ? held : true;
-        if (!held || (c.attached && !world.exists(c.surface) && !(wall_.ride && c.surface == wall_.surface)))
+        if (!held || (c.attached && !hangs && !world.exists(c.surface) && !(wall_.ride && c.surface == wall_.surface)))
             c.attached = false;
         if (press && !webs_[i].attached && wallHand(i, in, world)) {
             const auto hit = wallContact(h, world);
@@ -1028,10 +1043,13 @@ void Swing::wallMotion(float dt, const Input& in) {
         // the hand down lifts him and reaching up lets him down.
         if (over_ == Over::hand) {
             float rise{};
+            unsigned seen{};
             for (int i = 0; i < 2; ++i)
-                if (climbing_[i].attached)
+                if (climbing_[i].attached && in.hands[i].tracked) {
                     rise += climbing_[i].level - .04f - in.hands[i].wallPosition.y;
-            body_.velocity.y = std::clamp(rise / static_cast<float>(count) * 10.f, -3.f, 3.f);
+                    ++seen;
+                }
+            body_.velocity.y = seen ? std::clamp(rise / static_cast<float>(seen) * 10.f, -3.f, 3.f) : 0.f;
         }
         return;
     }
@@ -1039,8 +1057,13 @@ void Swing::wallMotion(float dt, const Input& in) {
         body_.velocity = {};
         return;
     }
-    const float out = dot(body_.velocity, n);
+    float out = dot(body_.velocity, n);
     Vec3 along = body_.velocity - n * out;
+    // By his feet on a ceiling only a web takes him off it: what one left him
+    // of its pull sank him slowly out of the ceiling's reach, and he fell (the
+    // player, December 24).
+    if (over_ == Over::feet && !webs_[0].attached && !webs_[1].attached)
+        out = std::min(out, 0.f);
     // What of the stick points into the wall goes up it: pushed at a wall,
     // the body climbs.
     const Vec3 up = normalized(Vec3{0, 1, 0} - n * n.y);

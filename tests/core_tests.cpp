@@ -3480,6 +3480,8 @@ int main() {
             if(beam)continue;
             for(int i=0;i<60;++i)advance();
             check(s.onCeiling(),"it dropped him");near(body.position.y,13.1f,.06f);near(s.wall().normal.y,-1);
+            // What a web left him of its pull does not sink him out of its reach.
+            body.velocity={0,-.25f,0};for(int i=0;i<300;++i)advance();check(s.onCeiling(),"he sank off it");near(body.position.y,13.1f,.1f);
             in.move={1,0,0};for(int i=0;i<30;++i)advance();check(body.position.x>.8f&&s.onCeiling(),"he does not walk along it");
             in.move={};for(int i=0;i<30;++i)advance();
             in.jump=true;advance();in.jump=false;for(int i=0;i<30;++i)advance();
@@ -3509,7 +3511,11 @@ int main() {
             const float y=body.position.y;in.move={0,0,1};for(int i=0;i<30;++i)advance();check(s.hangsByHand(),"the stick shook him off");
             for(int i=0;i<10;++i){h.gripRelativeToHead.y-=.01f;advance();}for(int i=0;i<30;++i)advance();
             check(body.position.y>y+.04f,"pulling does not lift him");
-            in.move={};h.wallGrip=h.grip=0;for(int i=0;i<30;++i)advance();
+            in.move={};
+            // Out of the headset's sight, or eased a little: he still hangs.
+            h.tracked=false;for(int i=0;i<300;++i)advance();check(s.hangsByHand(),"unseen, the hand let go");
+            h.tracked=true;h.wallGrip=h.grip=.2f;for(int i=0;i<60;++i)advance();check(s.hangsByHand(),"a tired grip let go");
+            h.wallGrip=h.grip=0;for(int i=0;i<30;++i)advance();
             check(!s.wall().on&&body.position.y<y-.3f,"letting go did not drop him");
         }
     });
@@ -15458,7 +15464,7 @@ int main() {
     test("Miles and the symbiote: the wheel's places, four buttons held, and what the triggers let go", [] {
         using namespace powers;
         const float dt=1.f/72;
-        check(other(Power::blast)==Power::chain&&other(Power::chain)==Power::blast&&other(Power::webs)==Power::blast&&*gadgetName(pictured(Power::chain)),"X has another");
+        check(other(Power::webs)==Power::chain&&other(Power::chain)==Power::blast&&other(Power::blast)==Power::webs&&*gadgetName(pictured(Power::chain)),"X has another");
         {TapX t;const auto tap=[&](float held,float after,bool may=true){TapX::Does d;for(float s=0;s<held;s+=dt){const auto u=t.update(dt,true,may);d.other|=u.other;d.lock|=u.lock;}for(float s=0;s<after;s+=dt){const auto u=t.update(dt,false,may);d.other|=u.other;d.lock|=u.lock;}return d;};
          auto d=tap(.1f,1);check(d.other&&!d.lock,"a tap does not change it");d=tap(.6f,1);check(!d.other&&!d.lock,"the pull's hold changes it");
          d=tap(.08f,.1f);check(d.other&&!d.lock,"the first of two");d=tap(.08f,1);check(d.other&&d.lock,"two are no lock, or do not give it back");d=tap(.08f,1);check(d.other&&!d.lock,"a third");

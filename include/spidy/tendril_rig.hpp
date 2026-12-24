@@ -75,6 +75,14 @@ inline void web(Lines& out, unsigned hand, const Vec3* path, unsigned count, flo
         line.held = go;
     }
 }
+// No strand is left over for his back (the player, December 24: "extra tendrils
+// following me on my back"): those of a hand with no web lie along the other's.
+inline void onlyWebs(Lines& out, bool left, bool right) {
+    if (left == right)
+        return;
+    for (unsigned n = 0; n < 2; ++n)
+        out[(left ? 1 : 0) + 2 * n] = out[(left ? 0 : 1) + 2 * n];
+}
 struct Rig {
     std::array<std::array<int, joints>, legs> joint{};
     std::vector<float> rest;
@@ -131,6 +139,23 @@ inline bool lay(float* out, const Rig& rig, const Lines& lines) {
             m[14] = line.at[k].z;
         }
         any = true;
+    }
+    // As webs, the model's own body is nothing but a point in the hand.
+    if (any && lines[0].held > 0) {
+        std::uint32_t used{};
+        for (const auto& leg : rig.joint)
+            for (const int j : leg)
+                if (j >= 0 && j < 32)
+                    used |= 1u << j;
+        for (std::size_t j = 0; j < 32 && (j + 1) * 16 <= rig.rest.size(); ++j)
+            if (!(used >> j & 1)) {
+                float* m = out + j * 16;
+                for (int a = 0; a < 12; ++a)
+                    m[a] = a % 5 == 0 ? .001f : 0.f;
+                m[12] = lines[0].at[0].x;
+                m[13] = lines[0].at[0].y;
+                m[14] = lines[0].at[0].z;
+            }
     }
     return any;
 }

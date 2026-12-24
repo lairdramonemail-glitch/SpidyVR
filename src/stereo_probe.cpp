@@ -594,6 +594,9 @@ void renderActor(void* context, void* actor, uint8_t visibility) {
     // The black suit's webs are its tendrils: the game's own are not drawn.
     if (enabled && actor && native_webs::handInstance(reinterpret_cast<uintptr_t>(actor)))
         return;
+    // And those tendrils only while they are webs.
+    if (enabled && actor && native_body::tendrilUnseen(reinterpret_cast<uintptr_t>(actor)))
+        return;
     // 1796d20 copies the scene view into context +8. The primary hide uses the
     // game's actor visibility switch in maintain(); this view check removes
     // anything still drawn as the hero or on the hero's root transform. It

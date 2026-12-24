@@ -605,6 +605,33 @@ struct Beside {
     uint32_t handle{}, id[2]{};
 };
 Beside beside;
+// The bullets' power lights the suit up, by how far a power is in (d0f4..d10c);
+// the object's note put back, nothing took that light away again but the arms'
+// own power (the player, December 24: "the glow doesn't go away until the arms
+// come out"). So the game's own step of it (cca920) is run once with the power
+// at its end: dark, and the power stays.
+constexpr uintptr_t glowRva = 0xcca920;
+const Check glowCheck{glowRva, {0x48, 0x83, 0xec, 0x58, 0xf3, 0x0f, 0x10, 0x81, 0xf8, 0xd0, 0x00, 0x00, 0x0f, 0x29, 0x74, 0x24}};
+void besideDark(uintptr_t items) {
+    static int can{};
+    if (!can)
+        can = same(glowCheck) ? 1 : -1;
+    // His own power running: the light is that one's.
+    if (can < 0 || *reinterpret_cast<const uint32_t*>(items + 0xd110))
+        return;
+    auto* f = reinterpret_cast<float*>(items + 0xd0f4); // light, left, wait, whole, wait's, in, out
+    float kept[7];
+    std::memcpy(kept, f, sizeof(kept));
+    __try {
+        f[0] = 1;
+        f[1] = 0;
+        f[3] = f[5] = f[6] = 1;
+        reinterpret_cast<void(__fastcall*)(uintptr_t)>(base + glowRva)(items);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        can = -1;
+    }
+    std::memcpy(f, kept, sizeof(kept));
+}
 int besideStage{}; // 0 the bullets, 1 the stun, 2 neither here
 unsigned besideTries{};
 uint64_t besideMs{};
@@ -662,6 +689,7 @@ void stepBeside(uintptr_t items, bool wanted, uint64_t now) {
             besideTries = 100;
             game_fp::note(besideStage ? "iron spider: stun proof" : "iron spider: bulletproof");
         }
+        besideDark(items);
         return;
     }
     if (besideTries >= 100)
@@ -674,7 +702,9 @@ void stepBeside(uintptr_t items, bool wanted, uint64_t now) {
         return;
     }
     ++besideTries;
-    if (!besideDo(items, id, true)) {
+    const bool started = besideDo(items, id, true);
+    besideDark(items);
+    if (!started) {
         game_fp::note(besideStage ? "iron spider: stun proof failed; off for this session"
                                   : "iron spider: bulletproof failed; stun proof instead");
         ++besideStage;
@@ -771,7 +801,7 @@ std::atomic<bool> bootOn{};
 void stepBoot(uint64_t now) {
     static int can{}, stage{}; // 0 nothing, 1 its pictures on their way, 2 playing
     static uint64_t since{};
-    constexpr uint64_t loads = 300, plays = 2900;
+    constexpr uint64_t loads = 600, plays = 2900;
     const auto call = [](uintptr_t rva) {
         reinterpret_cast<void(__fastcall*)()>(base + rva)();
     };
@@ -1095,6 +1125,33 @@ void stepOutfit() {
 // December 23). As if never used, it lies where it falls, as the game's others do.
 constexpr uintptr_t weaponPartType = 0x6cb8df0, actorAtRva = 0x15a0560;
 Drop originalDrop{};
+// A blow or a finisher whose man is gone by the time it lands (taken off, thrown
+// away, dead): the game asks him what he is all the same, and stopped there
+// (634d46, the player's fight in the black suit, December 24 01:05). Nobody is
+// nothing special, and the blow at nobody is none.
+constexpr uintptr_t askRva = 0x634d40, blowRva = 0x376870, holderRva = 0x16798f0;
+using AskWhat = bool(__fastcall*)(uintptr_t);
+AskWhat originalAsk{}, originalBlow{};
+bool goneHooked{};
+std::atomic<uint32_t> goneTimes{};
+void goneSeen() {
+    if (++goneTimes == 1)
+        game_fp::note("fight: a blow's man was gone; the game would have stopped here");
+}
+bool __fastcall askWhat(uintptr_t who) {
+    if (who)
+        return originalAsk(who);
+    goneSeen();
+    return false;
+}
+bool __fastcall blowLands(uintptr_t blow) {
+    if (blow && !reinterpret_cast<uintptr_t(__fastcall*)(const uint32_t*)>(base + holderRva)(
+                    reinterpret_cast<const uint32_t*>(blow + 0xac))) {
+        goneSeen();
+        return false;
+    }
+    return originalBlow(blow);
+}
 bool dropHooked{};
 void freshen(uint64_t helper) {
     __try {
@@ -1538,6 +1595,19 @@ void game_extras::install(uintptr_t gameBase) {
                      MH_EnableHook(at) == MH_OK;
         game_fp::note(dropHooked ? "weapon: the dropped ones stay" : "weapon: the dropped ones go as the game has it");
     }
+    if (!goneHooked && same(perkCheck) &&
+        same({askRva, {0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0x01, 0x48, 0x8b, 0xd9, 0xff, 0x90, 0xb8, 0x00}}) &&
+        same({blowRva, {0x40, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x57, 0x48, 0x83, 0xec, 0x50, 0xbe, 0x0e, 0x04, 0x00}})) {
+        const auto s = MH_Initialize();
+        const auto put = [&](uintptr_t rva, void* detour, void** original) {
+            const auto at = reinterpret_cast<void*>(base + rva);
+            return (*original || MH_CreateHook(at, detour, original) == MH_OK) && MH_EnableHook(at) == MH_OK;
+        };
+        goneHooked = (s == MH_OK || s == MH_ERROR_ALREADY_INITIALIZED) &&
+                     put(askRva, reinterpret_cast<void*>(askWhat), reinterpret_cast<void**>(&originalAsk)) &&
+                     put(blowRva, reinterpret_cast<void*>(blowLands), reinterpret_cast<void**>(&originalBlow));
+        game_fp::note(goneHooked ? "fight: a blow at somebody gone is let go" : "fight: a blow at somebody gone is the game's");
+    }
     game_time::onUpdate(&onUpdate);
     if (!drawnHooked && same({drawnRva, {0x44, 0x8b, 0x51, 0x10, 0x33, 0xc0, 0x44, 0x8b, 0xca, 0x4c, 0x8b, 0xc1, 0x45, 0x85, 0xd2, 0x7e}})) {
         const auto s = MH_Initialize();
@@ -1623,6 +1693,11 @@ void game_extras::uninstall() {
         MH_DisableHook(reinterpret_cast<void*>(base + boastRva));
     if (eventHooked)
         MH_DisableHook(reinterpret_cast<void*>(base + eventRva));
+    if (originalAsk)
+        MH_DisableHook(reinterpret_cast<void*>(base + askRva));
+    if (originalBlow)
+        MH_DisableHook(reinterpret_cast<void*>(base + blowRva));
+    goneHooked = false;
     boastHooked = eventHooked = false;
     if (speakHooked) {
         MH_DisableHook(reinterpret_cast<void*>(base + speakRva));

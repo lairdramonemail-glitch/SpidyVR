@@ -18,9 +18,10 @@ enum class Form : std::uint32_t { spider, miles, symbiote };
 enum class Power : std::uint32_t { webs, fist, blast, chain, cloak, tendrils, slam, count };
 // Miles has two and no wheel (the player, December 23: "remove lightning fist
 // since he only has 2 abilities no wheel needed just tap x to alternate"); his
-// camouflage is the four buttons, as the black suit is Peter's.
+// camouflage is the four buttons, as the black suit is Peter's. His plain webs
+// come first and between (the player, December 24: "lightning on all the time").
 constexpr Power other(Power p) {
-    return p == Power::blast ? Power::chain : Power::blast;
+    return p == Power::webs ? Power::chain : p == Power::chain ? Power::blast : Power::webs;
 }
 // The black suit has nothing on the wheel: its tendrils and its slam are his own
 // limbs' (the player, December 23: "What if we don't make tendril a gadget",

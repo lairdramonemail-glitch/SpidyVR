@@ -933,8 +933,14 @@ SRWLOCK tendrilLock = SRWLOCK_INIT;
 tendril_rig::Sets tendrilLine;
 uint64_t tendrilLineAt{};
 std::atomic<uint64_t> tendrilRecord[tendril_rig::most]{}, tendrilPosedAt[tendril_rig::most]{};
-uintptr_t tendrilRigAt{};
-std::shared_ptr<const tendril_rig::Rig> tendrilRig; // under tendrilLock
+// Their skeletons as the jobs name them, two or more in turns; under tendrilLock.
+struct TendrilRig {
+    uintptr_t at{};
+    std::shared_ptr<const tendril_rig::Rig> rig;
+};
+std::array<TendrilRig, 8> tendrilRigs{};
+unsigned tendrilRigNext{};
+std::atomic<uint64_t> tendrilsShownAt{};
 bool layTendrils(float* out, const tendril_rig::Rig* rig, const tendril_rig::Lines* lines) {
     __try {
         return tendril_rig::lay(out, *rig, *lines);
@@ -956,9 +962,10 @@ void tendrilJob(float* out, uintptr_t rigAt, uintptr_t heroInstance) {
         !read(heroInstance, his, sizeof(his)))
         return;
     AcquireSRWLockExclusive(&tendrilLock);
-    if (rigAt != tendrilRigAt) {
-        tendrilRigAt = rigAt;
-        tendrilRig = nullptr;
+    auto known = std::find_if(tendrilRigs.begin(), tendrilRigs.end(), [&](const TendrilRig& r) { return r.at == rigAt; });
+    if (known == tendrilRigs.end()) {
+        known = tendrilRigs.begin() + tendrilRigNext++ % tendrilRigs.size();
+        *known = {rigAt, nullptr};
         RigData data;
         auto fresh = std::make_shared<tendril_rig::Rig>();
         bool all = readRig(rigAt, data, 256);
@@ -967,12 +974,13 @@ void tendrilJob(float* out, uintptr_t rigAt, uintptr_t heroInstance) {
                 all &= (fresh->joint[l][k] = byName(data, {tendril_rig::names[l][k]})) >= 0;
         if (all) {
             fresh->rest = data.rest;
-            tendrilRig = fresh;
+            known->rig = fresh;
         }
-        game_fp::note(all ? "tendrils: their skeleton is known" : "tendrils: not their skeleton");
+        if (tendrilRigNext <= 8)
+            game_fp::note(all ? "tendrils: their skeleton is known" : "tendrils: not their skeleton");
     }
     auto lines = tendrilLine[which];
-    const auto rig = tendrilRig;
+    const auto rig = known->rig;
     const bool fresh = GetTickCount64() - tendrilLineAt < 300;
     ReleaseSRWLockExclusive(&tendrilLock);
     const auto place = limbs::Place::of(m);
@@ -1139,6 +1147,17 @@ void native_body::tendrilLines(const tendril_rig::Sets& lines) {
     tendrilLine = lines;
     tendrilLineAt = GetTickCount64();
     ReleaseSRWLockExclusive(&tendrilLock);
+}
+void native_body::tendrilsShown(bool on) {
+    tendrilsShownAt = on ? GetTickCount64() : 0;
+}
+bool native_body::tendrilUnseen(uintptr_t instance) {
+    if (!instance || GetTickCount64() - tendrilsShownAt.load(std::memory_order_relaxed) < 250)
+        return false;
+    for (const auto& record : tendrilRecord)
+        if (const auto who = record.load(std::memory_order_relaxed); who && pointer(who) == instance)
+            return true;
+    return false;
 }
 void native_body::tendrilActor(unsigned which, uint64_t who) {
     if (which < tendril_rig::most && tendrilRecord[which].exchange(who) != who)

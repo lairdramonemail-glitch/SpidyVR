@@ -2641,13 +2641,13 @@ DWORD WINAPI run(void*) {
                         const auto form = game_extras::form();
                         if (form != formWas) {
                             formWas = form;
-                            powerIs = form == powers::Form::miles ? powers::Power::blast : powers::Power::webs;
+                            powerIs = powers::Power::webs;
                             if (form == powers::Form::miles && wheelShooter && shooterStarted) {
                                 gadgetFire = false;
                                 game_shooter::GadgetCommand webShots;
                                 wheelShooter(&webShots);
                             }
-                            message(3, 0, form == powers::Form::miles      ? "Miles: X changes his lightning"
+                            message(3, 0, form == powers::Form::miles      ? "Miles: X picks webs, lightning web or lightning blast"
                                           : form == powers::Form::symbiote ? "Symbiote: strong hands, finishers always ready"
                                                                            : "Spider-Man: gadgets on the wheel");
                         }
@@ -6043,7 +6043,10 @@ DWORD WINAPI run(void*) {
                                     // With the game's own sound of a gadget chosen: it has one
                                     // equipped, which no trigger fires (the player, December 23:
                                     // "Miles switch use gadgets sounds").
-                                    if (owned > 1) {
+                                    if (powerIs == powers::Power::webs) {
+                                        game_shooter::GadgetCommand webShots;
+                                        wheelShooter(&webShots);
+                                    } else if (owned > 1) {
                                         const auto like = powerIs == powers::Power::chain ? Gadget::electricWeb : Gadget::concussionBlast;
                                         uint32_t which = powerIs == powers::Power::chain ? 0u : 1u;
                                         for (uint32_t g = 0; g < owned; ++g)
@@ -6055,7 +6058,7 @@ DWORD WINAPI run(void*) {
                                     }
                                     runtime.haptic(hand, .5f, .05f);
                                     char line[64];
-                                    sprintf_s(line, "Power: %s", gadgetName(powers::pictured(powerIs)));
+                                    sprintf_s(line, "Power: %s", powerIs == powers::Power::webs ? "WEBS" : gadgetName(powers::pictured(powerIs)));
                                     message(3, 0, line);
                                 }
                                 if (does.lock)
@@ -7049,19 +7052,22 @@ DWORD WINAPI run(void*) {
                                     for (unsigned k = 0; k < tendril_rig::points; ++k)
                                         line.at[k] = motion.headPose.position + Vec3{0, -.5f - .002f * k, 0} - motion.anchor;
                                 }
-                            bool any{};
+                            bool any{}, out[2]{};
                             for (unsigned i = 0; i < 2; ++i)
                                 if (const auto& w = suitWebs[i]; w.go > .01f && w.count >= 2) {
                                     tendril_rig::web(sets[0], i, w.path, w.count, w.slack, w.go, suitSeconds, motion.anchor);
-                                    any = true;
+                                    any = out[i] = true;
                                 }
+                            tendril_rig::onlyWebs(sets[0], out[0], out[1]);
                             native_body::tendrilLines(sets);
                             // Only once they are really there.
                             suitWebsShown = any && native_body::tendrilsLaid();
+                            native_body::tendrilsShown(suitWebsShown);
                             if (suitWebsShown)
                                 native_webs::hideHands();
                         } else {
                             suitWebsShown = false;
+                            native_body::tendrilsShown(show && coming.on);
                         }
                         if (show && coming.on) {
                             const Vec3 look = motion.headPose.orientation.rotate({0, 0, -1});

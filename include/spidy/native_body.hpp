@@ -293,6 +293,10 @@ void tendrilsMod(bool there);
 // Whether they lie on their lines right now; and the player's own arms away
 // for the next moments (they are his arms then).
 bool tendrilsLaid();
+// Drawn at all: only as webs that are out, or as the suit comes and goes.
+// tendrilUnseen: this instance is one of them that is not to be drawn now.
+void tendrilsShown(bool);
+bool tendrilUnseen(uintptr_t instance);
 uint64_t tendrilLaidAt(unsigned which);
 void armless();
 bool tendrilsSeen();

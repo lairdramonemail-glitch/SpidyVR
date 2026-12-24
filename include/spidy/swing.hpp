@@ -1035,6 +1035,8 @@ class Swing {
     bool rideKnown_{};
     struct ClimbingHand {
         bool attached{}, held = true;
+        bool again{};   // out of the headset's sight while he hung by it
+        float unseen{}; // for how long
         Vec3 previous{}, rate{};
         float level{}; // the height of the ceiling it holds
         uint64_t surface{};
