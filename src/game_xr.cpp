@@ -1330,6 +1330,7 @@ DWORD WINAPI run(void*) {
         // And one for the view from inside her as her takedown plays.
         GameTrackingRig herRig;
         float calmFor{}; // till the wind of a fall is stopped again, on a wall
+        bool windOff{}, windOurs{}; // stopped while slow; started again by the mod
         float herRise = 1.6f;
         bool inHer{};
         GameMotionFrame hisMotion;
@@ -6381,17 +6382,29 @@ DWORD WINAPI run(void*) {
                                            finite(swingState.velocity);
                         felt.airborne = fresh && game_swing::airborne(swingState, now.QuadPart, frequency.QuadPart);
                         felt.onWall = fresh && swingState.wall != 0;
-                        // Climbing, or still on a wall: no wind of a fall there.
-                        // A fast wall run keeps it.
+                        // The wind goes by his speed alone (the player, December 24:
+                        // "the wind sound activates when I'm moving at a certain
+                        // speed"): the game blows it for any fall, a climb's too.
                         {
                             const auto on = static_cast<game_swing::Surface>(swingState.wall);
-                            const bool climbing = fresh && (on == game_swing::Surface::wall || on == game_swing::Surface::game ||
-                                                            on == game_swing::Surface::hang) &&
-                                                  length(swingState.velocity) < 7;
-                            calmFor = climbing ? calmFor - frame.seconds : 0.f;
-                            if (climbing && calmFor <= 0) {
+                            const bool landed = fresh && swingState.grounded && on == game_swing::Surface::none;
+                            const bool up = fresh && !landed && (felt.airborne || on != game_swing::Surface::none);
+                            const float speed = fresh ? length(swingState.velocity) : 0.f;
+                            const bool quiet = up && speed < 9;
+                            calmFor = quiet ? calmFor - frame.seconds : 0.f;
+                            if (quiet && calmFor <= 0) {
                                 game_allies::sound(game_allies::HeroSound::calm);
                                 calmFor = .3f;
+                                windOff = true;
+                                windOurs = false;
+                            } else if (up && speed > 12 && windOff) {
+                                game_allies::sound(game_allies::HeroSound::wind);
+                                windOff = false;
+                                windOurs = true;
+                            } else if (landed) {
+                                if (windOurs)
+                                    game_allies::sound(game_allies::HeroSound::calm);
+                                windOff = windOurs = false;
                             }
                         }
                         if (fresh)
