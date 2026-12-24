@@ -60,6 +60,9 @@ bool dressing();
 // Camouflaged, nobody notices him; and he struck somebody: Sable's soldiers
 // have cause to look at Miles for a while.
 void unseen(bool on);
+// Peter is leaping to a point (the game's zip): not a sound of its web. Asked anew
+// every frame.
+void leaping();
 // This instance about to be drawn: his body made glass, as far as it is now.
 void glass(uintptr_t instance);
 void provoked();

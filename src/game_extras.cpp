@@ -1,6 +1,7 @@
 // The hero's outfit and enemies' weapons (game_extras.hpp).
 #include "spidy/torn_suit.hpp"
 #include "spidy/game_extras.hpp"
+#include "spidy/guard_pose.hpp"
 #include "spidy/game_allies.hpp"
 #include "spidy/game_fp.hpp"
 #include "spidy/game_time.hpp"
@@ -1087,9 +1088,31 @@ std::atomic<uint32_t> fullTold{};
 uint64_t __fastcall boast(uintptr_t actor, uint32_t line, uintptr_t more) {
     return line == focusFullLine ? 0 : originalBoast(actor, line, more);
 }
+// Peter's leap to a point is the game's zip: the words that its web is shot and let
+// go of, which the sounds and the puffs of it go by, are not passed on meanwhile
+// (the player, December 24: "hide the line and sound").
+constexpr const char* zipWords[] = {"HeroWebZipFireEvent", "HeroWebZipFireForwardEvent", "HeroWebZipFireBackEvent",
+                                    "HeroWebZipFireRightEvent", "HeroWebZipFireLeftEvent", "HeroWebZipReleaseEvent",
+                                    "HeroZipJumpFireEvent", "HeroZipJumpReleaseEvent"};
+std::atomic<uint64_t> leapUntil{};
+std::atomic<uint32_t> zipHushed{};
+bool zipWord(uint32_t what) {
+    static const auto all = [] {
+        std::array<uint32_t, std::size(zipWords)> h{};
+        for (std::size_t i = 0; i < h.size(); ++i)
+            h[i] = guard_pose::nameHash(zipWords[i]);
+        return h;
+    }();
+    return std::find(all.begin(), all.end(), what) != all.end();
+}
 uintptr_t __fastcall event(uintptr_t system, uint32_t what, uint32_t who, const uint32_t* from, int32_t a, uint8_t b, uint64_t c,
                            uint32_t d, uint8_t e, float f, float g, uint64_t h, uint64_t i) {
     if (what == meterFull && fullTold.fetch_add(1) > 0) {
+        alignas(16) static thread_local uint8_t nothing[0x400];
+        return reinterpret_cast<uintptr_t>(nothing);
+    }
+    if (GetTickCount64() < leapUntil.load(std::memory_order_relaxed) && zipWord(what)) {
+        ++zipHushed;
         alignas(16) static thread_local uint8_t nothing[0x400];
         return reinterpret_cast<uintptr_t>(nothing);
     }
@@ -1677,6 +1700,10 @@ void stepTry(uint64_t now) {
     game_fp::note(line);
 }
 void onUpdate() {
+    if (static uint32_t told{}; told < 3 && zipHushed.load() > told) {
+        ++told;
+        game_fp::note("peter: the zip's web kept quiet");
+    }
     stepTry(GetTickCount64());
     game_allies::update(hero.load(std::memory_order_relaxed),
                         inCity && !busyWithMission.load(std::memory_order_relaxed));
@@ -1918,6 +1945,9 @@ void game_extras::glass(uintptr_t instance) {
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
+}
+void game_extras::leaping() {
+    leapUntil = GetTickCount64() + 300;
 }
 void game_extras::unseen(bool on) {
     unseenNow = on;

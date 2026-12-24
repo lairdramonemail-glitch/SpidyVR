@@ -5755,8 +5755,10 @@ DWORD WINAPI run(void*) {
                             game_fp::note("peter: leaps to the point");
                         peterLeap = peter && (walk.zip || walk.aim) ? 2.5f
                                                                      : std::max(0.f, peterLeap - std::clamp(frame.seconds, 0.f, .1f));
-                        if (peterLeap > 0)
+                        if (peterLeap > 0) {
                             native_webs::hideHands();
+                            game_extras::leaping();
+                        }
                         // The swing hears of it with the next command: the zip from its own wall
                         // too, where Y is the wall's interactions' (offerUse).
                         // And of any button the game names, pressed in flight: the
