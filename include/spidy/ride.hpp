@@ -25,6 +25,12 @@ struct Wish {
     Vec3 points[2]{};
     float longs[2]{};
     std::uint32_t shots{}, shotKind{}, locks{};
+    // Things that move, pulled to a hand (guns::Pull), Spider-Man's hands or the
+    // ones of the body the player is in. reaches: that hand is free for it;
+    // pulls: 1 to him, 2 given over to the hand's own grab.
+    Vec3 palm[2]{}, reach[2]{};
+    std::uint32_t reaches[2]{}, pulls[2]{};
+    std::uint64_t wants[2]{}; // that one, as soon as it is a thing of its own (a weapon out of a hand)
     Vec3 shotFrom{}, shotWay{};
 };
 // What the game's side knows.
@@ -43,6 +49,11 @@ struct Seen {
     std::uint32_t shotHit{};
     Vec3 markAt{};                  // the one he would lunge at; marked 1, locked 2
     std::uint32_t marked{}, lunges{}, landed{};
+    std::uint64_t thing[2]{};       // what each hand points at, or has on its way
+    Vec3 thingAt[2]{};
+    std::uint32_t thingComes[2]{};  // 1: it comes; 2: it is there
+    Vec3 dots[12]{};                // the things that move near by
+    std::uint32_t dotCount{};
     std::uint64_t around[12]{};     // the others there, for the guns they have or dropped
     std::uint32_t defends{};        // Spider-Man, left alone, was attacked: the symbiote fights (1)
 };

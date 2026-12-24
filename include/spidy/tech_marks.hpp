@@ -45,6 +45,18 @@ struct GunView {
     float loading{}; // 0..1; 0: none under way
     bool low{};
 };
+// What can be taken by hand: a small dot on it, as the game's for a perch;
+// close to it or gripped, a thin ring round it.
+void appendDot(std::vector<Vertex>& out, Vec3 point, bool gripped, Vec3 viewer, float pixelAngle, float clear);
+// A shot of a gun, `age` s ago: the flash at its muzzle, the streak and the
+// sparks where it went; `blast`: a rocket's burst that far round, m.
+struct ShotView {
+    Vec3 from{}, to{};
+    float age{}, blast{};
+    unsigned seed{};
+};
+constexpr float shotSeconds = .3f;
+void appendShot(std::vector<Vertex>& out, const ShotView& shot, Vec3 viewer, float pixelAngle);
 void appendGun(std::vector<Vertex>& out, Vec3 point, const GunView& gun, Vec3 viewer, float pixelAngle);
 // The pad layer's sign: a tag as the knockout's over the right wrist.
 void appendPadLayerSign(std::vector<Vertex>& out, Pose hand, Vec3 viewer, float pixelAngle);

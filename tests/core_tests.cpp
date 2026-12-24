@@ -15470,6 +15470,12 @@ int main() {
         const Vec3 from{0,1.4f,0},ahead{0,0,-1};check(std::abs(meets(from,ahead,{0,0,-10},1.8f)-9.85f)<.2f,"straight at him");check(meets(from,ahead,{.6f,0,-10},1.8f)<0&&meets(from,ahead,{0,0,10},1.8f)<0&&meets({0,2.6f,0},ahead,{0,0,-10},1.8f)<0,"past him");
         check(meets({0,8,0},normalized(Vec3{0,-6.8f,-6}),{0,0,-6},1.8f)>0,"from above");check(comesBack(.3f,.62f)>.31f&&comesBack(2,.62f)==0&&comesBack(-1,.62f)==0,"how far back");
     });
+    test("a thing is pulled to the hand: whom a hand points at, and when it comes; the way a gun's barrel goes", [] {
+        using namespace guns;const Vec3 way{0,0,-1};const float dt=1.f/90;
+        check(pointed({},way,{0,0,-4})>.9f&&pointed({},way,{.3f,0,-4})>0&&pointed({},way,{1,0,-4})==0,"along the line");check(pointed({},way,{0,0,4})==0&&pointed({},way,{0,0,-9})==0,"behind, or too far");check(pointed({},way,{0,-.2f,.1f})>1,"at the hand");
+        Pull p;check(!p.update(dt,{},way),"with no grip");p.begin({0,0,-.4f});int n=0;for(int i=0;i<10;++i)n+=p.update(dt,{0,0,-.4f+.01f*i},way);check(n==1&&!p.on(),"a pull");p.begin({0,0,-.4f});n=0;for(int i=0;i<25;++i)n+=p.update(dt,{0,0,-.4f},way);check(n==0,"too soon");for(int i=0;i<15;++i)n+=p.update(dt,{0,0,-.4f},way);check(n==1,"held on to, it comes");p.begin({});p.stop();check(!p.update(1,{0,0,9},way),"let go of");
+        const Vec3 axes[3]{{1,0,0},normalized(Vec3{0,.1f,1}),{0,1,0}};check(barrel(axes,way).z<-.9f&&barrel(axes,way).y<0,"the barrel");check(length(barrel(axes,normalized(Vec3{1,1,-1}))-normalized(Vec3{1,1,-1}))<1e-3f,"none is near");for(const auto w:{Sound::reload,Sound::click,Sound::shot})check(wave(w,44100).size()>1000,"a sound");
+    });
     test("nobody is stuck: one who is beaten or stays down lets the player go; back in Spider-Man a dodge frees him", [] {
         using namespace ride;const float dt=1.f/90;Down d;int n=0;
         for(int i=0;i<900;++i)n+=d.update(dt,true,true,50);check(n==0,"let go of one who stands");

@@ -468,6 +468,87 @@ void appendSlowMotionMeter(std::vector<Vertex>& out, const SlowMotionView& view,
     }
 }
 
+void appendDot(std::vector<Vertex>& out, Vec3 point, bool gripped, Vec3 viewer, float pixelAngle, float clear) {
+    const float distance = length(viewer - point);
+    if (!finite(point) || !finite(viewer) || !std::isfinite(pixelAngle) || pixelAngle <= 0 || !(distance > .1f && distance < 30))
+        return;
+    const Facing f = facing(point, viewer);
+    const float px = pixelAngle * distance, r = std::max(.0055f * distance, .006f);
+    Hud hud(out, point, f.right, f.up, f.view, px);
+    hud.opacity(clear);
+    hud.lit(.25f, [&] {
+        hud.disc({}, gripped ? r * .7f : r, gripped ? cyan : Vec3{1, 1, 1}, .95f);
+        if (gripped)
+            hud.arc({}, r * 1.8f, std::max(r * .16f, .6f * px), cyan);
+    });
+}
+void appendShot(std::vector<Vertex>& out, const ShotView& shot, Vec3 viewer, float pixelAngle) {
+    if (!finite(shot.from) || !finite(shot.to) || !finite(viewer) || !(pixelAngle > 0) || !(shot.age >= 0 && shot.age < shotSeconds))
+        return;
+    const Vec3 hot{1, .93f, .7f}, fire{1, .62f, .2f};
+    const Vec3 line_ = shot.to - shot.from;
+    const float reach = length(line_);
+    const auto spark = [&](unsigned k) { // 0..1, the same for a shot's whole life
+        unsigned x = (shot.seed * 2654435761u) ^ (k * 40503u + 7u);
+        x ^= x >> 13;
+        x *= 0x5bd1e995u;
+        return static_cast<float>((x ^ x >> 15) & 1023u) / 1023.f;
+    };
+    const auto mark = [&](Vec3 at, auto&& draw) {
+        const float distance = length(viewer - at);
+        if (distance < .05f || distance > 250)
+            return;
+        const Facing f = facing(at, viewer);
+        Hud hud(out, at, f.right, f.up, f.view, pixelAngle * distance);
+        draw(hud, distance);
+    };
+    // The flash: a hot heart and rays, gone in a few frames.
+    if (shot.age < .06f)
+        mark(shot.from, [&](Hud& hud, float) {
+            const float size = (shot.blast > 0 ? .3f : .13f) * (1 - shot.age / .09f);
+            hud.glowing(.9f, [&] {
+                for (unsigned k = 0; k < 7; ++k) {
+                    const Flat way = polar(2 * pi * (static_cast<float>(k) + spark(k)) / 7);
+                    hud.bar(way * (size * .12f), way * (size * (.55f + .6f * spark(k + 9))), size * .075f, fire, .9f);
+                }
+                hud.disc({}, size * .3f, hot);
+            });
+        });
+    // The streak, down the line.
+    if (reach > 1 && shot.age < .11f) {
+        const Vec3 way = line_ / reach;
+        const float head = std::min(reach, reach * (shot.age + .02f) / .09f), tail = std::max(0.f, head - std::max(3.f, reach * .35f));
+        const Vec3 a = shot.from + way * tail, z = shot.from + way * head;
+        const Vec3 across = cross(way, normalized(viewer - (a + z) * .5f));
+        if (length(across) > .02f) {
+            const Vec3 side = normalized(across);
+            const float ha = std::max(.004f, length(viewer - a) * pixelAngle * 1.1f), hz = std::max(.008f, length(viewer - z) * pixelAngle * 1.6f);
+            const Vertex v[4]{{a - side * ha, fire, 0}, {a + side * ha, fire, 0}, {z + side * hz, hot, .95f}, {z - side * hz, hot, .95f}};
+            for (const int k : {0, 1, 2, 0, 2, 3})
+                out.push_back(v[k]);
+        }
+    }
+    // Where it went: sparks that fly out and die, and a rocket's burst.
+    if (const float t = shot.age - .02f; t > 0)
+        mark(shot.to, [&](Hud& hud, float distance) {
+            const float life = t / (shotSeconds - .02f), wide = std::max(.16f, distance * .016f);
+            hud.opacity(1 - life);
+            hud.glowing(.7f, [&] {
+                for (unsigned k = 0; k < 9; ++k) {
+                    const Flat way = polar(2 * pi * spark(k + 20));
+                    const float far_ = wide * (.3f + spark(k + 40)) * (1 - (1 - life) * (1 - life));
+                    hud.bar(way * far_, way * (far_ + wide * .4f * (1 - life)), wide * .035f, k % 3 ? fire : hot);
+                }
+                if (life < .4f)
+                    hud.disc({}, wide * .25f * (1 - life * 2), hot);
+                if (shot.blast > 0) {
+                    const float r = shot.blast * .75f * std::sqrt(life);
+                    hud.disc({}, r, fire, .5f);
+                    hud.disc({}, r * .55f, hot, .7f);
+                }
+            });
+        });
+}
 void appendGun(std::vector<Vertex>& out, Vec3 point, const GunView& gun, Vec3 viewer, float pixelAngle) {
     const float distance = length(viewer - point);
     if (!finite(point) || !finite(viewer) || !std::isfinite(pixelAngle) || pixelAngle <= 0 || gun.full <= 0 ||

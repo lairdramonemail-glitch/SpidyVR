@@ -1298,7 +1298,20 @@ DWORD WINAPI run(void*) {
         game_allies::GunsSeen rideArms;
         Vec3 ridePush[2]{}, rideBarrel[2]{}, shotFrom{}, shotWay{};
         bool rideOwn{}, rideSqueezed[2]{}, rideLockKey{};
-        float rideLockFor{}, rideSpark{};
+        float rideLockFor{};
+        guns::Pull ridePull[2], thingPull[2];     // a gun, and a thing, to a hand
+        uint32_t pullsNow[2]{}, sawGun[2]{};
+        game_allies::GunsSeen::Armed sawArmed[2], pullArmed[2]; // the weapon in an enemy's hand
+        uint64_t pullWants[2]{};
+        float wantsFor[2]{};
+        guns::Pull critterPull[2];
+        bool pullHeld[2]{}, thingOwn[2]{}, critterHeld[2]{}, ownGripped{}, reachFree[2]{};
+        Vec3 sawGunAt[2]{}, palmWas[2]{}, palmGoes[2]{};
+        game_allies::CrittersSeen critters;
+        struct Shown {
+            tech::ShotView shot;
+            uint32_t number{};
+        } shotsShown[4];
         uint32_t rideShots{}, rideShotKind{}, rideLocks{}, rideShotSeen{};
         int rideOwnRounds = -1;
         float rideCue{};
@@ -2171,6 +2184,20 @@ DWORD WINAPI run(void*) {
                             wish.eyes = hisMotion.active ? hisMotion.headPose.position : rideNow.feet + Vec3{0, 1.6f, 0};
                             wish.look = hisMotion.active ? hisMotion.headPose.orientation.rotate({0, 0, -1}) : rideLook;
                         }
+                        // The hands things are pulled to: his, or Spider-Man's own.
+                        for (unsigned i = 0; i < 2; ++i) {
+                            const bool riding = rider.in();
+                            const auto& from = riding ? hisMotion : motion;
+                            wish.reaches[i] = can && from.active && (!riding || rider.ready()) && reachFree[i];
+                            wish.palm[i] = from.grips[i].position;
+                            wish.reach[i] = from.swing.hands[i].aim.orientation.rotate({0, 0, -1});
+                            wish.pulls[i] = pullsNow[i];
+                            wish.wants[i] = pullWants[i];
+                            const float seconds = std::clamp(frame.seconds, .004f, .1f);
+                            const Vec3 goes = (wish.palm[i] - palmWas[i]) * (1 / seconds);
+                            palmGoes[i] = finite(goes) && length(goes) < 40 ? palmGoes[i] + (goes - palmGoes[i]) * .5f : Vec3{};
+                            palmWas[i] = wish.palm[i];
+                        }
                         rideNow = game_allies::ridden(wish);
                         if (rider.in()) {
                             if (rideNow.struck != rideStruck) {
@@ -2209,7 +2236,7 @@ DWORD WINAPI run(void*) {
                                 rideGuns.holds[0] = rideGuns.holds[1] = 0;
                                 ridePush[0] = ridePush[1] = {};
                                 rideOwnRounds = -1;
-                                rideSpark = 0;
+                                ownGripped = false;
                                 const Vec3 look = motion.headPose.orientation.rotate({0, 0, -1});
                                 rideLook = std::hypot(look.x, look.z) > .1f ? normalized(Vec3{look.x, 0, look.z}) : Vec3{0, 0, -1};
                                 darkFlash = 1;
@@ -2249,19 +2276,59 @@ DWORD WINAPI run(void*) {
                                 const auto& hand = frame.hands[i];
                                 const bool held = hand.valid && hand.squeeze > (rideSqueezed[i] ? .3f : .6f);
                                 const Vec3 at = hisMotion.grips[i].position;
-                                if (held && !rideSqueezed[i] && !(i == 1 && rideOwn) && !rideGuns.holds[i]) {
-                                    float best = .8f;
-                                    for (unsigned k = 0; k < rideArms.count; ++k) {
-                                        const auto& loose = rideArms.loose[k];
-                                        if (const float far_ = length(loose.at - at); far_ < best && loose.handle != rideGuns.holds[1 - i]) {
-                                            best = far_;
-                                            rideGuns.holds[i] = loose.handle;
-                                            rideGun[i].take(loose.kind);
+                                const Vec3 relative = hand.grip.position - frame.head.position;
+                                const Vec3 trackedWay = hand.aim.orientation.rotate({0, 0, -1});
+                                const bool empty = !(i == 1 && rideOwn) && !rideGuns.holds[i];
+                                reachFree[i] = hand.valid && empty && !critterHeld[i];
+                                // One out of an enemy's hand, once it is about.
+                                if (rideGuns.holds[i] && rideGun[i].kind() == guns::Kind::none)
+                                    for (unsigned k = 0; k < rideArms.count; ++k)
+                                        if (rideArms.loose[k].handle == rideGuns.holds[i])
+                                            rideGun[i].take(rideArms.loose[k].kind);
+                                // What gun it points at, or has by it.
+                                if (!ridePull[i].on()) {
+                                    sawGun[i] = 0;
+                                    float best = 0;
+                                    const Vec3 way = hisMotion.swing.hands[i].aim.orientation.rotate({0, 0, -1});
+                                    for (unsigned k = 0; k < rideArms.count && empty && !pullsNow[i] && !critterHeld[i]; ++k)
+                                        if (const float good = guns::pointed(at, way, rideArms.loose[k].at);
+                                            good > best && rideArms.loose[k].handle != rideGuns.holds[1 - i]) {
+                                            best = good;
+                                            sawGun[i] = rideArms.loose[k].handle;
+                                            sawGunAt[i] = rideArms.loose[k].at;
                                         }
-                                    }
-                                    if (rideGuns.holds[i])
-                                        runtime.haptic(i, .7f, .08f);
                                 }
+                                const auto takeGun = [&] {
+                                    for (unsigned k = 0; k < rideArms.count; ++k)
+                                        if (rideArms.loose[k].handle == sawGun[i]) {
+                                            rideGuns.holds[i] = sawGun[i];
+                                            rideGun[i].take(rideArms.loose[k].kind);
+                                            runtime.haptic(i, .7f, .08f);
+                                        }
+                                };
+                                if (held && !rideSqueezed[i] && sawGun[i]) {
+                                    if (length(sawGunAt[i] - at) < .35f)
+                                        takeGun();
+                                    else {
+                                        ridePull[i].begin(relative);
+                                        runtime.haptic(i, .25f, .04f);
+                                    }
+                                }
+                                if (!held)
+                                    ridePull[i].stop();
+                                if (ridePull[i].update(frame.seconds, relative, trackedWay))
+                                    takeGun();
+                                // His own gun: once gripped, it goes as the grip does.
+                                if (i == 1) {
+                                    if (rideOwn && held)
+                                        ownGripped = true;
+                                    else if (rideOwn && ownGripped && !held) {
+                                        ownGripped = false;
+                                        ++rideGuns.letGo;
+                                    } else if (!rideOwn)
+                                        ownGripped = false;
+                                }
+                                rideGuns.fling[i] = palmGoes[i];
                                 if (!held && rideSqueezed[i] && rideGuns.holds[i]) {
                                     rideGuns.holds[i] = 0;
                                     rideGun[i] = {};
@@ -2280,7 +2347,11 @@ DWORD WINAPI run(void*) {
                                     rideShotKind = static_cast<uint32_t>(rideGun[i].kind());
                                     shotWay = rideBarrel[i];
                                     shotFrom = at + ridePush[i] + shotWay * (gun.length * .5f);
-                                    rideSpark = .12f;
+                                    {
+                                        auto& next = shotsShown[rideShots % std::size(shotsShown)];
+                                        next.number = rideShots;
+                                        next.shot = {at + ridePush[i] + shotWay * gun.length, shotFrom + shotWay * gun.reach, 0, gun.blast, rideShots};
+                                    }
                                     runtime.haptic(i, gun.kick, .06f);
                                     if (rideArms.quiet)
                                         voice_pool::play(bang.data(), bang.size());
@@ -2302,7 +2373,115 @@ DWORD WINAPI run(void*) {
                             }
                             rideOwnRounds = rideOwn && !rideGuns.holds[1] ? rideGun[1].rounds() : rideOwnRounds;
                         }
-                        rideSpark = std::max(0.f, rideSpark - frame.seconds);
+                        for (auto& s : shotsShown) {
+                            s.shot.age += frame.seconds;
+                            if (s.number && s.number == rideNow.shots)
+                                s.shot.to = rideNow.shotTo;
+                        }
+                        // Things that move, and the small animals: his hands or Spider-Man's.
+                        {
+                            const bool riding = rider.in();
+                            const auto& from = riding ? hisMotion : motion;
+                            const bool may = can && from.active && (!riding || rider.ready());
+                            game_allies::CrittersWish animals;
+                            animals.floor = (riding ? rideNow.feet.y : motion.anchor.y - 1) + .02f;
+                            for (unsigned i = 0; i < 2; ++i) {
+                                const auto& hand = frame.hands[i];
+                                const bool tracked = may && hand.valid && validTrackedPose(from.grips[i]);
+                                const bool held = tracked && hand.squeeze > (pullHeld[i] ? .3f : .6f);
+                                const bool pressed = held && !pullHeld[i];
+                                if (!riding)
+                                    reachFree[i] = tracked && !grabPhases[i] && !swingState.webs[i].attached && !critterHeld[i] && swingState.grounded;
+                                const Vec3 relative = hand.grip.position - frame.head.position;
+                                if (critterHeld[i] && !held)
+                                    critterHeld[i] = false;
+                                const Vec3 at = from.grips[i].position, way = from.swing.hands[i].aim.orientation.rotate({0, 0, -1});
+                                // An enemy's weapon the hand points at: not him, what he holds.
+                                if (!pullArmed[i].owner) {
+                                    sawArmed[i] = {};
+                                    float best = .35f;
+                                    for (unsigned k = 0; k < rideArms.armedCount && tracked && reachFree[i] && !pullsNow[i]; ++k)
+                                        if (const float good = guns::pointed(at, way, rideArms.armed[k].at, 2.5f); good > best) {
+                                            best = good;
+                                            sawArmed[i] = rideArms.armed[k];
+                                        }
+                                }
+                                if ((wantsFor[i] -= frame.seconds) <= 0)
+                                    pullWants[i] = 0;
+                                // An animal at the hand goes before all else.
+                                if (pressed && critters.close[i] && !pullsNow[i] && !(riding && !reachFree[i])) {
+                                    critterHeld[i] = true;
+                                    runtime.haptic(i, .6f, .08f);
+                                } else if (pressed && reachFree[i] && sawArmed[i].owner) {
+                                    thingPull[i].begin(relative);
+                                    pullArmed[i] = sawArmed[i];
+                                    thingOwn[i] = true;
+                                    runtime.haptic(i, .25f, .04f);
+                                } else if (pressed && reachFree[i] && critters.sees[i] && !(riding && sawGun[i])) {
+                                    critterPull[i].begin(relative);
+                                    thingOwn[i] = true;
+                                    runtime.haptic(i, .25f, .04f);
+                                } else if (pressed && reachFree[i] && rideNow.thing[i] && !(riding && (sawGun[i] || rideGuns.holds[i])) &&
+                                           (riding || length(rideNow.thingAt[i] - from.grips[i].position) > .45f)) {
+                                    thingPull[i].begin(relative);
+                                    thingOwn[i] = true;
+                                    runtime.haptic(i, .25f, .04f);
+                                }
+                                const Vec3 trackedWay = hand.aim.orientation.rotate({0, 0, -1});
+                                if (critterPull[i].update(frame.seconds, relative, trackedWay) && held) {
+                                    critterHeld[i] = true;
+                                    thingOwn[i] = false;
+                                    runtime.haptic(i, .6f, .08f);
+                                }
+                                if (thingPull[i].update(frame.seconds, relative, trackedWay) && held) {
+                                    if (pullArmed[i].owner) {
+                                        // Out of his hand, and on to this one.
+                                        const Vec3 to = at - pullArmed[i].at;
+                                        game_extras::disarm(pullArmed[i].owner, limited(to * 2.5f, 6) + Vec3{0, 1.5f, 0});
+                                        bool gun{};
+                                        if (riding)
+                                            gun = rideArms.isGun(pullArmed[i].handle);
+                                        if (gun) {
+                                            rideGuns.holds[i] = pullArmed[i].handle;
+                                            rideGun[i] = {};
+                                        } else {
+                                            pullWants[i] = pullArmed[i].weapon;
+                                            wantsFor[i] = 1.5f;
+                                            pullsNow[i] = 1;
+                                        }
+                                        pullArmed[i] = {};
+                                        runtime.haptic(i, .7f, .08f);
+                                        message(3, 0, "hands: a weapon pulled out of his");
+                                    } else
+                                        pullsNow[i] = 1;
+                                }
+                                if (!held) {
+                                    thingPull[i].stop();
+                                    critterPull[i].stop();
+                                    pullArmed[i] = {};
+                                    pullWants[i] = 0;
+                                    pullsNow[i] = 0;
+                                    thingOwn[i] = false;
+                                } else if (pullsNow[i] == 1 && !riding && rideNow.thingComes[i] == 2) {
+                                    // There: Spider-Man's own grab has it from here, as all he holds.
+                                    pullsNow[i] = 2;
+                                    thingOwn[i] = false;
+                                    runtime.haptic(i, .7f, .08f);
+                                }
+                                pullHeld[i] = held;
+                                animals.tracked[i] = tracked;
+                                animals.holds[i] = critterHeld[i];
+                                animals.palm[i] = from.grips[i].position;
+                                animals.way[i] = from.grips[i].orientation.rotate({0, 0, -1});
+                                animals.up[i] = from.grips[i].orientation.rotate({0, 1, 0});
+                                animals.fling[i] = palmGoes[i];
+                                animals.aim[i] = way;
+                                // That grip is no web's meanwhile.
+                                if (!riding && (critterHeld[i] || thingOwn[i]))
+                                    frame.hands[i].squeeze = 0;
+                            }
+                            critters = game_allies::hold(animals);
+                        }
                         rideArms = game_allies::guns(rideGuns);
                         if (rider.in() && can) {
                             for (auto& hand : frame.hands)
@@ -7491,15 +7670,52 @@ DWORD WINAPI run(void*) {
                                 mark.opacity = rideNow.marked == 2 ? 1.f : .5f;
                                 appendAimMarker(translucent, mark, viewer, pixelAngle * markerPixels, UiStyle::tech);
                             }
-                            if (rideSpark > 0 && rideNow.shots == rideShots) {
-                                AimMarker mark;
-                                mark.kind = rideNow.shotHit ? AimMark::target : AimMark::anchor;
-                                mark.point = rideNow.shotTo;
-                                mark.radius = .08f;
-                                mark.hand = 1;
-                                mark.opacity = rideSpark / .12f;
-                                appendAimMarker(translucent, mark, viewer, pixelAngle * markerPixels, UiStyle::tech);
+                            for (const auto& shot : shotsShown)
+                                if (shot.number)
+                                    tech::appendShot(translucent, shot.shot, viewer, pixelAngle);
+                        }
+                        // A small dot on what moves near by, a clear one on what a hand
+                        // points at (the player, December 23: "a small dot like
+                        // perching"; "I should be discovering objects").
+                        if (!bare && !saved->flatScreen && (reachFree[0] || reachFree[1])) {
+                            const auto faint = [&](Vec3 at) {
+                                for (unsigned i = 0; i < 2; ++i)
+                                    if ((rideNow.thing[i] && length(at - rideNow.thingAt[i]) < .2f))
+                                        return;
+                                tech::appendDot(translucent, at, false, viewer, pixelAngle, .4f);
+                            };
+                            for (unsigned k = 0; k < std::min<uint32_t>(rideNow.dotCount, std::size(rideNow.dots)); ++k)
+                                faint(rideNow.dots[k]);
+                            for (unsigned k = 0; k < critters.count; ++k) {
+                                bool on{}, gripped{};
+                                for (unsigned i = 0; i < 2; ++i)
+                                    if (critters.sees[i] && reachFree[i] && length(critters.seenAt[i] - critters.at[k]) < .1f) {
+                                        on = true;
+                                        gripped = gripped || critters.close[i] || critterPull[i].on();
+                                    }
+                                tech::appendDot(translucent, critters.at[k], gripped, viewer, pixelAngle, on ? 1.f : .4f);
                             }
+                            for (unsigned k = 0; k < rideArms.armedCount; ++k) {
+                                bool on{}, gripped{};
+                                for (unsigned i = 0; i < 2; ++i)
+                                    if (rideArms.armed[k].owner == sawArmed[i].owner && reachFree[i]) {
+                                        on = true;
+                                        gripped = gripped || pullArmed[i].owner;
+                                    }
+                                tech::appendDot(translucent, rideArms.armed[k].at, gripped, viewer, pixelAngle, on ? 1.f : .4f);
+                            }
+                            for (unsigned i = 0; i < 2; ++i) {
+                                if (!reachFree[i] || critterHeld[i])
+                                    continue;
+                                if (rider.in() && sawGun[i])
+                                    tech::appendDot(translucent, sawGunAt[i], ridePull[i].on(), viewer, pixelAngle, 1);
+                                else if (rideNow.thing[i] && !rideNow.thingComes[i])
+                                    tech::appendDot(translucent, rideNow.thingAt[i], thingPull[i].on(), viewer, pixelAngle, 1);
+                            }
+                            if (rider.in())
+                                for (unsigned k = 0; k < rideArms.count; ++k)
+                                    if (rideArms.loose[k].handle != sawGun[0] && rideArms.loose[k].handle != sawGun[1])
+                                        faint(rideArms.loose[k].at);
                         }
                         // One of the other two could have him up without a sound.
                         if (Vec3 at; !bare && !saved->flatScreen && game_allies::quietPrey(at))

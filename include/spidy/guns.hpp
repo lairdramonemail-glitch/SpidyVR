@@ -104,6 +104,54 @@ inline float meets(Vec3 from, Vec3 way, Vec3 feet, float tall, float wide = .3f)
         return -1;
     return length(w + way * s - up * t) <= wide ? std::max(0.f, s - wide * .5f) : -1.f;
 }
+// Something pointed at, gripped and pulled to the hand: it comes as the hand
+// draws back a little, or after a moment of the grip held.
+class Pull {
+  public:
+    static constexpr float back = .06f, quick = .9f, wait = .35f;
+    void begin(Vec3 hand) { // the hand, from the head
+        on_ = true;
+        from_ = was_ = hand;
+        for_ = 0;
+    }
+    // True once: it comes now.
+    bool update(float dt, Vec3 hand, Vec3 way) {
+        if (!on_ || !(dt > 0))
+            return false;
+        for_ += std::min(dt, .1f);
+        const float speed = length(hand - was_) / std::max(dt, .004f);
+        was_ = hand;
+        if (dot(from_ - hand, way) < back && !(speed > quick && for_ > .03f) && for_ < wait)
+            return false;
+        on_ = false;
+        return true;
+    }
+    bool on() const {
+        return on_;
+    }
+    void stop() {
+        on_ = false;
+    }
+
+  private:
+    bool on_{};
+    Vec3 from_{}, was_{};
+    float for_{};
+};
+// How well a hand at `from` that points along `way` is at something: 0 not at
+// all; nearer to the line is better, and what is at the hand itself best.
+inline float pointed(Vec3 from, Vec3 way, Vec3 at, float most = 7.f) {
+    const Vec3 to = at - from;
+    const float far_ = length(to), along = dot(to, way);
+    if (!finite(at) || !(far_ < most))
+        return 0;
+    if (far_ < .35f)
+        return 2 - far_;
+    if (along < .2f)
+        return 0;
+    const float off = length(to - way * along), wide = .12f + along * .11f;
+    return off < wide ? 1 - off / wide * .9f : 0.f;
+}
 // Two feet that step as he goes, rather than slide: each stays where it stands
 // until he is too far from it, and swings on ahead.
 class Gait {

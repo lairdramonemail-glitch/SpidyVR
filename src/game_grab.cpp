@@ -2819,6 +2819,10 @@ float kickFor{};
 uint64_t riddenAim{};
 Vec3 kickAt{};
 ride::Down riddenDown;
+uint64_t thingSeen[2]{};
+Vec3 thingWhere[2]{};
+uint32_t thingComes[2]{}, dotCount{};
+Vec3 dotsAt[12]{};
 uint64_t riddenOut{}; // he is done for: the player is not let stay in him
 // Spider-Man left alone: the same mind as the other two, in his own body, and
 // only once he is attacked (the player, December 23: "Same combat for Spidey like
@@ -3366,8 +3370,24 @@ void stepRide(float dt, const WorldQueries& world) {
         seen.health = riddenMost > 0 && known ? std::clamp(left / riddenMost, 0.f, 1.f) : 1.f;
         seen.hurt = riddenHurt;
     }
+    if (!wish.who) {
+        // Whose weapons are about.
+        unsigned n{};
+        for (const auto& c : candidates) {
+            Vec3 at{};
+            if (n < std::size(seen.around) && c.kind == Kind::bot && game_targets::enemy(c) && game_targets::position(c, at) &&
+                length(at - heroBody.position) < 25)
+                seen.around[n++] = c.record;
+        }
+        seen.feet = heroBody.position - Vec3{0, 1, 0};
+    }
     AcquireSRWLockExclusive(&allyLock);
     seen.defends = allyData.aloneOn;
+    std::copy_n(thingSeen, 2, seen.thing);
+    std::copy_n(thingWhere, 2, seen.thingAt);
+    std::copy_n(thingComes, 2, seen.thingComes);
+    std::copy_n(dotsAt, std::size(dotsAt), seen.dots);
+    seen.dotCount = dotCount;
     allyData.ridden = seen;
     ReleaseSRWLockExclusive(&allyLock);
 }
@@ -3730,6 +3750,143 @@ extern "C" __declspec(dllexport) DWORD WINAPI SpidyAllies(void* inout) {
     ReleaseSRWLockExclusive(&allyLock);
     return 0;
 }
+// Whatever moves in the game, pulled to a hand (the player, December 23: "a pull
+// mechanic to pick up weapons and objects like bonelab"; "if there is a movable
+// object in the game there is a grab ui and a way to grab it"). By the same law
+// as what is held (TargetCommand), so the prop's own physics carries it.
+struct Thing {
+    uint64_t id{};
+    Vec3 was{}, velocity{};
+    bool known{}, there{};
+} things[2];
+void stepThings(float dt, const WorldQueries& world) {
+    AcquireSRWLockShared(&allyLock);
+    const auto wish = allyData.ride;
+    ReleaseSRWLockShared(&allyLock);
+    uint64_t seen[2]{};
+    Vec3 at_[2]{};
+    uint32_t comes[2]{};
+    for (unsigned i = 0; i < 2; ++i) {
+        auto& h = things[i];
+        const Vec3 palm = wish.palm[i];
+        const bool free_ = wish.reaches[i] && finite(palm) && finite(wish.reach[i]) && length(wish.reach[i]) > .5f &&
+                           core.grabs()[i].phase == GrabPhase::None;
+        if (h.known && finite(palm))
+            h.velocity += (limited((palm - h.was) * (1 / dt), 12) - h.velocity) * (1 - std::exp(-25 * dt));
+        else
+            h.velocity = {};
+        h.known = finite(palm) && wish.reaches[i];
+        h.was = palm;
+        const Vec3 way = length(wish.reach[i]) > .5f ? normalized(wish.reach[i]) : Vec3{0, 0, 1};
+        if (h.id) {
+            const auto t = targets.find(h.id);
+            const Vec3 miss = t ? palm + way * .06f - t->position : Vec3{};
+            if (!t || !free_ || !wish.pulls[i] || length(miss) > 16) {
+                if (t && wish.pulls[i] != 2 && std::none_of(commands.begin(), commands.end(), [&](const TargetCommand& c) { return c.id == h.id; })) {
+                    TargetCommand let{h.id, TargetKind::Object, TargetCommand::Mode::Launch, true};
+                    let.velocity = limited(h.velocity * 1.3f, 20);
+                    commands.push_back(let);
+                }
+                h.id = 0;
+                h.there = false;
+                continue;
+            }
+            const float far_ = length(miss), heavy = std::max(0.f, t->weight - 3) / 18.f;
+            h.there = h.there || far_ < .22f;
+            TargetCommand c{h.id, TargetKind::Object, TargetCommand::Mode::Follow};
+            const float take = (h.there ? 45.f : 9.f) / (1 + heavy);
+            c.velocity = h.velocity + limited(miss * take, h.there ? 25.f : 13.f) + Vec3{0, core.config().gravity * dt, 0};
+            c.maxAcceleration = 500 / (1 + heavy) + core.config().gravity;
+            c.byHand = true;
+            c.spins = true;
+            c.spinAcceleration = h.there ? 60.f : 12.f;
+            std::erase_if(commands, [&](const TargetCommand& o) { return o.id == h.id; });
+            commands.push_back(c);
+            seen[i] = h.id;
+            at_[i] = t->position;
+            comes[i] = h.there ? 2 : 1;
+            continue;
+        }
+        if (!free_)
+            continue;
+        const Candidate* best{};
+        float good = 0;
+        Vec3 where{};
+        for (const auto& c : candidates) {
+            if (c.kind != Kind::throwable || !c.physics || (c.traits & (game_targets::vehicle | game_targets::neutral)) ||
+                things[1 - i].id == c.record)
+                continue;
+            Vec3 p{};
+            const auto* t = track(c.record);
+            if (t && t->gone)
+                continue;
+            if (t && t->seen)
+                p = t->position;
+            else if (game_targets::position(c, p))
+                p.y += c.traits & game_targets::loose ? .06f : shape(c).lift * .5f;
+            else
+                continue;
+            if (const float g = wish.pulls[i] == 1 && wish.wants[i] ? (c.record == wish.wants[i] ? 3.f : 0.f) : guns::pointed(palm, way, p); g > good) {
+                good = g;
+                best = &c;
+                where = p;
+            }
+        }
+        if (!best || !game_targets::live(base, *best) || std::any_of(core.grabs().begin(), core.grabs().end(), [&](const Grab& g) {
+                return g.phase != GrabPhase::None && g.target == best->record;
+            }))
+            continue;
+        const Vec3 to = where - palm;
+        const float far_ = length(to);
+        if (good < 3 && far_ > .8f && world.cityRaycast(palm, to / far_, far_ - .6f))
+            continue;
+        uint64_t entity{};
+        read(best->record, &entity, sizeof(entity));
+        if (entity && native_bodies::weightOf(entity) > 150)
+            continue;
+        seen[i] = best->record;
+        at_[i] = where;
+        if (wish.pulls[i] == 1 && targets.find(best->record)) {
+            h.id = best->record;
+            h.there = false;
+            static unsigned told{};
+            if (told++ < 6)
+                note("hands: something is pulled to the hand");
+        }
+    }
+    // All that move near by, for the dots that tell of them; now and then is enough.
+    static float next{};
+    if ((next -= dt) <= 0) {
+        next = .1f;
+        dotCount = 0;
+        const Vec3 about = wish.reaches[0] || wish.reaches[1] ? (wish.reaches[0] ? wish.palm[0] : wish.palm[1]) : Vec3{NAN, 0, 0};
+        if (finite(about))
+            for (const auto& c : candidates) {
+                Vec3 p{};
+                const auto* t = track(c.record);
+                if (c.kind != Kind::throwable || !c.physics || (c.traits & (game_targets::vehicle | game_targets::neutral)) || (t && t->gone) ||
+                    dotCount >= std::size(dotsAt))
+                    continue;
+                if (t && t->seen)
+                    p = t->position;
+                else if (game_targets::position(c, p))
+                    p.y += c.traits & game_targets::loose ? .06f : shape(c).lift * .5f;
+                else
+                    continue;
+                const Vec3 to = p - about;
+                if (const float far_ = length(to); far_ < 4.5f && far_ > .1f && game_targets::live(base, c) &&
+                                                   !(far_ > .8f && world.cityRaycast(about, to / far_, far_ - .6f)))
+                    dotsAt[dotCount++] = p;
+            }
+    }
+    AcquireSRWLockExclusive(&allyLock);
+    for (unsigned i = 0; i < 2; ++i) {
+        thingSeen[i] = allyData.ridden.thing[i] = seen[i];
+        thingWhere[i] = allyData.ridden.thingAt[i] = at_[i];
+        thingComes[i] = allyData.ridden.thingComes[i] = comes[i];
+    }
+    ReleaseSRWLockExclusive(&allyLock);
+}
 void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
     if (!offered || !std::isfinite(dt) || dt <= 0 || dt > .05f)
         return;
@@ -3744,6 +3901,7 @@ void game_grab::step(float dt, const WorldQueries& world, uint64_t player) {
     commands.clear();
     core.step(dt, world, targets, commands);
     keepTurned(dt);
+    stepThings(dt, world);
     for (unsigned i = 0; i < 2; ++i) {
         const auto& g = core.grabs()[i];
         if (g.phase != GrabPhase::None && g.kind == TargetKind::Character)

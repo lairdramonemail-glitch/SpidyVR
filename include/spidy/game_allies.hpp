@@ -41,7 +41,8 @@ void holdShooter(int hand);
 // The guns of the body the player is in (guns.hpp): what each hand holds that
 // was lying about, and how often each has fired; and what there is.
 struct GunsWish {
-    uint32_t holds[2]{}, fires[2]{};
+    uint32_t holds[2]{}, fires[2]{}, letGo{}; // letGo: his own gun, dropped so many times
+    Vec3 fling[2]{};                         // how each hand goes
 };
 struct GunsSeen {
     spidy::guns::Kind own{}; // the body's own, in its right hand
@@ -51,11 +52,40 @@ struct GunsSeen {
         Vec3 at{};
     } loose[8];
     uint32_t count{};
+    // The weapons in the enemies' hands near by.
+    struct Armed {
+        uint64_t owner{}, weapon{};
+        uint32_t handle{};
+        Vec3 at{};
+    } armed[12];
+    uint32_t armedCount{};
+    uint32_t gunsKnown[24]{};
+    bool isGun(uint32_t handle) const {
+        for (const auto g : gunsKnown)
+            if (g && g == handle)
+                return true;
+        return false;
+    }
     bool held[2]{};   // a gun is there, in that hand
     Vec3 axes[2][3]{}; // and how it is turned
     bool quiet = true; // the game plays no shot of its own
 };
 GunsSeen guns(const GunsWish& wish);
+// The small animals in a hand (stepCritters).
+constexpr float critterReach = .38f;
+struct CrittersWish {
+    bool tracked[2]{}, holds[2]{};
+    Vec3 palm[2]{}, way[2]{}, up[2]{}, fling[2]{};
+    Vec3 aim[2]{}; // the way the hand points: one that is pointed at can be pulled to it
+    float floor{};
+};
+struct CrittersSeen {
+    bool close[2]{}, sees[2]{}, has[2]{}; // close: at the hand; sees: pointed at
+    Vec3 seenAt[2]{};
+    Vec3 at[8]{}; // those near by
+    uint32_t count{};
+};
+CrittersSeen hold(const CrittersWish& wish);
 bool here();
 // Where the player's stick goes, and how far off the ground ends that way
 // (ledge_care.hpp). Any thread.

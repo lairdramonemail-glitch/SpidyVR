@@ -2069,12 +2069,83 @@ struct KnownGun {
     uint32_t handle{};
     GunKind kind{};
     uint64_t owner{};
-    bool loose{};
+    bool loose{}, spent{}; // spent: taken, the mod's own went in its place
+    float m[16]{};
 } knownGuns[24];
 struct HeldGun {
     uint32_t ground{}, twin{};
     GunKind kind{};
+    Vec3 from{}; // where it was as it was taken: it comes to the hand
+    uint64_t sinceMs{};
 } heldGuns[2];
+// Those that lie about and are the mod's own: let go of, or left by one of the
+// game's that it took away.
+struct LyingGun {
+    uint32_t handle{};
+    GunKind kind{};
+    Vec3 at{}, velocity{};
+    float floor{}, m[16]{};
+    uint64_t sinceMs{};
+    bool falls{};
+} lyingGuns[8];
+void lay(const LyingGun& gun) {
+    LyingGun* slot{};
+    for (auto& l : lyingGuns)
+        if (!l.handle)
+            slot = &l;
+    if (!slot) {
+        slot = std::min_element(std::begin(lyingGuns), std::end(lyingGuns), [](const auto& a, const auto& b) { return a.sinceMs < b.sinceMs; });
+        if (actorOf(slot->handle))
+            at<void(__fastcall*)(uint32_t)>(removeRva)(slot->handle);
+    }
+    *slot = gun;
+}
+void place(uint32_t handle, const float* m) {
+    const auto actor = actorOf(handle);
+    if (const auto instance = actor ? value<uintptr_t>(actor) : 0)
+        at<void(__fastcall*)(uintptr_t, const float*, uintptr_t)>(setMatrixRva)(instance, m, instance + 0x70);
+}
+void stepLying(Vec3 about, uint64_t now) {
+    static uint64_t was{};
+    const float dt = was ? std::min(.05f, static_cast<float>(now - was) * .001f) : 0.f;
+    was = now;
+    for (auto& l : lyingGuns) {
+        if (!l.handle)
+            continue;
+        if (!actorOf(l.handle)) {
+            l = {};
+            continue;
+        }
+        if (now - l.sinceMs > 180000 || length(l.at - about) > 80) {
+            at<void(__fastcall*)(uint32_t)>(removeRva)(l.handle);
+            l = {};
+            continue;
+        }
+        if (l.falls) {
+            l.velocity.y -= 9.8f * dt;
+            l.at += l.velocity * dt;
+            if (l.at.y <= l.floor) {
+                l.at.y = l.floor;
+                l.falls = false;
+                // On its side, the way it pointed.
+                Vec3 way{l.m[8], 0, l.m[10]};
+                way = length(way) > .1f ? normalized(way) : Vec3{0, 0, 1};
+                const Vec3 up{0, 1, 0}, side = cross(way, up);
+                for (int k = 0; k < 3; ++k) {
+                    l.m[k] = (&up.x)[k];
+                    l.m[4 + k] = (&side.x)[k];
+                    l.m[8 + k] = (&way.x)[k];
+                }
+            }
+            l.m[12] = l.at.x;
+            l.m[13] = l.at.y;
+            l.m[14] = l.at.z;
+        }
+        alignas(16) float m[16];
+        std::copy_n(l.m, 16, m);
+        place(l.handle, m);
+    }
+}
 void hideGun(uint32_t handle, bool hide, const float* place) {
     const auto actor = actorOf(handle);
     const auto instance = actor ? value<uintptr_t>(actor) : 0;
@@ -2085,7 +2156,7 @@ void hideGun(uint32_t handle, bool hide, const float* place) {
     if (place)
         at<void(__fastcall*)(uintptr_t, const float*, uintptr_t)>(setMatrixRva)(instance, place, instance + 0x70);
 }
-void stepGuns(const ride::Seen& seen, uint64_t now) {
+void stepGuns(const ride::Seen& seen, bool black, uint64_t now) {
     static uint32_t fired[2]{};
     static uint64_t askedAt{};
     static int faulty{}, canFire{};
@@ -2111,12 +2182,28 @@ void stepGuns(const ride::Seen& seen, uint64_t now) {
                     return m.kind;
             return GunKind::none;
         };
+        static uint32_t letGo{};
+        if (letGo != wish.letGo) {
+            letGo = wish.letGo;
+            if (who)
+                game_extras::disarm(seen.who, finite(wish.fling[1]) ? wish.fling[1] : Vec3{});
+        }
         bool away{};
         const uint32_t own = who ? game_extras::weaponOf(seen.who, away) : 0;
         if (own && !away)
             out.own = kindOf(own);
         // The others' guns, while they have them and once they do not.
-        if (who)
+        for (const auto one : seen.around) {
+            bool dropped{};
+            const uint32_t handle = one ? game_extras::weaponOf(one, dropped) : 0;
+            const auto weapon = handle && !dropped ? actorOf(handle) : 0;
+            const auto instance = weapon ? value<uintptr_t>(weapon) : 0;
+            const Vec3 at_ = instance ? value<Vec3>(instance + 0x30) : Vec3{NAN, 0, 0};
+            if (finite(at_) && length(at_ - (seen.feet + Vec3{0, 1, 0})) < 3 && out.armedCount < std::size(out.armed))
+                out.armed[out.armedCount++] = {one, weapon, handle, at_};
+        }
+        const bool about = (who || black) && std::any_of(std::begin(seen.around), std::end(seen.around), [](uint64_t a) { return a != 0; });
+        if (about)
             for (const auto one : seen.around) {
                 bool dropped{};
                 const uint32_t handle = one ? game_extras::weaponOf(one, dropped) : 0;
@@ -2131,24 +2218,55 @@ void stepGuns(const ride::Seen& seen, uint64_t now) {
                     if (!slot && (!k.handle || !actorOf(k.handle)))
                         slot = &k;
                 if (slot)
-                    *slot = {handle, kind, one, dropped || slot->loose};
+                    *slot = slot->handle == handle ? KnownGun{handle, kind, one, dropped || slot->loose, slot->spent} : KnownGun{handle, kind, one, dropped};
             }
+        // His own, once it is out of his hands.
+        if (who && own && away && kindOf(own) != GunKind::none &&
+            std::none_of(std::begin(knownGuns), std::end(knownGuns), [&](const KnownGun& k) { return k.handle == own; }))
+            for (auto& k : knownGuns)
+                if (!k.handle) {
+                    k = {own, kindOf(own), seen.who, true};
+                    break;
+                }
         for (auto& k : knownGuns) {
             if (!k.handle)
                 continue;
             const auto actor = actorOf(k.handle);
-            if (!actor) {
+            if (!actor || !value<uintptr_t>(actor)) {
+                // The game took it away: another lies in its place.
+                const Vec3 lay_{k.m[12], k.m[13], k.m[14]};
+                if (k.loose && !k.spent && k.m[15] == 1 && finite(lay_) && length(lay_ - seen.feet) < 25)
+                    if (const auto asset = assetOf(gunTwins[static_cast<size_t>(k.kind)])) {
+                        LyingGun l;
+                        std::copy_n(k.m, 16, l.m);
+                        alignas(16) float m[16];
+                        std::copy_n(k.m, 16, m);
+                        l.kind = k.kind;
+                        l.at = lay_;
+                        l.sinceMs = now;
+                        if ((l.handle = create(asset, m)))
+                            lay(l);
+                    }
                 k = {};
                 continue;
             }
             // His who is gone from the fight lies there too.
             k.loose = k.loose || std::none_of(std::begin(seen.around), std::end(seen.around), [&](uint64_t a) { return a == k.owner; });
             const Vec3 at_ = value<Vec3>(value<uintptr_t>(actor) + 0x30);
-            if (who && k.loose && finite(at_) && length(at_ - seen.feet) < 6 && out.count < std::size(out.loose) &&
+            if (k.loose) {
+                for (int n = 0; n < 16; ++n)
+                    k.m[n] = value<float>(value<uintptr_t>(actor) + static_cast<uintptr_t>(n) * 4);
+                k.m[15] = 1;
+            }
+            if (who && k.loose && !k.spent && finite(at_) && length(at_ - seen.feet) < 9 && out.count < std::size(out.loose) &&
                 k.handle != heldGuns[0].ground && k.handle != heldGuns[1].ground)
                 out.loose[out.count++] = {k.handle, k.kind, at_};
         }
-        if (who && now - askedAt > 4000) {
+        stepLying(finite(seen.feet) && (who || seen.feet.y) ? seen.feet : Vec3{lyingGuns[0].at}, now);
+        for (const auto& l : lyingGuns)
+            if (who && l.handle && !l.falls && length(l.at - seen.feet) < 9 && out.count < std::size(out.loose))
+                out.loose[out.count++] = {l.handle, l.kind, l.at};
+        if (about && now - askedAt > 4000) {
             askedAt = now;
             for (size_t k = 1; k < std::size(gunTwins); ++k)
                 if (std::any_of(std::begin(knownGuns), std::end(knownGuns), [&](const KnownGun& g) { return g.handle && static_cast<size_t>(g.kind) == k; }))
@@ -2180,31 +2298,63 @@ void stepGuns(const ride::Seen& seen, uint64_t now) {
                 }
             }
             if (h.ground && h.ground != wants) {
-                if (h.twin && actorOf(h.twin))
-                    at<void(__fastcall*)(uint32_t)>(removeRva)(h.twin);
-                hideGun(h.ground, false, placed ? m : nullptr);
+                // Let go of: it falls where the hand was, and lies there.
+                if (h.twin && actorOf(h.twin)) {
+                    LyingGun l;
+                    l.handle = h.twin;
+                    l.kind = h.kind;
+                    const auto instance = value<uintptr_t>(actorOf(h.twin));
+                    for (int k = 0; k < 16; ++k)
+                        l.m[k] = value<float>(instance + static_cast<uintptr_t>(k) * 4);
+                    l.m[15] = 1;
+                    l.at = {l.m[12], l.m[13], l.m[14]};
+                    l.velocity = finite(wish.fling[i]) ? limited(wish.fling[i], 12) : Vec3{};
+                    l.floor = std::min(l.at.y, seen.feet.y + .04f);
+                    l.sinceMs = now;
+                    l.falls = true;
+                    lay(l);
+                } else
+                    hideGun(h.ground, false, nullptr);
                 h = {};
             }
             if (wants && !h.ground) {
                 h.ground = wants;
-                h.kind = kindOf(wants);
-                hideGun(wants, true, nullptr);
+                h.sinceMs = now;
+                h.from = placed ? Vec3{m[12], m[13], m[14]} : seen.feet;
+                for (auto& l : lyingGuns)
+                    if (l.handle == wants) { // the mod's own: that one itself
+                        h.twin = wants;
+                        h.kind = l.kind;
+                        h.from = l.at;
+                        l = {};
+                    }
+                for (auto& k : knownGuns)
+                    if (k.handle == wants) {
+                        h.kind = k.kind;
+                        h.from = {k.m[12], k.m[13], k.m[14]};
+                        k.spent = true;
+                        hideGun(wants, true, nullptr);
+                    }
             }
             if (h.ground && placed && h.kind != GunKind::none) {
-                auto actor = h.twin ? actorOf(h.twin) : 0;
-                if (!actor) {
+                // On its way to the hand.
+                if (const float share = std::min(1.f, static_cast<float>(now - h.sinceMs) / 220.f); share < 1 && finite(h.from)) {
+                    const float w = share * share * (3 - 2 * share);
+                    m[12] = h.from.x + (m[12] - h.from.x) * w;
+                    m[13] = h.from.y + (m[13] - h.from.y) * w;
+                    m[14] = h.from.z + (m[14] - h.from.z) * w;
+                }
+                if (!h.twin || !actorOf(h.twin)) {
                     const char* path = gunTwins[static_cast<size_t>(h.kind)];
                     if (const auto asset = assetOf(path)) {
                         h.twin = create(asset, m);
-                        actor = actorOf(h.twin);
-                        game_fp::note(actor ? "takeover: he has a gun in his hand" : "takeover: the gun could not be made");
-                        if (!actor)
+                        game_fp::note(h.twin ? "takeover: he has a gun in his hand" : "takeover: the gun could not be made");
+                        if (!h.twin)
                             ++faulty;
                     } else
                         ask(path);
                 }
-                if (const auto instance = actor ? value<uintptr_t>(actor) : 0)
-                    at<void(__fastcall*)(uintptr_t, const float*, uintptr_t)>(setMatrixRva)(instance, m, instance + 0x70);
+                place(h.twin, m);
             }
             // The bang and the flash.
             const uint32_t gun = h.twin ? h.twin : i == 1 && out.own != GunKind::none ? own : 0;
@@ -2230,6 +2380,8 @@ void stepGuns(const ride::Seen& seen, uint64_t now) {
                 }
             }
         }
+        for (size_t k = 0; k < std::size(knownGuns); ++k)
+            out.gunsKnown[k] = knownGuns[k].spent ? 0 : knownGuns[k].handle;
         out.quiet = quiet;
         AcquireSRWLockExclusive(&gunLock);
         gunSeen = out;
@@ -2238,6 +2390,183 @@ void stepGuns(const ride::Seen& seen, uint64_t now) {
         ++faulty;
         heldGuns[0] = heldGuns[1] = {};
         game_fp::note("takeover: the guns failed");
+    }
+}
+// The small animals (the player, December 23: "let's make rats squirrels birds etc
+// grabbable, but don't pull for these"): each is an actor with a component of its
+// own that walks or flies it. In the hand that component is off and the actor
+// goes with the hand; let go of, it drops to the ground and is its own again.
+constexpr uintptr_t critterTypes[] = {0x6c66e60, 0x6c66b60, 0x6c66050, 0x6c8c8c0}; // SimpleCritter, ClimbCritter, Bird, BirdBot
+constexpr uintptr_t enableRva = 0x1676720;
+constexpr Check enableCheck{enableRva, {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x6c, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x48}};
+SRWLOCK critterLock = SRWLOCK_INIT;
+game_allies::CrittersWish critterWish;
+game_allies::CrittersSeen critterSeen;
+struct Critter {
+    uint32_t handle{};
+    uintptr_t type{};
+} critters[64];
+unsigned critterCount{};
+struct HeldCritter {
+    Critter who{};
+    bool falls{};
+    Vec3 at{}, velocity{};
+    float floor{};
+    Vec3 from{}; // where it was as it was taken
+    uint64_t sinceMs{};
+} heldCritters[2];
+uintptr_t critterPart(const Critter& c) {
+    using Find = uintptr_t(__fastcall*)(uintptr_t, uintptr_t);
+    const auto actor = c.handle ? actorOf(c.handle) : 0;
+    if (!actor)
+        return 0;
+    return value<uint16_t>(actor + 0x88) ? at<Find>(findInTableRva)(actor + 0x80, base + c.type)
+                                         : at<Find>(findInListRva)(actor + 0x58, base + c.type);
+}
+void stepCritters(uint64_t now) {
+    static int known{}, faulty{};
+    static uint64_t listed{}, was{};
+    __try {
+        if (faulty > 1)
+            return;
+        if (!known)
+            known = std::all_of(std::begin(turnChecks), std::end(turnChecks), same) && same(enableCheck) ? 1 : -1;
+        if (known < 0)
+            return;
+        const float dt = was ? std::min(.05f, static_cast<float>(now - was) * .001f) : 0.f;
+        was = now;
+        AcquireSRWLockShared(&critterLock);
+        const auto wish = critterWish;
+        ReleaseSRWLockShared(&critterLock);
+        if (now - listed > 400) {
+            listed = now;
+            critterCount = 0;
+            for (const auto type : critterTypes) {
+                alignas(16) unsigned char list[0x40]{}, cursor[0x40]{};
+                at<void(__fastcall*)(uintptr_t, void*, uintptr_t, uintptr_t, uintptr_t)>(listRva)(base + actorSystem, list, base + type, 0, 0);
+                at<void(__fastcall*)(void*, void*, uintptr_t)>(firstRva)(list, cursor, base + type);
+                for (unsigned guard = 0; guard < 128; ++guard) {
+                    const auto in = value<uintptr_t>(reinterpret_cast<uintptr_t>(cursor));
+                    if (!in || value<uint32_t>(reinterpret_cast<uintptr_t>(cursor) + 0x14) >= value<uint32_t>(in + 8))
+                        break;
+                    const auto part = at<uintptr_t(__fastcall*)(void*)>(partAtRva)(cursor + 0x10);
+                    const auto actor = part ? value<uintptr_t>(part + 8) : 0;
+                    if (actor && critterCount < std::size(critters)) {
+                        const uint32_t handle = handleOf(actor);
+                        if (std::none_of(critters, critters + critterCount, [&](const Critter& c) { return c.handle == handle; }))
+                            critters[critterCount++] = {handle, type};
+                    }
+                    at<void(__fastcall*)(void*)>(nextRva)(cursor);
+                }
+                at<void(__fastcall*)(void*)>(endRva)(list);
+            }
+            static bool told{};
+            if (critterCount && !told) {
+                told = true;
+                char line[64];
+                std::snprintf(line, sizeof(line), "animals: %u small ones about", critterCount);
+                game_fp::note(line);
+            }
+        }
+        game_allies::CrittersSeen out;
+        if (const Vec3 about = wish.tracked[0] ? wish.palm[0] : wish.palm[1]; (wish.tracked[0] || wish.tracked[1]) && finite(about))
+            for (unsigned k = 0; k < critterCount && out.count < std::size(out.at); ++k) {
+                const auto actor = actorOf(critters[k].handle);
+                const auto instance = actor ? value<uintptr_t>(actor) : 0;
+                const Vec3 at_ = instance ? value<Vec3>(instance + 0x30) + Vec3{0, .1f, 0} : Vec3{NAN, 0, 0};
+                if (finite(at_) && length(at_ - about) < 6 && critters[k].handle != heldCritters[0].who.handle &&
+                    critters[k].handle != heldCritters[1].who.handle)
+                    out.at[out.count++] = at_;
+            }
+        for (unsigned i = 0; i < 2; ++i) {
+            auto& h = heldCritters[i];
+            const auto held = h.who.handle ? actorOf(h.who.handle) : 0;
+            if (h.who.handle && !held)
+                h = {};
+            if (h.who.handle && (h.falls || !wish.holds[i])) {
+                if (!h.falls) {
+                    h.falls = true;
+                    h.velocity = finite(wish.fling[i]) ? limited(wish.fling[i], 14) : Vec3{};
+                    h.floor = std::min(h.at.y, wish.floor);
+                }
+                h.velocity.y -= 9.8f * dt;
+                h.at += h.velocity * dt;
+                const bool flier = h.who.type == critterTypes[2] || h.who.type == critterTypes[3];
+                const bool down = h.at.y <= h.floor;
+                h.at.y = std::max(h.at.y, h.floor);
+                const auto instance = value<uintptr_t>(held);
+                if (instance && finite(h.at)) {
+                    alignas(16) float m[16];
+                    allies::Pose pose;
+                    pose.position = h.at;
+                    pose.forward = {0, 0, 1};
+                    matrixOf(pose, 0, m);
+                    place(h.who.handle, m);
+                }
+                if (down || flier || !finite(h.at)) {
+                    if (const auto part = critterPart(h.who))
+                        at<void(__fastcall*)(uintptr_t, bool)>(enableRva)(part, true);
+                    h = {};
+                }
+                continue;
+            }
+            if (!wish.tracked[i] || !finite(wish.palm[i]))
+                continue;
+            if (!h.who.handle) {
+                float best = 0;
+                const Critter* whom{};
+                Vec3 where{};
+                for (unsigned k = 0; k < critterCount; ++k) {
+                    const auto actor = actorOf(critters[k].handle);
+                    const auto instance = actor ? value<uintptr_t>(actor) : 0;
+                    if (!instance || critters[k].handle == heldCritters[1 - i].who.handle)
+                        continue;
+                    const Vec3 at_ = value<Vec3>(instance + 0x30) + Vec3{0, .08f, 0};
+                    if (const float good = guns::pointed(wish.palm[i], wish.aim[i], at_, 9.f); good > best) {
+                        best = good;
+                        whom = &critters[k];
+                        where = at_;
+                    }
+                }
+                out.sees[i] = whom != nullptr;
+                out.seenAt[i] = where;
+                out.close[i] = whom && length(where - wish.palm[i]) < game_allies::critterReach;
+                if (whom && wish.holds[i]) {
+                    h.who = *whom;
+                    h.from = where;
+                    h.sinceMs = now;
+                    if (const auto part = critterPart(h.who))
+                        at<void(__fastcall*)(uintptr_t, bool)>(enableRva)(part, false);
+                    game_fp::note("animals: one is in the hand");
+                }
+            }
+            if (h.who.handle) {
+                const float share = std::min(1.f, static_cast<float>(now - h.sinceMs) / 260.f);
+                h.at = h.from + (wish.palm[i] - h.from) * (share * share * (3 - 2 * share));
+                alignas(16) float m[16]{};
+                const Vec3 rows[3]{cross(wish.up[i], wish.way[i]), wish.up[i], wish.way[i]};
+                for (int k = 0; k < 3; ++k) {
+                    m[k * 4] = rows[k].x;
+                    m[k * 4 + 1] = rows[k].y;
+                    m[k * 4 + 2] = rows[k].z;
+                }
+                m[12] = h.at.x;
+                m[13] = h.at.y - .05f;
+                m[14] = h.at.z;
+                m[15] = 1;
+                if (std::all_of(m, m + 16, [](float v) { return std::isfinite(v); }))
+                    place(h.who.handle, m);
+                out.has[i] = true;
+            }
+        }
+        AcquireSRWLockExclusive(&critterLock);
+        critterSeen = out;
+        ReleaseSRWLockExclusive(&critterLock);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ++faulty;
+        heldCritters[0] = heldCritters[1] = {};
+        critterCount = 0;
+        game_fp::note("animals: they could not be held");
     }
 }
 // In the black suit all who are about are on him at once (the player: "if your
@@ -2445,7 +2774,8 @@ bool step(bool inGame) {
         stepTendrils(now);
         stepGuests(e, now);
         stepShooter(now);
-        stepGuns(e.ridden, now);
+        stepGuns(e.ridden, e.form == static_cast<uint32_t>(powers::Form::symbiote), now);
+        stepCritters(now);
         stepAlarm(e, now);
         AcquireSRWLockExclusive(&rideLock);
         rideSeen = e.ridden;
@@ -2699,6 +3029,13 @@ game_allies::GunsSeen game_allies::guns(const GunsWish& wish) {
     gunWish = wish;
     const auto out = gunSeen;
     ReleaseSRWLockExclusive(&gunLock);
+    return out;
+}
+game_allies::CrittersSeen game_allies::hold(const CrittersWish& wish) {
+    AcquireSRWLockExclusive(&critterLock);
+    critterWish = wish;
+    const auto out = critterSeen;
+    ReleaseSRWLockExclusive(&critterLock);
     return out;
 }
 void game_allies::holdShooter(int hand) {

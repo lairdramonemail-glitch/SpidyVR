@@ -659,6 +659,31 @@ void stepOutfit() {
     game_fp::note(line);
 }
 // 1 a weapon came out, 0 he holds none, -1 it failed.
+// A weapon that has been in as many hands as its settings let it (+0x2f0; its
+// count is at +0x80 of the part 6cb8df0) is deleted three seconds after it is
+// dropped (5bb700: 1e48fa0 with 3 s): it was gone before the player had it (his,
+// December 23). As if never used, it lies where it falls, as the game's others do.
+constexpr uintptr_t weaponPartType = 0x6cb8df0, actorAtRva = 0x15a0560;
+Drop originalDrop{};
+bool dropHooked{};
+void freshen(uint64_t helper) {
+    __try {
+        uint16_t tabled{};
+        const auto weapon = reinterpret_cast<uintptr_t (*)(uint64_t)>(base + actorAtRva)(helper + 0x48);
+        if (!weapon)
+            return;
+        std::memcpy(&tabled, reinterpret_cast<const void*>(weapon + 0x88), sizeof(tabled));
+        const auto part = tabled ? reinterpret_cast<Find>(base + findInTableRva)(weapon + 0x80, base + weaponPartType)
+                                 : reinterpret_cast<Find>(base + findInListRva)(weapon + 0x58, base + weaponPartType);
+        if (part)
+            *reinterpret_cast<int32_t*>(part + 0x80) = 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+void __fastcall dropped(uintptr_t helper, const float* velocity, bool notify) {
+    freshen(helper);
+    originalDrop(helper, velocity, notify);
+}
 int dropOf(uint64_t record, const float* velocity) {
     __try {
         const auto helper = componentOf(record, dropHelperType);
@@ -1073,6 +1098,14 @@ void game_extras::install(uintptr_t gameBase) {
     saves = std::all_of(std::begin(saveChecks), std::end(saveChecks), same);
     people = std::all_of(std::begin(peopleChecks), std::end(peopleChecks), same);
     game_allies::install(base);
+    if (weapons && !dropHooked && same({actorAtRva, {0x44, 0x8b, 0x01, 0x41, 0x8b, 0xd0, 0xc1, 0xea, 0x14, 0x81, 0xe2, 0xff, 0x07, 0x00, 0x00, 0x74}})) {
+        const auto at = reinterpret_cast<void*>(base + dropRva);
+        const auto s = MH_Initialize();
+        dropHooked = (s == MH_OK || s == MH_ERROR_ALREADY_INITIALIZED) &&
+                     (originalDrop || MH_CreateHook(at, reinterpret_cast<void*>(dropped), reinterpret_cast<void**>(&originalDrop)) == MH_OK) &&
+                     MH_EnableHook(at) == MH_OK;
+        game_fp::note(dropHooked ? "weapon: the dropped ones stay" : "weapon: the dropped ones go as the game has it");
+    }
     game_time::onUpdate(&onUpdate);
     if (!drawnHooked && same({drawnRva, {0x44, 0x8b, 0x51, 0x10, 0x33, 0xc0, 0x44, 0x8b, 0xca, 0x4c, 0x8b, 0xc1, 0x45, 0x85, 0xd2, 0x7e}})) {
         const auto s = MH_Initialize();
