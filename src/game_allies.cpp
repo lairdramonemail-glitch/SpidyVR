@@ -1,4 +1,5 @@
 // The other two Spider-Men in the game (game_allies.hpp).
+#include "spidy/easy_prompts.hpp"
 #include "spidy/game_extras.hpp"
 #include "spidy/game_allies.hpp"
 #include "spidy/allies.hpp"
@@ -10,6 +11,7 @@
 #include "spidy/native_webs.hpp"
 #include "spidy/venom_webs.hpp"
 #include "spidy/voice_pool.hpp"
+#include <intrin.h>
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -2942,6 +2944,35 @@ bool step(bool inGame) {
         return false;
     }
 }
+// The prompts that pass by themselves (easy_prompts.hpp).
+constexpr Check skipCheck{easy_prompts::skipRva, {0x8b, 0x05, 0xba, 0x15, 0x6e, 0x06, 0xd1, 0xe8, 0x24, 0x01, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc}};
+constexpr Check heldCheck{easy_prompts::heldRva, {0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x49, 0x8b, 0xd8, 0xe8, 0xa2, 0xee, 0xff, 0xff, 0x0f, 0x54}};
+constexpr Check downCheck{easy_prompts::downRva, {0x40, 0x53, 0x48, 0x81, 0xec, 0xb0, 0x00, 0x00, 0x00, 0x48, 0x8b, 0x01, 0x49, 0x8b, 0xd8, 0x41}};
+using Skips = bool(__fastcall*)();
+using Pressed = bool(__fastcall*)(void*, void*, const float*);
+Skips originalSkips{};
+Pressed originalHeld{}, originalDown{};
+bool promptsEasy{};
+bool __fastcall skips() {
+    return easy_prompts::passes(reinterpret_cast<uintptr_t>(_ReturnAddress()) - base) || originalSkips();
+}
+bool __fastcall heldNow(void* input, void* action, const float* least) {
+    return easy_prompts::holds(reinterpret_cast<uintptr_t>(_ReturnAddress()) - base) || originalHeld(input, action, least);
+}
+bool __fastcall downNow(void* input, void* action, const float* least) {
+    return easy_prompts::holds(reinterpret_cast<uintptr_t>(_ReturnAddress()) - base) || originalDown(input, action, least);
+}
+void stepPrompts() {
+    if (!promptsEasy)
+        return;
+    __try {
+        auto* options = reinterpret_cast<uint32_t*>(base + easy_prompts::optionsRva);
+        if (!(*options & easy_prompts::mashByHold))
+            *options |= easy_prompts::mashByHold;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        promptsEasy = false;
+    }
+}
 template <class F> bool hook(uintptr_t rva, void* detour, F& original) {
     const auto s = MH_Initialize();
     if (s != MH_OK && s != MH_ERROR_ALREADY_INITIALIZED)
@@ -2977,6 +3008,12 @@ void game_allies::install(uintptr_t gameBase) {
                            : std::all_of(std::begin(checks), std::end(checks), same);
     if (ready && !gadgetHooked)
         gadgetHooked = hook(gadgetRva, reinterpret_cast<void*>(gadget), originalGadget);
+    if (!promptsEasy && same(skipCheck) && same(heldCheck) && same(downCheck)) {
+        promptsEasy = hook(easy_prompts::skipRva, reinterpret_cast<void*>(skips), originalSkips) &&
+                      hook(easy_prompts::heldRva, reinterpret_cast<void*>(heldNow), originalHeld) &&
+                      hook(easy_prompts::downRva, reinterpret_cast<void*>(downNow), originalDown);
+        game_fp::note(promptsEasy ? "prompts: the mashed ones and the stick's pass by themselves" : "prompts: as the game has them");
+    }
     if (!movieHooked && (originalMovie || same(movieCheck)))
         movieHooked = hook(movieRva, reinterpret_cast<void*>(movie), originalMovie);
     if (!archiveHooked && (originalArchive || same(archiveCheck)))
@@ -3165,6 +3202,7 @@ void game_allies::update(uint64_t heroRecord, bool) {
     if (!ready)
         return;
     heroNow = heroRecord;
+    stepPrompts();
     if (!step(heroRecord != 0) && ++faults >= 3) {
         ready = false; // not again this session
         AcquireSRWLockExclusive(&webLock);

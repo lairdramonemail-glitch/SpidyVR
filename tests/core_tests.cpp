@@ -19,6 +19,7 @@
 #include "spidy/allies.hpp"
 #include "spidy/torn_suit.hpp"
 #include "spidy/guns.hpp"
+#include "spidy/easy_prompts.hpp"
 #include "spidy/web_shooters.hpp"
 #include "spidy/rival.hpp"
 #include "spidy/powers.hpp"
@@ -15469,6 +15470,10 @@ int main() {
         check(atWaist({0,1.7f,0},{.25f,.95f,-.1f},1.7f)&&!atWaist({0,1.7f,0},{.25f,1.35f,-.3f},1.7f)&&!atWaist({0,1.7f,0},{.2f,.9f,-.8f},1.7f),"where the waist is");
         const Vec3 from{0,1.4f,0},ahead{0,0,-1};check(std::abs(meets(from,ahead,{0,0,-10},1.8f)-9.85f)<.2f,"straight at him");check(meets(from,ahead,{.6f,0,-10},1.8f)<0&&meets(from,ahead,{0,0,10},1.8f)<0&&meets({0,2.6f,0},ahead,{0,0,-10},1.8f)<0,"past him");
         check(meets({0,8,0},normalized(Vec3{0,-6.8f,-6}),{0,0,-6},1.8f)>0,"from above");check(comesBack(.3f,.62f)>.31f&&comesBack(2,.62f)==0&&comesBack(-1,.62f)==0,"how far back");
+    });
+    test("the mashed prompts and the stick's pass by themselves, and one for a press does not", [] {
+        using namespace easy_prompts;for(const auto at:{0x62de15,0x62e17f,0x633434,0x633708})check(passes(at),"a mash or a stick in a scene");for(const auto at:{0x62f335,0x62fc59,0x631a54,0x631f2f,0x7f015b,0x62c8d4,0x62cb3a})check(!passes(at),"a press, an aim or the menu passes too");
+        for(const auto at:{0xa605fa,0xa794bb,0x9f9199,0xad7cf0,0xad80ab})check(holds(at),"a struggle's button is not held");for(const auto at:{0x9f9044,0x62e17f,0x1000})check(!holds(at),"held elsewhere");
     });
     test("a thing is pulled to the hand: whom a hand points at, and when it comes; the way a gun's barrel goes", [] {
         using namespace guns;const Vec3 way{0,0,-1};const float dt=1.f/90;
