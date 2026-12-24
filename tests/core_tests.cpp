@@ -107,6 +107,7 @@
 #include "spidy/hang.hpp"
 #include "spidy/limbs.hpp"
 #include "spidy/unmask.hpp"
+#include "spidy/black_cat.hpp"
 #include "spidy/ground_state.hpp"
 // Stand-ins for the game's classes, by the names the target scan's rules look
 // for: MSVC lays out their type information as it did the game's.
@@ -15650,7 +15651,7 @@ Defence d;bool fights=false;for(int i=0;i<900;++i)fights|=d.update(dt,true,100,t
             p.reply(r,n);};
         std::set<unsigned> counts;std::set<int> acts,pairs;unsigned bouts=0,greets=0,talks=0;
         for(std::uint32_t seed=1;seed<=40;++seed){
-            Party p;p.begin(seed*7919u,0);check(p.on(),"nobody home");unsigned n=0;for(const auto& g:p.guest)n+=g.here;counts.insert(n);check(n>=1&&n<=5,"too many or none");
+            Party p;p.begin(seed*7919u,0);check(p.on(),"nobody home");unsigned n=0;for(unsigned i=0;i<static_cast<unsigned>(Who::peter);++i)n+=p.guest[i].here;counts.insert(n);check(n>=1&&n<=5,"too many or none");check(p.guest[static_cast<unsigned>(Who::peter)].here,"Peter is not home");
             Vec3 was[most];std::uint32_t whowas=0;bool fought=false;
             for(int f=0;f<60*240;++f){
                 answer(p,false);
@@ -15684,6 +15685,25 @@ Defence d;bool fights=false;for(int i=0;i<900;++i)fights|=d.update(dt,true,100,t
             for(unsigned i=0;i<most;++i)check(!p.guest[i].here||length(p.guest[i].at-at[i])<1.2f,"he moved");}
         // And at each spot there is a way to look.
         for(const auto& s:spots){check(std::abs(length(s.look)-1)<.02f,"a look of no length");if(s.with>=0)check(spots[s.with].with==static_cast<int>(&s-spots),"beside it, but not back");}
+    });
+    test("Black Cat: the grenade stays in the hand till squeezed again, and its second starts where it lands", [] {
+        using namespace black_cat;
+        Pose head{{0,1.7f,0},{}},grips[2]{{{-.3f,1.f,0},{}},{{.3f,1.f,0},{}}};const bool tracked[2]{true,true};float squeeze[2]{};
+        const float dt=1/90.f;Hand h;Hand::Event e{};
+        const auto step=[&]{e=h.update(dt,true,head,grips,tracked,squeeze,false);};
+        for(int i=0;i<90;++i)step();
+        grips[1].position={0,1.42f,-.2f};step();squeeze[1]=1;step();check(e==Hand::Event::grabbed&&h.item()==Item::smoke,"the chest has no smoke");
+        squeeze[1]=0;step();check(e==Hand::Event::none&&h.item()==Item::smoke,"it left the hand as it opened");
+        squeeze[1]=1;step();check(e==Hand::Event::readied&&h.held(),"the second squeeze is not a hold");
+        squeeze[1]=0;step();check(e==Hand::Event::thrown&&h.threw()==Item::smoke&&h.hand()<0,"not thrown");
+        struct Floor:WorldQueries{std::optional<RayHit> raycast(Vec3 o,Vec3 d,float most)const override{if(d.y>=0)return std::nullopt;const float t=o.y/-d.y;if(t<0||t>most)return std::nullopt;RayHit r;r.point=o+d*t;r.normal={0,1,0};return r;}bool exists(std::uint64_t)const override{return true;}} world;
+        const std::vector<Foe> none;Thrown f;f.begin(Item::flash,{0,3,0},{0,0,0});float t=0,landed=-1;bool off=false;
+        for(int i=0;i<900&&!off;++i){off=f.update(dt,world,none);t+=dt;if(landed<0&&f.ticks())landed=t;}
+        check(off&&landed>.5f&&std::abs(t-landed-1)<.05f,"it does not go off a second after it lands");
+        Thrown at;at.begin(Item::flash,{0,1.2f,0},{8,0,0});const std::vector<Foe> one{{{2,0,0},1.8f,.35f}};for(int i=0;i<30&&!at.ticks();++i)at.update(dt,world,one);
+        check(at.ticks()&&at.at().x<2,"it flew through him");
+        AutoLock lock;int locks=0;for(int i=0;i<90;++i)locks+=lock.update(dt,true,true,4,false,false);check(locks==1||locks==2,"no lock on one close by");
+        lock.update(dt,true,true,4,true,true);locks=0;for(int i=0;i<200;++i)locks+=lock.update(dt,true,true,4,false,false);check(!locks,"locked again after the player let go");
     });
     test("the penthouse's places: one at a time, each within reach, and a Y at one is only that place's", [] {
         using namespace home_spots;

@@ -256,6 +256,7 @@ class Party {
             return said;
         dt = std::min(dt, .1f);
         busy_ = busy;
+        training_ = training;
         for (unsigned i = 0; i < most; ++i) {
             auto& g = guest[i];
             if ((busy >> i) & 1u) {
@@ -494,7 +495,7 @@ class Party {
         if (g.with >= 0) {
             auto& o = guest[g.with];
             if (o.here && o.with == static_cast<int>(i)) {
-                if (fights_[i] && fights_[g.with]) {
+                if (fights_[i] && fights_[g.with] && !training_) {
                     turn_[i] = o.at - g.at;
                     begin(i, Act::guard, 60);
                     return;
@@ -626,6 +627,14 @@ class Party {
         auto& o = guest[k];
         turn_[i] = o.at - g.at;
         face(g, turn_[i], dt);
+        // The player's training here ends theirs, the one still coming too.
+        if (training) {
+            fights_[i] = fights_[k] = false;
+            g.with = o.with = -1;
+            alone(i);
+            g.left = 2;
+            return;
+        }
         if (!sparring(o.act))
             return; // on his way still
         if (i != std::min(i, k))
@@ -681,5 +690,6 @@ class Party {
     float rest_{}, bout_{};
     bool slips_{};
     std::array<bool, most> fights_{};
+    bool training_{};
 };
 } // namespace spidy::guests

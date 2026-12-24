@@ -7092,11 +7092,36 @@ DWORD WINAPI run(void*) {
                             native_body::showHero();
                         }
                         native_body::submit(pose);
-                        // No tendrils (the player, December 24: "let's get rid of the
-                        // tendrils it's too janky"): the black suit's webs are the
-                        // game's own, as anybody's.
-                        game_allies::tendrils(0);
-                        native_body::tendrilsShown(false);
+                        // Tendrils only as the suit comes and goes (the player, December
+                        // 24: none for webs, "I want the animation when I transform").
+                        const auto& coming = suitTakeover.view();
+                        const bool show = !flatScreen && validTrackedPose(motion.headPose);
+                        game_allies::tendrils(show && coming.on ? tendril_rig::most : 0);
+                        native_body::tendrilsShown(show && coming.on);
+                        if (show && coming.on) {
+                            const Vec3 look = motion.headPose.orientation.rotate({0, 0, -1});
+                            const Vec3 level = length(Vec3{look.x, 0, look.z}) > .2f ? normalized(Vec3{look.x, 0, look.z})
+                                                                                     : Vec3{0, 0, -1};
+                            const Vec3 right = cross(level, {0, 1, 0});
+                            tendril_rig::Sets sets;
+                            // Those not in use wait in his back, of no size.
+                            for (auto& set : sets)
+                                for (auto& line : set) {
+                                    line.thick = .001f;
+                                    for (unsigned k = 0; k < tendril_rig::points; ++k)
+                                        line.at[k] = motion.headPose.position + Vec3{0, -.45f - .002f * k, 0} - level * .15f - motion.anchor;
+                                }
+                            takeover::Body his;
+                            his.head = motion.headPose;
+                            his.forward = level;
+                            his.right = right;
+                            for (unsigned hand = 0; hand < 2; ++hand) {
+                                his.tracked[hand] = motion.swing.hands[hand].tracked;
+                                his.grip[hand] = motion.grips[hand];
+                            }
+                            takeover::lay(sets, coming, his, motion.anchor);
+                            native_body::tendrilLines(sets);
+                        }
                     }
                     // Keep publishing tracking while the engine renders earlier
                     // commands. The presentation loop no longer waits for this pose.
@@ -7884,6 +7909,23 @@ DWORD WINAPI run(void*) {
                         }
                         // The pad layer's sign over the back of the right wrist while
                         // it is on: until October 25 only a buzz said so.
+                        // The suit coming over him, or going, until its tendrils are
+                        // there to be seen themselves.
+                        if (saved->takeover.on && !native_body::tendrilsSeen() && validTrackedPose(rendered.headPose)) {
+                            takeover::Body his;
+                            his.head = rendered.headPose;
+                            his.head.position = viewer;
+                            const Vec3 ahead = rendered.headPose.orientation.rotate({0, 0, -1});
+                            his.forward = length(Vec3{ahead.x, 0, ahead.z}) > .2f ? normalized(Vec3{ahead.x, 0, ahead.z})
+                                                                                   : Vec3{0, 0, -1};
+                            his.right = cross(his.forward, {0, 1, 0});
+                            for (unsigned hand = 0; hand < 2; ++hand) {
+                                his.tracked[hand] = rendered.swing.hands[hand].tracked;
+                                his.grip[hand] = rendered.grips[hand];
+                                his.grip[hand].position += travel;
+                            }
+                            takeover::append(vertices, saved->takeover, his, viewer);
+                        }
                         if (!bare && saved->padLayer && rendered.swing.hands[1].tracked) {
                             auto wrist = rendered.hands[1];
                             wrist.position += travel;
