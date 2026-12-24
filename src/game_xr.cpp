@@ -2824,7 +2824,8 @@ DWORD WINAPI run(void*) {
                                            !(namedPress.claimed() & game_pad::NamedPress::rightClick);
                     const auto clicked = rightTap.update(frame.seconds, frame.hands[1].stickClick, clickFree);
                     const bool crouchClick = clicked.hold;
-                    if (clicked.tap && !flatScreen && !peter && !rider.in()) {
+                    // Peter's too: a punch then takes him there on his feet's leap alone.
+                    if (clicked.tap && !flatScreen && !rider.in()) {
                         pinAsk = .07f;
                         runtime.haptic(1, .25f, .03f);
                     }
@@ -2913,7 +2914,7 @@ DWORD WINAPI run(void*) {
                             game_shooter::GadgetCommand webShots;
                             wheelShooter(&webShots);
                         }
-                        message(3, 0, peter ? "Peter: right stick up leaps to a perch"
+                        message(3, 0, peter ? "Peter: right stick up leaps, click it to lock on"
                                             : "Spider-Man again: webs and gadgets");
                     }
                     // His web shooters: chosen from the suits he has none on, and
@@ -5755,7 +5756,7 @@ DWORD WINAPI run(void*) {
                             game_fp::note("peter: leaps to the point");
                         peterLeap = peter && (walk.zip || walk.aim) ? 2.5f
                                                                      : std::max(0.f, peterLeap - std::clamp(frame.seconds, 0.f, .1f));
-                        if (peterLeap > 0) {
+                        if (peterLeap > 0 || (peter && fightLately)) {
                             native_webs::hideHands();
                             game_extras::leaping();
                         }
