@@ -1658,6 +1658,7 @@ DWORD WINAPI run(void*) {
         home_spots::Leap homeLeap;
         int placeWanted{}; // of home_spots::venues; the penthouse for the tab's row
         bool peter{}; // he is out of the suit, in the shirt
+        float peterLeap{}; // his leap to a point: the zip's webs are hidden for so long
         // And the moments it slows by itself (a finisher, a called blow, a
         // thug pulled in the air, a perfect dodge).
         SlowMoments moments;
@@ -2912,7 +2913,7 @@ DWORD WINAPI run(void*) {
                             game_shooter::GadgetCommand webShots;
                             wheelShooter(&webShots);
                         }
-                        message(3, 0, peter ? "Peter: web shots only, no swinging"
+                        message(3, 0, peter ? "Peter: right stick up leaps to a perch"
                                             : "Spider-Man again: webs and gadgets");
                     }
                     // His web shooters: chosen from the suits he has none on, and
@@ -5734,7 +5735,7 @@ DWORD WINAPI run(void*) {
                         // With EYE AIM's zips, not before the game's camera is on the
                         // eyes' point (EyeZip; a moment at most).
                         const bool zipUp = eyeZip.update(
-                            frame.seconds, !peter && (reaching || inFlight) && push == game_pad::StickPush::Way::up,
+                            frame.seconds, (reaching || inFlight) && push == game_pad::StickPush::Way::up,
                             eyesZip && cameraSteered, cameraLook.error(), cameraPitch.error());
                         const auto gameTime = game_time::telemetry();
                         const bool slow = gameTime.installed && gameTime.own < game_pad::ZipPress::slowBelow;
@@ -5746,7 +5747,16 @@ DWORD WINAPI run(void*) {
                         if (walk.heal && !healing)
                             feel(body_haptics::Kind::heal);
                         if (walk.zip && !zipping)
-                            feel(body_haptics::Kind::zip);
+                            feel(peter ? body_haptics::Kind::leap : body_haptics::Kind::zip);
+                        // Peter leaps there: the game's own zip onto a perch, and none of
+                        // its webs seen (the player, December 24: "a parkour leap lunging
+                        // to that point ending with a perch").
+                        if (peter && walk.zip && !zipping)
+                            game_fp::note("peter: leaps to the point");
+                        peterLeap = peter && (walk.zip || walk.aim) ? 2.5f
+                                                                     : std::max(0.f, peterLeap - std::clamp(frame.seconds, 0.f, .1f));
+                        if (peterLeap > 0)
+                            native_webs::hideHands();
                         // The swing hears of it with the next command: the zip from its own wall
                         // too, where Y is the wall's interactions' (offerUse).
                         // And of any button the game names, pressed in flight: the
