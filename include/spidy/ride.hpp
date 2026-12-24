@@ -20,6 +20,12 @@ struct Wish {
     Vec3 go{}, facing{0, 0, -1};    // how fast he walks, and the way he looks
     Vec3 hand[2]{};                 // the left, the right, where the hands are
     std::uint32_t tracked[2]{};
+    // What his hands hold: the way each points, and how far a gun reaches ahead
+    // of it (guns.hpp); shots fired so far, and the latest; taps of X to lock.
+    Vec3 points[2]{};
+    float longs[2]{};
+    std::uint32_t shots{}, shotKind{}, locks{};
+    Vec3 shotFrom{}, shotWay{};
 };
 // What the game's side knows.
 struct Seen {
@@ -31,6 +37,13 @@ struct Seen {
     std::uint64_t flees{};          // left alive, he runs for it
     std::uint32_t hostile{};        // he struck one of the others: they are on him now
     std::uint32_t struck{};         // his fists' blows that landed
+    Vec3 push[2]{};                 // how far each hand has to come back out of what is solid
+    std::uint32_t shots{};          // the latest one that was seen to, and where it went
+    Vec3 shotTo{};
+    std::uint32_t shotHit{};
+    Vec3 markAt{};                  // the one he would lunge at; marked 1, locked 2
+    std::uint32_t marked{}, lunges{}, landed{};
+    std::uint64_t around[12]{};     // the others there, for the guns they have or dropped
     std::uint32_t defends{};        // Spider-Man, left alone, was attacked: the symbiote fights (1)
 };
 constexpr float reach = 30, cone = .955f, armOut = .42f;

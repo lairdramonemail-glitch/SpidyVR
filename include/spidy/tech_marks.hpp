@@ -36,6 +36,16 @@ void appendSlowMotionMeter(std::vector<Vertex>& out, const SlowMotionView& view,
 // over: for one who hangs head down; warns: in red.
 void appendPlaceSign(std::vector<Vertex>& out, Vec3 point, std::string_view name, std::string_view does, bool here,
                      Vec3 viewer, float pixelAngle, bool over = false, bool warns = false);
+// A gun's rounds, beside it (guns.hpp): how many of how many, a bar of them,
+// red when they are low; RELOAD and an arrow down to the waist when it is
+// empty, and how far the reload is.
+struct GunView {
+    std::string_view name;
+    int rounds{}, full{};
+    float loading{}; // 0..1; 0: none under way
+    bool low{};
+};
+void appendGun(std::vector<Vertex>& out, Vec3 point, const GunView& gun, Vec3 viewer, float pixelAngle);
 // The pad layer's sign: a tag as the knockout's over the right wrist.
 void appendPadLayerSign(std::vector<Vertex>& out, Pose hand, Vec3 viewer, float pixelAngle);
 // A landed blow: a hit marker's four strokes springing out and a ring going

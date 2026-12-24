@@ -17,3 +17,12 @@ Notes
 - Guns are actors of the game's own (actors/wpn_gun_pistol_master, actors/wpn_gun_assault_rifle ...). The trigger fires it as the enemies already do (the player: "enemies can already shoot, so give me that option"): the body's own weapon (BotWeaponManager, BotStateFireWeapon), for its sound, flash and bullet, pointed where the hand points. Only if that cannot be aimed by hand: a ray and native_bodies::damage.
 - Solid: solid_hand.hpp, with the gun's length.
 - Open: his body's facing; every path by which the hands drive Spider-Man has to be shut meanwhile; firing the bot's weapon on demand, along the hand.
+
+## Built on December 23 (steps 2 and 3)
+- The one before him (5 m, a direct look at him) is marked; X by itself locks on and off. A fast punch out of reach
+  takes the body to him (`guns::Lunge`), one in three ends as a kick; each makes him hostile.
+- Guns (`guns.hpp`): the body's own in the right hand, or one that lies about, taken with a grip and let go with it. The
+  trigger fires, the waist reloads. The game's own WeaponFiredEvent goes to the gun for its bang and flash; the bullet is
+  a ray here and `native_bodies::damage`. Hands and guns are held out of walls and people (`Seen::push`).
+- His feet step (`guns::Gait`) through the limbs' `feet`.
+- The black suit's alarm: the first enemies on him turn every fight about on him, and three more come (`stepAlarm`).

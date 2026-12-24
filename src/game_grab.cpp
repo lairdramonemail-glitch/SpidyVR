@@ -8,6 +8,7 @@
 #include "spidy/balance.hpp"
 #include "spidy/jolt.hpp"
 #include "spidy/ledge_care.hpp"
+#include "spidy/guns.hpp"
 #include "spidy/game_perch.hpp"
 #include "spidy/game_grab.hpp"
 #include "spidy/allies.hpp"
@@ -2809,6 +2810,14 @@ bool beside{}; // somebody is at him, a moment already
 ride::Fist riddenFists[2];
 bool riddenHostile{};
 uint32_t riddenStruck{};
+guns::Lunge riddenLunge;
+guns::Gait riddenGait;
+uint64_t riddenLock{};
+uint32_t locksSeen{}, shotsSeen{}, riddenLunges{}, riddenLanded{}, shotHit{};
+Vec3 shotTo{};
+float kickFor{};
+uint64_t riddenAim{};
+Vec3 kickAt{};
 // Spider-Man left alone: the same mind as the other two, in his own body, and
 // only once he is attacked (the player, December 23: "Same combat for Spidey like
 // Tobey and Andrew same finisher button", "This is only when attacked").
@@ -3025,6 +3034,12 @@ void stepRide(float dt, const WorldQueries& world) {
             riddenHurt = 0;
             riddenHostile = false;
             riddenStruck = 0;
+            riddenLunge.stop();
+            riddenGait.reset();
+            riddenLock = 0;
+            locksSeen = wish.locks;
+            shotsSeen = wish.shots;
+            kickFor = 0;
             ridden.velocity = {};
             note("takeover: the player is in him");
         }
@@ -3043,14 +3058,86 @@ void stepRide(float dt, const WorldQueries& world) {
                 ridden.handStill = 0;
                 stagger(ridden);
             }
+            // The one before him he would lunge at, or the one he locked on.
+            {
+                const Candidate* at_{};
+                float best = 0;
+                Vec3 there{};
+                for (const auto& c : candidates) {
+                    Vec3 at{};
+                    if (c.record == wish.who || !game_targets::enemy(c) || !game_targets::live(base, c) || !game_targets::up(base, c) ||
+                        !game_targets::position(c, at) || length(at - feet) > guns::Lunge::reach + (c.record == riddenLock ? 3.f : 0.f))
+                        continue;
+                    const Vec3 chest = at + Vec3{0, c.size.height(1.2f), 0}, to = chest - wish.eyes;
+                    const float far_ = length(to);
+                    const float in = c.record == riddenLock ? 2.f : far_ > .1f ? dot(to / far_, wish.look) - .82f : 0.f;
+                    if (in > best && !world.cityRaycast(wish.eyes, to / far_, std::max(.1f, far_ - .5f))) {
+                        best = in;
+                        at_ = &c;
+                        there = chest;
+                    }
+                }
+                if (wish.locks != locksSeen) {
+                    locksSeen = wish.locks;
+                    riddenLock = !riddenLock && at_ ? at_->record : 0;
+                }
+                if (riddenLock && (!at_ || at_->record != riddenLock))
+                    riddenLock = 0;
+                riddenAim = at_ ? at_->record : 0;
+                seen.markAt = there;
+                seen.marked = !at_ ? 0u : riddenLock ? 2u : 1u;
+            }
             const Vec3 want = finite(wish.go) ? limited(Vec3{wish.go.x, 0, wish.go.z}, ride::run) : Vec3{};
             ridden.velocity += (want - ridden.velocity) * (1 - std::exp(-12 * dt));
+            // His lunge: at the one marked, and the blow as he is there.
+            kickFor = std::max(0.f, kickFor - dt);
+            if (riddenLunge.at()) {
+                Vec3 him{};
+                const Candidate* c_{};
+                for (const auto& c : candidates)
+                    if (c.record == riddenLunge.at() && game_targets::live(base, c) && game_targets::position(c, him))
+                        c_ = &c;
+                bool lands{};
+                const uint64_t whom = riddenLunge.at();
+                const Vec3 goes = riddenLunge.update(dt, him - feet, c_ != nullptr, lands);
+                if (riddenLunge.at())
+                    ridden.velocity = goes;
+                if (riddenLunge.kicks() && (riddenLunge.at() || lands) && c_ && length(him - feet) < 2.2f) {
+                    kickFor = .28f;
+                    kickAt = him + Vec3{0, c_->size.height(1.f), 0};
+                }
+                if (lands && hero && c_) {
+                    const bool kick = riddenLunge.kicks();
+                    native_bodies::Damage d;
+                    d.victim = whom;
+                    d.damager = hero;
+                    d.point = him + Vec3{0, c_->size.height(kick ? 1.f : 1.3f), 0};
+                    const Vec3 way{him.x - feet.x, 0, him.z - feet.z};
+                    d.direction = length(way) > .1f ? normalized(way + Vec3{0, .15f, 0}) : Vec3{0, 0, 1};
+                    d.normal = d.direction * -1.f;
+                    d.amount = (kick ? 24.f : 14.f) + 12 * riddenLunge.hard();
+                    d.type = kick ? 7 : 1;
+                    d.knockback = kick ? 5 : 4;
+                    d.knockbackAmount = kick ? knockAmount * .7f : 3.f;
+                    if (kick)
+                        d.impulse = knockImpulse * .7f;
+                    if (native_bodies::damage(d)) {
+                        ++riddenLanded;
+                        ++riddenStruck;
+                        riddenHostile = true;
+                    }
+                    ridden.velocity = {};
+                    for (auto& f : riddenFists)
+                        f.landed();
+                }
+            }
             Vec3 v = ridden.velocity;
             v.y = 0;
             ridden.grounded = guard(ridden, v, dt, world);
             steer(ridden, true, v);
             ridden.steering = true;
             seen.velocity = v;
+            riddenGait.update(dt, feet, wish.facing, v);
         } else if (ridden.steering) {
             steer(ridden, false, {});
             ridden.steering = false;
@@ -3064,14 +3151,16 @@ void stepRide(float dt, const WorldQueries& world) {
         // from the first of them the others know him for no friend.
         for (unsigned i = 0; i < 2; ++i) {
             const float hard = riddenFists[i].update(dt, wish.hand[i], up && wish.tracked[i], feet);
-            if (!(hard > 0) || !hero)
+            if (!(hard > 0) || !hero || riddenLunge.at())
                 continue;
+            bool met{};
             for (const auto& c : candidates) {
                 Vec3 at{};
                 if (c.record == wish.who || !game_targets::enemy(c) || !game_targets::live(base, c) || !game_targets::position(c, at) ||
                     length(at - feet) > 3 || !touchesBot(wish.hand[i], .16f, c, at, {}))
                     continue;
                 riddenFists[i].landed();
+                met = true;
                 native_bodies::Damage d;
                 d.victim = c.record;
                 d.damager = hero;
@@ -3091,6 +3180,113 @@ void stepRide(float dt, const WorldQueries& world) {
                     riddenHostile = true;
                 }
                 break;
+            }
+            // Out of reach, but one is marked: he goes for him.
+            if (!met && riddenAim && !(wish.longs[i] > 0))
+                for (const auto& c : candidates) {
+                    Vec3 at{};
+                    if (c.record != riddenAim || !game_targets::position(c, at))
+                        continue;
+                    const float far_ = std::hypot(at.x - feet.x, at.z - feet.z);
+                    const Vec3 out = wish.hand[i] - (feet + Vec3{0, 1.2f, 0}), to = at - feet;
+                    if (far_ > guns::Lunge::from && far_ <= guns::Lunge::reach + .3f &&
+                        out.x * to.x + out.z * to.z > 0) {
+                        riddenLunge.go(riddenAim, hard);
+                        riddenFists[i].landed();
+                        ++riddenLunges;
+                    }
+                }
+        }
+        // His gun's shots: the first the line meets, and for a rocket all round it.
+        if (wish.shots != shotsSeen) {
+            shotsSeen = wish.shots;
+            const auto& gun = guns::of(static_cast<guns::Kind>(wish.shotKind));
+            const Vec3 way = length(wish.shotWay) > .5f ? normalized(wish.shotWay) : Vec3{0, 0, 1};
+            float far_ = gun.reach;
+            const auto wall = world.cityRaycast(wish.shotFrom, way, gun.reach);
+            if (wall && finite(wall->point))
+                far_ = length(wall->point - wish.shotFrom);
+            const Candidate* him{};
+            for (const auto& c : candidates) {
+                Vec3 at{};
+                if (c.record == wish.who || !(game_targets::enemy(c)) || !game_targets::live(base, c) || !game_targets::position(c, at))
+                    continue;
+                if (const float m = guns::meets(wish.shotFrom, way, at, c.size.height(1.8f)); m >= 0 && m < far_) {
+                    far_ = m;
+                    him = &c;
+                }
+            }
+            shotTo = wish.shotFrom + way * far_;
+            shotHit = him != nullptr;
+            unsigned out{};
+            for (const auto& c : candidates) {
+                Vec3 at{};
+                if (!hero || c.record == wish.who || !game_targets::enemy(c) || !game_targets::live(base, c) || !game_targets::position(c, at))
+                    continue;
+                const Vec3 chest = at + Vec3{0, c.size.height(1.1f), 0}, off = chest - shotTo;
+                const float by = length(off);
+                const bool blast = gun.blast > 0 && by < gun.blast;
+                if (&c != him && !blast)
+                    continue;
+                native_bodies::Damage d;
+                d.victim = c.record;
+                d.damager = hero;
+                d.point = blast ? chest : shotTo;
+                d.direction = blast && by > .2f ? normalized(off + Vec3{0, .6f, 0}) : way;
+                d.normal = d.direction * -1.f;
+                d.amount = gun.damage * (blast ? 1 - .6f * by / gun.blast : 1.f);
+                d.type = blast ? 7 : 1;
+                d.knockback = blast ? 5 : gun.damage > 40 ? 4 : 1;
+                d.knockbackAmount = blast ? knockAmount : 1.5f;
+                if (blast)
+                    d.impulse = knockImpulse;
+                out += native_bodies::damage(d) != 0;
+            }
+            if (out && !riddenHostile)
+                note("takeover: he shot one of them, they are on him now");
+            riddenHostile = riddenHostile || out;
+        }
+        seen.shots = shotsSeen;
+        seen.shotTo = shotTo;
+        seen.shotHit = shotHit;
+        seen.lunges = riddenLunges;
+        seen.landed = riddenLanded;
+        // His hands, and what they hold, go into nothing solid: walls, things and people.
+        for (unsigned i = 0; i < 2; ++i) {
+            if (!wish.tracked[i] || !finite(wish.hand[i]))
+                continue;
+            const Vec3 shoulder = feet + Vec3{0, his->size.height(1.35f), 0}, out = wish.hand[i] - shoulder;
+            Vec3 back{};
+            if (const float reach = length(out); reach > .1f && reach < 2) {
+                const Vec3 way = out / reach;
+                const auto hit = world.handRaycast(shoulder, way, reach + .05f);
+                back = way * -guns::comesBack(hit ? length(hit->point - shoulder) - .05f : -1.f, reach);
+            }
+            const Vec3 hand = wish.hand[i] + back;
+            const float tip = wish.longs[i];
+            if (const Vec3 way = wish.points[i]; tip > 0 && length(way) > .5f) {
+                const auto hit = world.handRaycast(hand, way, tip);
+                float clear = hit ? length(hit->point - hand) : -1.f;
+                for (float at = .1f; at <= tip && clear < 0; at += .1f)
+                    for (const auto& c : candidates) {
+                        Vec3 where{};
+                        if (c.record != wish.who && c.kind == Kind::bot && game_targets::position(c, where) && length(where - feet) < 3 &&
+                            touchesBot(hand + way * at, .04f, c, where, {})) {
+                            clear = std::max(0.f, at - .1f);
+                            break;
+                        }
+                    }
+                back = back + way * -guns::comesBack(clear, tip);
+            }
+            seen.push[i] = limited(back, 1.f);
+        }
+        {
+            unsigned n{};
+            for (const auto& c : candidates) {
+                Vec3 at{};
+                if (n < std::size(seen.around) && c.record != wish.who && c.kind == Kind::bot && game_targets::enemy(c) &&
+                    game_targets::position(c, at) && length(at - feet) < 25)
+                    seen.around[n++] = c.record;
             }
         }
         seen.hostile = riddenHostile;
@@ -3133,6 +3329,16 @@ void stepRide(float dt, const WorldQueries& world) {
                 riddenHold.limb[i] = i ? limbs::rightArm : limbs::leftArm;
                 riddenHold.at[i] = wish.hand[i];
             }
+        if (up) {
+            // His feet step; and a kick is his right leg's, out at the one he is at.
+            riddenHold.feet = 1;
+            for (int i = 0; i < 2; ++i)
+                riddenHold.foot[i] = riddenGait.foot(i) + Vec3{0, .09f, 0};
+            if (kickFor > 0) {
+                riddenHold.limb[1] = limbs::rightLeg;
+                riddenHold.at[1] = kickAt;
+            }
+        }
         seen.who = wish.who;
         seen.feet = feet;
         seen.health = riddenMost > 0 && known ? std::clamp(left / riddenMost, 0.f, 1.f) : 1.f;

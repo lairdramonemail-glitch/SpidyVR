@@ -1292,6 +1292,15 @@ DWORD WINAPI run(void*) {
         bool rideCallKey{}, rideGripSeen[2]{};
         Vec3 rideGrip[2]{};
         bool rideHostile{};
+        // The guns in his hands (guns.hpp).
+        guns::Gun rideGun[2];
+        game_allies::GunsWish rideGuns;
+        game_allies::GunsSeen rideArms;
+        Vec3 ridePush[2]{}, rideBarrel[2]{}, shotFrom{}, shotWay{};
+        bool rideOwn{}, rideSqueezed[2]{}, rideLockKey{};
+        float rideLockFor{}, rideSpark{};
+        uint32_t rideShots{}, rideShotKind{}, rideLocks{}, rideShotSeen{};
+        int rideOwnRounds = -1;
         float rideCue{};
         bool chargedWas[2]{};
         bool knockKey{}, knockAsk{}, preyBefore{};
@@ -2104,8 +2113,11 @@ DWORD WINAPI run(void*) {
                         const bool black = game_extras::form() == powers::Form::symbiote && !suitTakeover.view().on;
                         const bool pressed = rideKeys.update(frame.seconds, can && (frame.buttons & buttonX), can && (frame.buttons & buttonY),
                                                              frame.jump || (frame.buttons & (buttonA | buttonB)));
+                        const auto rideButtons = frame.buttons;
                         ride::Wish wish;
                         wish.who = rider.who();
+                        wish.locks = rideLocks;
+                        wish.shots = rideShots;
                         if (rider.in()) {
                             wish.go = rideWalk;
                             wish.facing = rideLook;
@@ -2113,7 +2125,22 @@ DWORD WINAPI run(void*) {
                                 wish.tracked[i] = rider.ready() && hisMotion.active && rideFrame.hands[i].valid &&
                                                   validTrackedPose(hisMotion.grips[i]);
                                 wish.hand[i] = hisMotion.grips[i].position;
+                                wish.points[i] = rideBarrel[i];
+                                wish.longs[i] = guns::of(rideGun[i].kind()).length;
                             }
+                            // X by itself: locks on the one before him, or lets him go.
+                            const bool x = can && (rideButtons & buttonX), others = frame.jump || (rideButtons & (buttonA | buttonB | buttonY));
+                            if (x && !rideLockKey)
+                                rideLockFor = 0;
+                            rideLockFor += others ? 9.f : frame.seconds;
+                            if (!x && rideLockKey && rideLockFor < .35f)
+                                ++rideLocks;
+                            rideLockKey = x;
+                            wish.locks = rideLocks;
+                            wish.shots = rideShots;
+                            wish.shotKind = rideShotKind;
+                            wish.shotFrom = shotFrom;
+                            wish.shotWay = shotWay;
                         } else if (black && plays && !grabPhases[0] && !grabPhases[1] && !swingState.webs[0].attached &&
                                    !swingState.webs[1].attached) {
                             // The arm that is out the furthest.
@@ -2175,7 +2202,12 @@ DWORD WINAPI run(void*) {
                                 hisMotion = {};
                                 rideWalk = {};
                                 rideHurt = rideStruck = rideDefends = 0;
-                                rideHostile = false;
+                                rideHostile = rideOwn = rideLockKey = false;
+                                rideGun[0] = rideGun[1] = {};
+                                rideGuns.holds[0] = rideGuns.holds[1] = 0;
+                                ridePush[0] = ridePush[1] = {};
+                                rideOwnRounds = -1;
+                                rideSpark = 0;
                                 const Vec3 look = motion.headPose.orientation.rotate({0, 0, -1});
                                 rideLook = std::hypot(look.x, look.z) > .1f ? normalized(Vec3{look.x, 0, look.z}) : Vec3{0, 0, -1};
                                 darkFlash = 1;
@@ -2195,6 +2227,76 @@ DWORD WINAPI run(void*) {
                             frame.buttons |= buttonB;
                         }
                         rideFrame = frame;
+                        // His guns: his own in the right hand, or one that lies about,
+                        // taken with a grip; the trigger fires, the waist reloads.
+                        if (!rider.in())
+                            rideGuns.holds[0] = rideGuns.holds[1] = 0;
+                        else if (rider.ready() && hisMotion.active && can) {
+                            const bool own = rideArms.own != guns::Kind::none;
+                            if (own && !rideOwn && !rideGuns.holds[1])
+                                rideGun[1].take(rideArms.own, rideOwnRounds);
+                            if (!own && rideOwn && !rideGuns.holds[1])
+                                rideGun[1] = {};
+                            rideOwn = own;
+                            for (unsigned i = 0; i < 2; ++i) {
+                                const auto& hand = frame.hands[i];
+                                const bool held = hand.valid && hand.squeeze > (rideSqueezed[i] ? .3f : .6f);
+                                const Vec3 at = hisMotion.grips[i].position;
+                                if (held && !rideSqueezed[i] && !(i == 1 && rideOwn) && !rideGuns.holds[i]) {
+                                    float best = .8f;
+                                    for (unsigned k = 0; k < rideArms.count; ++k) {
+                                        const auto& loose = rideArms.loose[k];
+                                        if (const float far_ = length(loose.at - at); far_ < best && loose.handle != rideGuns.holds[1 - i]) {
+                                            best = far_;
+                                            rideGuns.holds[i] = loose.handle;
+                                            rideGun[i].take(loose.kind);
+                                        }
+                                    }
+                                    if (rideGuns.holds[i])
+                                        runtime.haptic(i, .7f, .08f);
+                                }
+                                if (!held && rideSqueezed[i] && rideGuns.holds[i]) {
+                                    rideGuns.holds[i] = 0;
+                                    rideGun[i] = {};
+                                }
+                                rideSqueezed[i] = held;
+                                const Vec3 aim = hisMotion.swing.hands[i].aim.orientation.rotate({0, 0, -1});
+                                rideBarrel[i] = rideArms.held[i] ? guns::barrel(rideArms.axes[i], aim) : aim;
+                                const bool waist = hand.valid && guns::atWaist(hisMotion.headPose.position, at, standingEye);
+                                const auto& gun = guns::of(rideGun[i].kind());
+                                static const auto loads = guns::wave(guns::Sound::reload, blockWaveRate), dry = guns::wave(guns::Sound::click, blockWaveRate),
+                                                  bang = guns::wave(guns::Sound::shot, blockWaveRate);
+                                switch (rideGun[i].update(frame.seconds, hand.valid ? hand.trigger : 0.f, waist)) {
+                                case guns::Gun::Does::fires:
+                                    ++rideShots;
+                                    ++rideGuns.fires[i];
+                                    rideShotKind = static_cast<uint32_t>(rideGun[i].kind());
+                                    shotWay = rideBarrel[i];
+                                    shotFrom = at + ridePush[i] + shotWay * (gun.length * .5f);
+                                    rideSpark = .12f;
+                                    runtime.haptic(i, gun.kick, .06f);
+                                    if (rideArms.quiet)
+                                        voice_pool::play(bang.data(), bang.size());
+                                    break;
+                                case guns::Gun::Does::clicks:
+                                    runtime.haptic(i, .25f, .03f);
+                                    voice_pool::play(dry.data(), dry.size());
+                                    break;
+                                case guns::Gun::Does::reloads:
+                                    runtime.haptic(i, .5f, .1f);
+                                    voice_pool::play(loads.data(), loads.size());
+                                    break;
+                                case guns::Gun::Does::loaded:
+                                    runtime.haptic(i, .9f, .08f);
+                                    break;
+                                default:
+                                    break;
+                                }
+                            }
+                            rideOwnRounds = rideOwn && !rideGuns.holds[1] ? rideGun[1].rounds() : rideOwnRounds;
+                        }
+                        rideSpark = std::max(0.f, rideSpark - frame.seconds);
+                        rideArms = game_allies::guns(rideGuns);
                         if (rider.in() && can) {
                             for (auto& hand : frame.hands)
                                 hand = {};
@@ -6625,7 +6727,9 @@ DWORD WINAPI run(void*) {
                                 f.stickY = hand.stickY;
                                 f.punch = std::clamp((speed - 1.2f) / 1.3f, 0.f, 1.f);
                                 hands[i] = hisFingers[i].update(seconds, f);
-                                body.hands[i] = {hisMotion.grips[i].position, hisMotion.grips[i].orientation, tracked ? 1u : 0u,
+                                // Out of what is solid, quickly but in no one step.
+                                ridePush[i] += (rideNow.push[i] - ridePush[i]) * (1 - std::exp(-seconds * 30));
+                                body.hands[i] = {hisMotion.grips[i].position + ridePush[i], hisMotion.grips[i].orientation, tracked ? 1u : 0u,
                                                  std::max(hand.squeeze, f.punch)};
                             }
                             native_body::ride(rideNow.who, body, hands);
@@ -7361,6 +7465,34 @@ DWORD WINAPI run(void*) {
                                 tech::appendPlaceSign(translucent, place.at + Vec3{0, 1.45f, 0}, place.name,
                                                       told ? came : place.does, here == place.spot, viewer,
                                                       pixelAngle);
+                        }
+                        // In his body: his guns' rounds, the one he would go for, and
+                        // where a shot went.
+                        if (!bare && !saved->flatScreen && rider.ready() && hisMotion.active) {
+                            for (unsigned i = 0; i < 2; ++i)
+                                if (const auto& gun = guns::of(rideGun[i].kind()); gun.rounds) {
+                                    const Vec3 at = hisMotion.grips[i].position + ridePush[i];
+                                    tech::appendGun(translucent, at + Vec3{0, .13f, 0},
+                                                    {gun.name, rideGun[i].rounds(), gun.rounds, rideGun[i].loading(), rideGun[i].low()}, viewer, pixelAngle);
+                                }
+                            if (rideNow.marked) {
+                                AimMarker mark;
+                                mark.kind = AimMark::target;
+                                mark.point = rideNow.markAt;
+                                mark.radius = rideNow.marked == 2 ? .26f : .34f;
+                                mark.hand = 1;
+                                mark.opacity = rideNow.marked == 2 ? 1.f : .5f;
+                                appendAimMarker(translucent, mark, viewer, pixelAngle * markerPixels, UiStyle::tech);
+                            }
+                            if (rideSpark > 0 && rideNow.shots == rideShots) {
+                                AimMarker mark;
+                                mark.kind = rideNow.shotHit ? AimMark::target : AimMark::anchor;
+                                mark.point = rideNow.shotTo;
+                                mark.radius = .08f;
+                                mark.hand = 1;
+                                mark.opacity = rideSpark / .12f;
+                                appendAimMarker(translucent, mark, viewer, pixelAngle * markerPixels, UiStyle::tech);
+                            }
                         }
                         // One of the other two could have him up without a sound.
                         if (Vec3 at; !bare && !saved->flatScreen && game_allies::quietPrey(at))

@@ -3,6 +3,7 @@
 #include "math.hpp"
 #include "powers.hpp"
 #include "ride.hpp"
+#include "guns.hpp"
 #include <cstdint>
 #include <vector>
 
@@ -37,6 +38,24 @@ float heroHealth();
 // One of Peter's web shooters in this hand of his (0 left, 1 right; -1 none):
 // the game's own, off its strap.
 void holdShooter(int hand);
+// The guns of the body the player is in (guns.hpp): what each hand holds that
+// was lying about, and how often each has fired; and what there is.
+struct GunsWish {
+    uint32_t holds[2]{}, fires[2]{};
+};
+struct GunsSeen {
+    spidy::guns::Kind own{}; // the body's own, in its right hand
+    struct Loose {
+        uint32_t handle{};
+        spidy::guns::Kind kind{};
+        Vec3 at{};
+    } loose[8];
+    uint32_t count{};
+    bool held[2]{};   // a gun is there, in that hand
+    Vec3 axes[2][3]{}; // and how it is turned
+    bool quiet = true; // the game plays no shot of its own
+};
+GunsSeen guns(const GunsWish& wish);
 bool here();
 // Where the player's stick goes, and how far off the ground ends that way
 // (ledge_care.hpp). Any thread.

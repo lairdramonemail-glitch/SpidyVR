@@ -468,6 +468,39 @@ void appendSlowMotionMeter(std::vector<Vertex>& out, const SlowMotionView& view,
     }
 }
 
+void appendGun(std::vector<Vertex>& out, Vec3 point, const GunView& gun, Vec3 viewer, float pixelAngle) {
+    const float distance = length(viewer - point);
+    if (!finite(point) || !finite(viewer) || !std::isfinite(pixelAngle) || pixelAngle <= 0 || gun.full <= 0 ||
+        !(distance >= .08f && distance <= 4))
+        return;
+    const Facing f = facing(point, viewer);
+    Hud hud(out, point, f.right, f.up, f.view, pixelAngle * distance);
+    const bool loading = gun.loading > 0, empty = gun.rounds <= 0 && !loading;
+    const Vec3 color = loading ? amber : gun.low ? red : cyan;
+    const std::string count = loading ? "LOADING" : std::to_string(std::max(gun.rounds, 0)) + "/" + std::to_string(gun.full);
+    constexpr float big = .024f, small = .009f, wide = .1f, x0 = -wide * .5f, x1 = -x0, y0 = -.03f, y1 = .03f;
+    const float high = loading ? big * .55f : big;
+    hud.plain([&] { hud.fill({x0 - .006f, y0}, {x1 + .006f, y0}, {x1 + .006f, y1}, {x0 - .006f, y1}, panel, .6f); });
+    hud.lit(0, [&] { hud.bar({x0 - .006f, y0}, {x0 - .006f, y1}, .0012f, color); });
+    hud.plain([&] {
+        hud.text(gun.name, {x0, y1 - .004f - small}, small, line, .9f, .12f);
+        hud.text(count, {x0, -.012f}, high, color, 1, .13f);
+        const float share = loading ? std::clamp(gun.loading, 0.f, 1.f) : std::clamp(static_cast<float>(gun.rounds) / gun.full, 0.f, 1.f);
+        hud.fill({x0, -.024f}, {x1, -.024f}, {x1, -.019f}, {x0, -.019f}, line, .2f);
+        if (share > 0)
+            hud.fill({x0, -.024f}, {x0 + wide * share, -.024f}, {x0 + wide * share, -.019f}, {x0, -.019f}, color, 1);
+    });
+    if (empty)
+        hud.lit(0, [&] {
+            constexpr float y = y0 - .02f;
+            hud.text("RELOAD", {textWidth("RELOAD", .015f) * -.5f, y}, .015f, red, 1, .14f);
+            for (int k = 0; k < 2; ++k) {
+                const float at = y - .012f - .012f * k;
+                hud.bar({-.012f, at}, {0, at - .01f}, .0014f, red);
+                hud.bar({.012f, at}, {0, at - .01f}, .0014f, red);
+            }
+        });
+}
 void appendPlaceSign(std::vector<Vertex>& out, Vec3 point, std::string_view name, std::string_view does, bool here,
                      Vec3 viewer, float pixelAngle, bool over, bool warns) {
     const float distance = length(viewer - point);

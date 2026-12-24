@@ -18,6 +18,7 @@
 #include "spidy/gadget_wheel.hpp"
 #include "spidy/allies.hpp"
 #include "spidy/torn_suit.hpp"
+#include "spidy/guns.hpp"
 #include "spidy/web_shooters.hpp"
 #include "spidy/rival.hpp"
 #include "spidy/powers.hpp"
@@ -15456,6 +15457,27 @@ int main() {
         // The player goes into the one he is at (ride.hpp): nobody's enemy, he is let be at once, in the middle of a blow too.
         for(int k=0;k<40;++k){a.enemies=foe;for(int i=0;i<60+k;++i)one.update(dt,a,world,0);a.enemies={};for(int i=0;i<90;++i)check(!one.update(dt,a,world,0)&&!one.target(),"he strikes the player");}
         a.enemies=foe;one.takedown(5);for(int i=0;i<10;++i)one.update(dt,a,world,0);a.enemies={};for(int i=0;i<200;++i)check(!one.update(dt,a,world,0),"called, he strikes the player");check(!one.called(),"still on his errand");
+    });
+    test("the guns of the body he is in: a shot a pull or as long as it is held, a click when empty, loaded at the waist; whom a shot meets", [] {
+        using namespace guns;using D=Gun::Does;const float dt=1.f/90;
+        const auto run=[&](Gun& g,float trigger,bool waist,int n,D what){int c=0;for(int i=0;i<n;++i)c+=g.update(dt,trigger,waist)==what;return c;};
+        Gun p;p.take(Kind::pistol);check(p.rounds()==12&&run(p,1,false,90,D::fires)==0,"fires as it is taken");run(p,0,false,5,D::fires);check(run(p,1,false,90,D::fires)==1&&p.rounds()==11,"not one a pull");
+        for(int i=0;i<11;++i){run(p,0,false,20,D::fires);run(p,1,false,20,D::fires);}check(p.rounds()==0&&p.low(),"not empty");run(p,0,false,20,D::fires);check(run(p,1,false,40,D::clicks)==1&&p.rounds()==0,"no click");
+        check(run(p,1,true,30,D::reloads)==1&&p.reloading()&&p.loading()>0,"no reload at the waist");check(run(p,0,false,200,D::loaded)==1&&p.rounds()==12&&!p.reloading(),"never loaded");
+        check(run(p,0,true,200,D::reloads)==0,"a full one is reloaded");Gun r;r.take(Kind::rifle);run(r,0,false,2,D::fires);const int shots=run(r,1,false,180,D::fires);check(shots>=15&&shots<=20,"the rifle does not go on");check(run(r,1,false,900,D::clicks)<=1&&r.rounds()==0,"clicks on and on");
+        Gun one;one.take(Kind::rocket);run(one,0,false,2,D::fires);check(run(one,1,false,9,D::fires)==1&&one.rounds()==0,"no rocket");Gun none;check(run(none,1,true,90,D::fires)==0,"nothing fires");
+        check(atWaist({0,1.7f,0},{.25f,.95f,-.1f},1.7f)&&!atWaist({0,1.7f,0},{.25f,1.35f,-.3f},1.7f)&&!atWaist({0,1.7f,0},{.2f,.9f,-.8f},1.7f),"where the waist is");
+        const Vec3 from{0,1.4f,0},ahead{0,0,-1};check(std::abs(meets(from,ahead,{0,0,-10},1.8f)-9.85f)<.2f,"straight at him");check(meets(from,ahead,{.6f,0,-10},1.8f)<0&&meets(from,ahead,{0,0,10},1.8f)<0&&meets({0,2.6f,0},ahead,{0,0,-10},1.8f)<0,"past him");
+        check(meets({0,8,0},normalized(Vec3{0,-6.8f,-6}),{0,0,-6},1.8f)>0,"from above");check(comesBack(.3f,.62f)>.31f&&comesBack(2,.62f)==0&&comesBack(-1,.62f)==0,"how far back");
+    });
+    test("his feet step as he goes and do not slide; his lunge gets there, and one in three is a kick", [] {
+        using namespace guns;const float dt=1.f/90;
+        for(const float speed:{1.2f,4.6f}){Gait g;Vec3 at{};int steps=0,both=0;float slid=0,far_=0;Vec3 was[2]{};bool swung[2]{};
+            for(int i=0;i<720;++i){const Vec3 v=i<540?Vec3{0,0,speed}:Vec3{};at+=v*dt;g.update(dt,at,{0,0,1},v);both+=g.swings(0)&&g.swings(1);
+                for(int k=0;k<2;++k){if(i>1&&!g.swings(k)&&!swung[k])slid=std::max(slid,length(g.foot(k)-was[k]));steps+=g.swings(k)&&!swung[k];swung[k]=g.swings(k);was[k]=g.foot(k);far_=std::max(far_,length(g.foot(k)-at));}}
+            check(slid<1e-4f&&!both,"a foot slides, or both are up");check(steps>8&&far_<1.1f,"no steps, or a leg left behind");check(length(g.foot(0)-(at+Vec3{.11f,0,0}))<.2f&&length(g.foot(1)-(at+Vec3{-.11f,0,0}))<.2f&&g.foot(0).y==at.y,"he does not stand under himself");}
+        Lunge l;int kicks=0;for(int k=0;k<6;++k){Vec3 at{};const Vec3 him{0,0,4.8f};l.go(9,.5f);bool landed=false;int n=0;for(;n<90&&l.at();++n){bool lands;at+=l.update(dt,him-at,true,lands)*dt;landed|=lands;}check(landed&&n<75&&length(him-at)<1.3f&&length(him-at)>.6f,"he does not get there");kicks+=l.kicks();}check(kicks==2,"how many kicks");
+        l.go(9,1);bool lands;l.update(dt,{0,0,4},false,lands);check(!l.at()&&!lands,"after one who is gone");
     });
     test("held in slow motion: as quick as the hand, the world slow, and not flung as time runs on or he lets go", [] {
         const Vec3 g{0,-9.8f,0};const float real=1.f/90;

@@ -52,6 +52,9 @@ void provoked();
 // The weapon out of this enemy's hands, flying at `velocity`. Any thread.
 void disarm(uint64_t record, Vec3 velocity);
 // Whether he has one the game drops. Any thread.
+// The weapon he has, or had: its actor's handle (0: none), and whether it is
+// out of his hands. For the game's own thread.
+uint32_t weaponOf(uint64_t record, bool& dropped);
 bool armed(uint64_t record);
 // Peter's place: Norman Osborn's penthouse, an interior the game loads only for
 // its missions, by the game's own warp to a checkpoint (7121b0, what its

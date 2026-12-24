@@ -1,4 +1,5 @@
 // The other two Spider-Men in the game (game_allies.hpp).
+#include "spidy/game_extras.hpp"
 #include "spidy/game_allies.hpp"
 #include "spidy/allies.hpp"
 #include "spidy/rival.hpp"
@@ -217,6 +218,7 @@ struct Comer {
     uint64_t askedMs{}, sinceMs{}, farMs{};
     bool street{};
     unsigned told{};
+    bool backup{}; // called on the black suit (stepAlarm)
 };
 std::vector<Comer> comers;
 foes::Fight fightOn;
@@ -1101,7 +1103,10 @@ void stepFoes(const allies::Exchange& e, bool street, uint64_t now) {
     std::erase_if(comers, [&](Comer& c) {
         // Never loaded, beaten, left behind, or five minutes at it: he gets away.
         const bool late = !c.handle && now - c.sinceMs > 25000;
-        const bool gone = c.handle && ((c.farMs && now - c.farMs > 6000) || now - c.sinceMs > 300000);
+        // Backup that cannot be brought to stand by itself does not stay, its arms out.
+        const bool stiff = c.backup && c.handle &&
+                           std::any_of(wakings.begin(), wakings.end(), [&](const Waking& w) { return w.who == c.handle && w.posed && !w.done; });
+        const bool gone = stiff || (c.handle && ((c.farMs && now - c.farMs > 6000) || now - c.sinceMs > 300000));
         if (gone)
             at<void(__fastcall*)(uint32_t)>(removeRva)(c.handle);
         const bool beaten = c.handle && !gone && now - c.sinceMs > 1500 && !stands(c.handle);
@@ -2037,6 +2042,250 @@ uint64_t quietNow{};
 constexpr const char* shooterPath = "characters/hero/hero_spiderman/hero_spiderman_webshooter_nostrap_rig.actor";
 std::atomic<int> shooterHand{-1};
 uint32_t shooterHandle{};
+// The guns (guns.hpp). One picked up is another of its kind, that no physics
+// has, on the joint his weapons hang on; the one on the ground is hidden
+// meanwhile. A shot is the game's own WeaponFiredEvent to the gun, as its bots'
+// firing sends it (2152980): its bang and its flash hang on that.
+constexpr uintptr_t eventRva = 0x16d6020, eventSystem = 0x7475690;
+constexpr uint32_t weaponFired = 0xf6607648;
+constexpr Check eventCheck{eventRva, {0x40, 0x53, 0x55, 0x41, 0x57, 0x48, 0x81, 0xec, 0x80, 0x00, 0x00, 0x00, 0x4d, 0x8b, 0xf9, 0x41}};
+struct GunModel {
+    uint64_t model;
+    spidy::guns::Kind kind;
+};
+using GunKind = spidy::guns::Kind;
+constexpr GunModel gunModels[] = {
+    {assetId("characters/weapon/wpn_gun_pistol/wpn_gun_pistol.model"), GunKind::pistol},
+    {assetId("characters/weapon/wpn_gun_pistol_44/wpn_gun_pistol_44.model"), GunKind::pistol},
+    {assetId("characters/weapon/wpn_gun_pistol_silversable/wpn_gun_pistol_silversable.model"), GunKind::pistol},
+    {assetId("characters/weapon/wpn_pistol_sableagent/wpn_gun_pistol_sableagent.model"), GunKind::pistol},
+    {assetId("characters/weapon/wpn_gun_assault_rifle/wpn_gun_assault_rifle.model"), GunKind::rifle},
+    {assetId("characters/weapon/wpn_assaultrifle_sableagent/wpn_assaultrifle_sableagent.model"), GunKind::rifle},
+    {assetId("characters/weapon/wpn_assaultrifle_sableagent/wpn_assaultrifle_sableagent_gp.model"), GunKind::rifle},
+    {assetId("characters/weapon/wpn_gun_sniper_light/wpn_gun_sniper_light.model"), GunKind::sniper},
+    {assetId("characters/weapon/wpn_rocketlauncher/wpn_rocketlauncher.model"), GunKind::rocket},
+    {assetId("characters/weapon/wpn_rocketlauncher_sableagent/wpn_rocketlauncher_sableagent.model"), GunKind::rocket},
+};
+constexpr const char* gunTwins[] = {nullptr, "actors/wpn_gun_pistol_master/wpn_hostage_pistol.actor",
+                                    "actors/wpn_gun_assault_rifle/wpn_gun_assault_rifle_cine.actor",
+                                    "actors/wpn_gun_assault_rifle/wpn_gun_sniper_rifle.actor",
+                                    "actors/wpn_gun_assault_rifle/wpn_gun_rocket_launcher.actor"};
+static_assert(std::size(gunTwins) == static_cast<size_t>(GunKind::count));
+SRWLOCK gunLock = SRWLOCK_INIT;
+game_allies::GunsWish gunWish;
+game_allies::GunsSeen gunSeen;
+struct KnownGun {
+    uint32_t handle{};
+    GunKind kind{};
+    uint64_t owner{};
+    bool loose{};
+} knownGuns[24];
+struct HeldGun {
+    uint32_t ground{}, twin{};
+    GunKind kind{};
+} heldGuns[2];
+void hideGun(uint32_t handle, bool hide, const float* place) {
+    const auto actor = actorOf(handle);
+    const auto instance = actor ? value<uintptr_t>(actor) : 0;
+    if (!instance)
+        return;
+    auto* flags = reinterpret_cast<uint32_t*>(instance + 0x5c);
+    *flags = hide ? *flags | 0x20u : *flags & ~0x20u;
+    if (place)
+        at<void(__fastcall*)(uintptr_t, const float*, uintptr_t)>(setMatrixRva)(instance, place, instance + 0x70);
+}
+void stepGuns(const ride::Seen& seen, uint64_t now) {
+    static uint32_t fired[2]{};
+    static uint64_t askedAt{};
+    static int faulty{}, canFire{};
+    static bool quiet = true; // until the game has sounded one
+    __try {
+        if (faulty > 1)
+            return;
+        if (!canFire)
+            canFire = same(eventCheck) ? 1 : -1;
+        AcquireSRWLockShared(&gunLock);
+        const auto wish = gunWish;
+        ReleaseSRWLockShared(&gunLock);
+        game_allies::GunsSeen out;
+        const auto who = static_cast<uintptr_t>(seen.who);
+        limbs::Joints joints;
+        uintptr_t data{};
+        const bool body = who && jointsOf(who, joints, data);
+        const auto kindOf = [](uint32_t handle) {
+            const auto actor = handle ? actorOf(handle) : 0;
+            const auto model = actor ? modelOf(actor) : 0;
+            for (const auto& m : gunModels)
+                if (m.model == model)
+                    return m.kind;
+            return GunKind::none;
+        };
+        bool away{};
+        const uint32_t own = who ? game_extras::weaponOf(seen.who, away) : 0;
+        if (own && !away)
+            out.own = kindOf(own);
+        // The others' guns, while they have them and once they do not.
+        if (who)
+            for (const auto one : seen.around) {
+                bool dropped{};
+                const uint32_t handle = one ? game_extras::weaponOf(one, dropped) : 0;
+                const auto kind = kindOf(handle);
+                if (kind == GunKind::none)
+                    continue;
+                KnownGun* slot{};
+                for (auto& k : knownGuns)
+                    if (k.handle == handle)
+                        slot = &k;
+                for (auto& k : knownGuns)
+                    if (!slot && (!k.handle || !actorOf(k.handle)))
+                        slot = &k;
+                if (slot)
+                    *slot = {handle, kind, one, dropped || slot->loose};
+            }
+        for (auto& k : knownGuns) {
+            if (!k.handle)
+                continue;
+            const auto actor = actorOf(k.handle);
+            if (!actor) {
+                k = {};
+                continue;
+            }
+            // His who is gone from the fight lies there too.
+            k.loose = k.loose || std::none_of(std::begin(seen.around), std::end(seen.around), [&](uint64_t a) { return a == k.owner; });
+            const Vec3 at_ = value<Vec3>(value<uintptr_t>(actor) + 0x30);
+            if (who && k.loose && finite(at_) && length(at_ - seen.feet) < 6 && out.count < std::size(out.loose) &&
+                k.handle != heldGuns[0].ground && k.handle != heldGuns[1].ground)
+                out.loose[out.count++] = {k.handle, k.kind, at_};
+        }
+        if (who && now - askedAt > 4000) {
+            askedAt = now;
+            for (size_t k = 1; k < std::size(gunTwins); ++k)
+                if (std::any_of(std::begin(knownGuns), std::end(knownGuns), [&](const KnownGun& g) { return g.handle && static_cast<size_t>(g.kind) == k; }))
+                    ask(gunTwins[k]);
+        }
+        for (unsigned i = 0; i < 2; ++i) {
+            auto& h = heldGuns[i];
+            const uint32_t wants = who ? wish.holds[i] : 0;
+            alignas(16) float m[16]{};
+            bool placed{};
+            const int joint = !body ? -1 : joints.hold[i] >= 0 ? joints.hold[i] : joints.limb[i].end;
+            if (joint >= 0) {
+                float his[16]{};
+                const auto instance = value<uintptr_t>(who);
+                for (int k = 0; k < 16; ++k)
+                    his[k] = value<float>(instance + static_cast<uintptr_t>(k) * 4);
+                const auto place = limbs::Place::of(his);
+                const auto row = [&](unsigned r) { return value<Vec3>(data + static_cast<uintptr_t>(joint) * 64 + r * 16); };
+                const auto turned = [&](Vec3 v) { return normalized(place.x * v.x + place.y * v.y + place.z * v.z); };
+                if (place.ok()) {
+                    const Vec3 r[4]{turned(row(0)), turned(row(1)), turned(row(2)), place.toWorld(row(3))};
+                    placed = finite(r[0]) && finite(r[1]) && finite(r[2]) && finite(r[3]) && length(r[3] - place.at) < 3;
+                    for (int k = 0; k < 4; ++k) {
+                        m[k * 4] = r[k].x;
+                        m[k * 4 + 1] = r[k].y;
+                        m[k * 4 + 2] = r[k].z;
+                        m[k * 4 + 3] = k == 3 ? 1.f : 0.f;
+                    }
+                }
+            }
+            if (h.ground && h.ground != wants) {
+                if (h.twin && actorOf(h.twin))
+                    at<void(__fastcall*)(uint32_t)>(removeRva)(h.twin);
+                hideGun(h.ground, false, placed ? m : nullptr);
+                h = {};
+            }
+            if (wants && !h.ground) {
+                h.ground = wants;
+                h.kind = kindOf(wants);
+                hideGun(wants, true, nullptr);
+            }
+            if (h.ground && placed && h.kind != GunKind::none) {
+                auto actor = h.twin ? actorOf(h.twin) : 0;
+                if (!actor) {
+                    const char* path = gunTwins[static_cast<size_t>(h.kind)];
+                    if (const auto asset = assetOf(path)) {
+                        h.twin = create(asset, m);
+                        actor = actorOf(h.twin);
+                        game_fp::note(actor ? "takeover: he has a gun in his hand" : "takeover: the gun could not be made");
+                        if (!actor)
+                            ++faulty;
+                    } else
+                        ask(path);
+                }
+                if (const auto instance = actor ? value<uintptr_t>(actor) : 0)
+                    at<void(__fastcall*)(uintptr_t, const float*, uintptr_t)>(setMatrixRva)(instance, m, instance + 0x70);
+            }
+            // The bang and the flash.
+            const uint32_t gun = h.twin ? h.twin : i == 1 && out.own != GunKind::none ? own : 0;
+            if (const auto actor = gun ? actorOf(gun) : 0)
+                if (const auto instance = value<uintptr_t>(actor)) {
+                    out.held[i] = true;
+                    for (unsigned r = 0; r < 3; ++r)
+                        out.axes[i][r] = value<Vec3>(instance + r * 16);
+                }
+            if (fired[i] != wish.fires[i]) {
+                fired[i] = wish.fires[i];
+                if (canFire > 0 && gun && actorOf(gun)) {
+                    using Send = uintptr_t (*)(void*, uint32_t, uint32_t, const uint32_t*, int32_t, uint8_t, uint64_t, uint32_t, uint8_t,
+                                               float, float, uint64_t, uint64_t);
+                    const auto e = at<Send>(eventRva)(reinterpret_cast<void*>(base + eventSystem), weaponFired, gun, &gun, 2, 1, 0, 0, 1,
+                                                      0.f, 0.f, 0, 0);
+                    quiet = !e;
+                    static bool told{};
+                    if (!told) {
+                        told = true;
+                        game_fp::note(e ? "takeover: the gun's own shot" : "takeover: the game gave no shot");
+                    }
+                }
+            }
+        }
+        out.quiet = quiet;
+        AcquireSRWLockExclusive(&gunLock);
+        gunSeen = out;
+        ReleaseSRWLockExclusive(&gunLock);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ++faulty;
+        heldGuns[0] = heldGuns[1] = {};
+        game_fp::note("takeover: the guns failed");
+    }
+}
+// In the black suit all who are about are on him at once (the player: "if your
+// black suit reinforcement gets called immediately"): every fight there is in
+// this part of the town is turned on him as the first of them comes.
+void stepAlarm(const allies::Exchange& e, bool street, uint64_t now) {
+    static uint64_t quietSince{}, next{};
+    static int calls{}, faulty{};
+    __try {
+        if (faulty > 1 || e.form != static_cast<uint32_t>(powers::Form::symbiote) || e.ridden.who || !heroNow) {
+            calls = 0;
+            quietSince = 0;
+            return;
+        }
+        if (e.hushed || !e.fighters) {
+            quietSince = quietSince ? quietSince : now;
+            if (now - quietSince > 10000)
+                calls = 0;
+            return;
+        }
+        quietSince = 0;
+        if (calls >= 3 || now < next)
+            return;
+        ++calls;
+        next = now + 3500;
+        const unsigned n = turnFights(heroNow);
+        // And three more of them, round the fight, as it starts.
+        if (calls == 1 && street && comers.empty() && !fightOn.waves)
+            for (const auto who : {foes::Foe::fiskThug, foes::Foe::fiskGuard, foes::Foe::fiskThug}) {
+                come(who, true, now);
+                comers.back().backup = true;
+            }
+        char line[96];
+        std::snprintf(line, sizeof(line), "symbiote: the alarm, %u more fights turned on him", n);
+        game_fp::note(line);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ++faulty;
+    }
+}
 void stepShooter(uint64_t now) {
     static uint64_t askedAt{};
     static int faulty{};
@@ -2211,6 +2460,8 @@ bool step(bool inGame, bool street) {
         stepTendrils(now);
         stepGuests(e, now);
         stepShooter(now);
+        stepGuns(e.ridden, now);
+        stepAlarm(e, street, now);
         AcquireSRWLockExclusive(&rideLock);
         rideSeen = e.ridden;
         quietNow = e.quiet;
@@ -2457,6 +2708,13 @@ float game_allies::ledge() {
 }
 bool game_allies::here() {
     return ready && hereNow.load() != 0;
+}
+game_allies::GunsSeen game_allies::guns(const GunsWish& wish) {
+    AcquireSRWLockExclusive(&gunLock);
+    gunWish = wish;
+    const auto out = gunSeen;
+    ReleaseSRWLockExclusive(&gunLock);
+    return out;
 }
 void game_allies::holdShooter(int hand) {
     shooterHand = hand;
